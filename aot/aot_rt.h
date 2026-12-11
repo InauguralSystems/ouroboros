@@ -1275,11 +1275,13 @@ static inline int aot_ne_nlb_t(Value *b, double a) { return !aot_eq_op_nlb_t(b, 
     static inline int NAME(Value *a, double b) { \
         if (a && a->type == VAL_FLOAT) return (aot_num_proven(a) OP b) ? 1 : 0; \
         EigsView bv; \
+        val_incref(a); /* BASE consumes both arguments. */ \
         return aot_truthy(BASE(a ? a : make_null(), aot_num_view(&bv, b))); }
 #define AOT_CMP_NBL(NAME, BASE, OP) \
     static inline int NAME(Value *b, double a) { \
         if (b && b->type == VAL_FLOAT) return (a OP aot_num_proven(b)) ? 1 : 0; \
         EigsView av; \
+        val_incref(b); /* BASE consumes both arguments. */ \
         return aot_truthy(BASE(aot_num_view(&av, a), b ? b : make_null())); }
 AOT_CMP_NB(aot_lt_nb_t, aot_lt, <)
 AOT_CMP_NB(aot_gt_nb_t, aot_gt, >)
