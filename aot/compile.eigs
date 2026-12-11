@@ -866,6 +866,10 @@ define envc(name) as:
     if g_envloc[name] == 1:
         return "__eigs_l"
     return "__eigs_g"
+define observed_env(name) as:
+    if g_genp[name] == 1 and (obs_name of name) == 1:
+        return "__eigs_l"
+    return "__eigs_g"
 define env_read(name) as:
     if g_cur_for_slot[name] != null:
         return "aot_lv_get(&" + g_cur_for_slot[name] + ")"
@@ -2656,7 +2660,7 @@ define emit_num(node, nm, bt, raw) as:
                 # keeps the band.
                 if (nm[pna[1]] != 1) and ((((bt[pna[1]] == 1) or (g_btmap[pna[1]] == 1)) and (g_cur_params[pna[1]] == 1)) or (g_dict[pna[1]] == 1) or (g_tensor[pna[1]] == 1)):
                     pnfn is 1
-                return "((double)aot_predicate_of(__eigs_g, \"" + pna[1] + "\", " + (str of callee[1]) + ", " + (str of pnfn) + "))"
+                return "((double)aot_predicate_of(" + (observed_env of pna[1]) + ", \"" + pna[1] + "\", " + (str of callee[1]) + ", " + (str of pnfn) + "))"
             throw of "AOT: a predicate operand must be a name"
         if callee[0] == "ident":
             if (callee[1] == "len") and (g_funcs["len"] == null):
@@ -3211,7 +3215,7 @@ define emit_val(node, nm, bt) as:
                 # buffer PARAM keeps the band -- see the bt assign arm.
                 if (((bt[pa[1]] == 1) or (g_btmap[pa[1]] == 1)) and (g_cur_params[pa[1]] == 1)) or (g_dict[pa[1]] == 1) or (g_tensor[pa[1]] == 1):
                     pfn is 1
-                return "make_bool(aot_predicate_of(__eigs_g, \"" + pa[1] + "\", " + (str of callee[1]) + ", " + (str of pfn) + "))"
+                return "make_bool(aot_predicate_of(" + (observed_env of pa[1]) + ", \"" + pa[1] + "\", " + (str of callee[1]) + ", " + (str of pfn) + "))"
             # a non-name operand is `cannot call num` in the VM; refuse loudly
             # rather than emit something that answers about the wrong thing.
             throw of "AOT: a predicate operand must be a name"
@@ -3271,7 +3275,7 @@ define emit_val(node, nm, bt) as:
                     rhelper is "aot_observe_of"
                 if (module_public of ra[1]) == 1:
                     return rhelper + "(" + (module_env of ra[1]) + ", \"" + (module_key of ra[1]) + "\", 0)"
-                return rhelper + "(__eigs_g, \"" + ra[1] + "\", " + rfn + ")"
+                return rhelper + "(" + (observed_env of ra[1]) + ", \"" + ra[1] + "\", " + rfn + ")"
         # user function returning a Value* (e.g. a tensor-returning forward pass)
         # -> direct native C call.
         if (g_funcs[callee[1]] != null) and (g_cur_params[callee[1]] != 1):
@@ -4088,48 +4092,14 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     ms is ms + "aot_set_ic(" + me + ", \"" + mk + "\", " + mc[1] + ", __mv);"
             return ind + "{ " + mc[0] + ms + " }\n"
         if g_genp[name] == 1:
-            # A generic param is a C Value* var. Unobserved: rebind the C var
-            # directly — every read of a genp uses the C name (emit_args,
-            # emit_val), so the update is seen (#86: `line is trim of line`
-            # in EigenMiniSat's DIMACS parser). Observed programs env-box
-            # reads, where a C-var write WOULD go stale — still refused.
-            if g_observed == 1:
-                throw of ("AOT: rebinding generic parameter '" + name + "' in an observed program is not supported (env-boxed reads would see the stale incoming value)")
-            # cn of name, NOT the raw name. The parameter is declared
-            # `Value* eig_x` in the signature and this line wrote `x`:
-            #
-            #   define f(x) as: if (type of x) == "str": x is "z" / print of x
-            #   VM  z / 0, rc 0      AOT  gcc "'x' undeclared", NO BINARY
-            #
-            # which is the exact shape the comment above says this arm exists to
-            # support (#86's `line is trim of line`). Introduced when `cn`
-            # mangled only a C-keyword allowlist, so it was correct then; #121
-            # turned `cn` into prefix-everything and its commit message claimed
-            # the prefix "turned latent bugs LOUD: SIX more emission sites were
-            # still writing the raw name" and that the name class was CLOSED. A
-            # seventh survived, because six were found by running the corpus and
-            # nothing in the corpus rebinds a type-dispatched parameter.
-            #
-            # NO ENUMERATION CLAIM HERE, deliberately. Three consecutive
-            # versions of one were written at this spot and all three were
-            # false, each caught by the next review's single grep:
-            #
-            #   "the only site emitting a name in C IDENTIFIER position"
-            #     -- the `for` arm builds "_it_"/"_n_"/"_k_" + fvar too
-            #   "the only site emitting an identifier it does not also declare"
-            #     -- line ~2017 (added by the commit that wrote this) emits
-            #        `cn of fvar` for a genp, declared by the signature
-            #
-            # The pattern is the point: a summary of "where else could this be
-            # wrong" is a claim about code nobody re-derived, and it decays into
-            # false reassurance faster than the code decays. The fixture is the
-            # durable half; if the class needs to be re-checked, re-run the
-            # grep, do not read a sentence about it.
-            # (round 162, #152) release the previous OWNED value: the first
-            # rebind replaces the caller's borrowed reference (not ours),
-            # every later one replaces a value this frame owns. Measured
-            # before: `x is trim of x` 300k times, 35 MB peak RSS vs 2.4 MB.
-            return ind + "{ Value* _old = " + (cn of name) + "; " + (cn of name) + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + (cn of name) + "__own) val_decref(_old); " + (cn of name) + "__own = 1; }\n"
+            # Keep the incoming borrowed value alive until the RHS is evaluated.
+            # Subsequent rebinds replace an owned pointer. An observed parameter
+            # also has a per-call Env slot for named and bare predicates.
+            local pv is cn of name
+            local observe_write is ""
+            if (obs_name of name) == 1:
+                observe_write is " val_incref(" + pv + "); aot_observe_val(__eigs_l, \"" + name + "\", " + pv + ");"
+            return ind + "{ Value* _old = " + pv + "; " + pv + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + pv + "__own) val_decref(_old); " + pv + "__own = 1;" + observe_write + " }\n"
         if g_boxshadow[name] == 1:
             # boxed module-shadow (#86, F-OURO-35): the `local` decl binds
             # the per-call frame env; a plain write goes wherever the VM's
@@ -4738,7 +4708,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # A boxed module binding must also survive the loop, including when
         # its assignment history tracks each iteration under the same name.
         if (obs_name of fvar) == 0:
-            if (G_CUR_FN[0] == "<module>") and (g_module_names[fvar] == 1):
+            if G_CUR_FN[0] == "<module>":
                 _lsc_early is 1
             elif (fresh_storage == 1) and ((iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1):
                 _lsc_early is 1
@@ -5190,6 +5160,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # On the VM a define inside a `for` body is loop-scoped (its name
         # dies with the loop); the module-scope lift is not built.
         throw of ("AOT: define '" + (str of (node[1])) + "' is nested inside a module-scope block (a loop or branch body); nested defines are lifted inside functions only, and a define inside a module `for` body is loop-scoped on the VM. Move it to top level, or into a function (ouroboros#199).")
+    if (t == "binop") or (t == "unary"):
+        # A discarded expression still evaluates its operands and can raise.
+        return ind + "val_decref(" + (emit_val of [node, nm, bt]) + ");\n"
     throw of ("AOT: cannot emit statement node '" + t + "'")
 
 # ---- buffer value-bound inference (for guard elision in vectorized maps) ----
@@ -10991,8 +10964,14 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # nothing in this function needs a real Env. A boxed module shadow does
     # (aot_get_sh dispatches on binding PRESENCE in __eigs_l), so its presence
     # vetoes lowering for the whole function.
+    local param_obs is ""
+    for pk in range of (len of params):
+        local pn is params[pk]
+        if g_genp[pn] == 1 and (obs_name of pn) == 1:
+            param_obs is param_obs + "    val_incref(" + (cn of pn) + "); aot_set(__eigs_l, \"" + pn + "\", " + (cn of pn) + ");\n"
+            g_envactive is 1
     g_lowerloc is 0
-    if g_envactive == 1:
+    if g_envactive == 1 and param_obs == "":
         local _bshn is keys of g_boxshadow
         if ((len of _bshn) == 0) and ((len of (keys of g_cond_env)) == 0):
             g_lowerloc is 1
@@ -11001,7 +10980,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
         for k in range of (len of _lvn):
             decls is decls + "    EigsSlot " + (lv of (_lvn[k])) + " = slot_null();\n"
     elif g_envactive == 1:
-        decls is decls + "    Env* __eigs_l = env_new(NULL);\n"
+        decls is decls + "    Env* __eigs_l = env_new(NULL);\n" + param_obs
     local fminits is module_inits of body
     local bodyc is emit_stmts of [body, "    ", fnm, fbt, fminits, {}]
     local tailret is ""

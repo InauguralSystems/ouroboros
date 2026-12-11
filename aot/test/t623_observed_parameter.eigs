@@ -1,0 +1,11 @@
+# The parameter's observer belongs to its call. A later call begins with
+# a fresh trajectory, and neither call overwrites the module binding.
+sample is "outer"
+define shift(sample) as:
+    print of (converged of sample)
+    sample is sample + 1
+    print of sample
+    return report of sample
+print of (shift of 9007199254740992)
+print of (shift of 0.5)
+print of sample
