@@ -40,7 +40,7 @@ static void check_aliases(void) {
         assert(result->type == VAL_LIST && result->data.list.count == 1);
         assert(strcmp(list_get_ref(result, 0)->data.str, "retained") == 0);
 
-        EigsSlot index = slot_from_heap(make_num(0));
+        EigsSlot index = slot_from_heap(make_float(0));
         /* Destination aliases a heap-number index, then contains a pointer. */
         index_s(&index, parent, index);
         assert(slot_is_ptr(index));
@@ -49,59 +49,80 @@ static void check_aliases(void) {
         assert(strcmp(slot_as_ptr(index)->data.str, "retained") == 0);
         slot_decref(index);
 
-        EigsSlot numbers = one_item(make_num(k));
+        EigsSlot numbers = one_item(make_float(k));
         EigsSlot replaced = one_item(make_str("old destination"));
-        index_v(&replaced, numbers, make_num(0));
-        assert(slot_is_num(replaced) && aot_slot_num_proven(replaced) == k);
+        index_v(&replaced, numbers, make_float(0));
+        assert(slot_is_f64(replaced) && aot_slot_num_proven(replaced) == k);
         index_i(&numbers, numbers, 0);
-        assert(slot_is_num(numbers) && aot_slot_num_proven(numbers) == k);
+        assert(slot_is_f64(numbers) && aot_slot_num_proven(numbers) == k);
         slot_decref(replaced);
         slot_decref(numbers);
     }
 }
 
+static void check_int_operators(void) {
+    Value *result = aot_add(make_int(INT64_C(9007199254740993)), make_int(2));
+    int64_t exact;
+    assert(slot_int_value(eigs_container_slot(result), &exact) && exact == INT64_C(9007199254740995));
+    val_decref(result);
+    result = aot_idiv(make_int(-7), make_int(3));
+    assert(slot_int_value(eigs_container_slot(result), &exact) && exact == -3);
+    val_decref(result);
+    result = aot_bshr(make_int(-1), make_int(63));
+    assert(slot_int_value(eigs_container_slot(result), &exact) && exact == 1);
+    val_decref(result);
+
+    jmp_buf handler;
+    aot_try_push(&handler);
+    if (setjmp(handler) == 0) {
+        aot_add(make_int(INT64_MAX), make_int(1));
+        assert(!"expected signed integer overflow to raise");
+    }
+    aot_try_pop();
+    assert(g_error_kind == EK_VALUE && strstr(g_error_raw, "integer overflow"));
+    g_has_error = g_error_print_pending = 0;
+}
+
 static void check_number_boundaries(void) {
-    /* (#1665 arm D, EigenScript v0.46.0) A list element is a slot, and every
-     * stored number is num_guard'ed on the way in (container.h), so the old
-     * unguarded heap-number element (an INFINITY written through the box) can
-     * no longer be built. What remains of this boundary: the guarded
-     * immediate is read back raw, with no second guard and no flags. */
-    EigsSlot numbers = one_item(make_num(INFINITY));   /* stored as EIGS_NUM_MAX */
     EigsSlot result = slot_null();
+    EigsSlot numbers = one_item(make_float(INFINITY));
     g_math_flags = 0;
     index_i(&result, numbers, 0);
-    assert(slot_is_num(result) && aot_slot_num_proven(result) == EIGS_NUM_MAX);
+    assert(slot_is_f64(result) && aot_slot_num_proven(result) == INFINITY);
     assert(g_math_flags == 0);
     slot_decref(numbers);
 
-    Value *buffer = xcalloc(1, sizeof(Value));
-    buffer->type = VAL_BUFFER;
-    buffer->refcount = 1;
-    buffer->data.buffer.count = 1;
-    buffer->data.buffer.data = xcalloc(1, sizeof(double));
-    EigsSlot values = slot_from_value(buffer);
-    buffer->data.buffer.data[0] = INFINITY;
-    g_math_flags = 0;
-    index_s(&result, values, slot_from_num(0));
-    assert(slot_is_num(result) && aot_slot_num_proven(result) == EIGS_NUM_MAX);
-    assert(g_math_flags == EIGS_MATH_OVERFLOW);
-    buffer->data.buffer.data[0] = NAN;
-    g_math_flags = 0;
-    {
-        /* Zero/INVALID is the soft-mode scalar contract, not the boot default. */
-        int saved_strict = g_strict;
-        g_strict = 0;
-        index_v(&result, values, make_num(0));
-        assert(slot_is_num(result) && aot_slot_num_proven(result) == 0);
-        assert(g_math_flags == EIGS_MATH_INVALID);
-        g_strict = saved_strict;
+    /* A large integer needs a real box. Replacing its sole owning container
+     * must retain the element without changing its exact value or kind. */
+    const int64_t cases[] = {SLOT_SMI_MIN, 0, SLOT_SMI_MAX, INT64_MIN, INT64_MAX};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        EigsSlot list = one_item(make_int(cases[i]));
+        index_s(&list, list, slot_from_int(0));
+        int64_t got;
+        assert(slot_int_value(list, &got) && got == cases[i]);
+        slot_decref(list);
     }
-    slot_decref(values);
+
+    /* Lists preserve IEEE values, but reading a nonfinite buffer element
+     * raises. Check the real AOT handler transition and diagnostics. */
+    Value *buffer = aot_make_buffer(1, 0, 0, NULL);
+    const double cells[] = {INFINITY, NAN};
+    for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); ++i) {
+        jmp_buf handler;
+        buffer->data.buffer.data[0] = cells[i];
+        aot_try_push(&handler);
+        if (setjmp(handler) == 0) {
+            aot_buffer_read_num(buffer, 0);
+            assert(!"expected a nonfinite buffer read to raise");
+        }
+        aot_try_pop();
+        assert(g_error_kind == EK_VALUE);
+        assert(strstr(g_error_raw, "finite number"));
+        g_has_error = g_error_print_pending = 0;
+    }
+    val_decref(buffer);
     slot_decref(result);
 }
-
-/* check_arena_elements was removed with the bump arena (EigenScript v0.46.0,
- * #1665): there are no arena values to promote. */
 
 static int scalar_index_eq(EigsSlot table, EigsSlot index, EigsSlot rhs) {
 #ifdef SLOT_INDEX_BASELINE
@@ -142,61 +163,34 @@ static int scalar_sum_eq_num(EigsSlot left, EigsSlot right, double expected) {
 }
 static void check_scalar_consumers(void) {
     g_math_flags = 0;
-    assert(scalar_sum_eq_num(slot_from_num(EIGS_NUM_MAX), slot_from_num(EIGS_NUM_MAX), EIGS_NUM_MAX));
+    assert(scalar_sum_eq_num(slot_from_f64(1e308), slot_from_f64(1e308), INFINITY));
     assert(g_math_flags == EIGS_MATH_OVERFLOW);
     g_math_flags = 0;
-    assert(scalar_sum_eq_num(slot_from_num(-EIGS_NUM_MAX), slot_from_num(-EIGS_NUM_MAX), -EIGS_NUM_MAX));
+    assert(scalar_sum_eq_num(slot_from_f64(-1e308), slot_from_f64(-1e308), -INFINITY));
     assert(g_math_flags == EIGS_MATH_OVERFLOW);
-    /* (#1665 arm D) the heap INFINITY / heap-NaN element cases are gone with
-     * slot storage: a stored element is a guarded immediate (never inf or
-     * NaN). The guarded maximum still reads back raw, without flags. */
-    EigsSlot numbers = one_item(make_num(INFINITY));   /* stored as EIGS_NUM_MAX */
+
+    EigsSlot numbers = one_item(make_float(INFINITY));
     g_math_flags = 0;
-    assert(scalar_index_eq_num(numbers, slot_from_num(0), EIGS_NUM_MAX));
-    assert(g_math_flags == 0); /* list read is raw: no second guard */
-    slot_decref(numbers);
-    numbers = one_item(make_num(17));
-    g_math_flags = 0;
-    {
-        /* Materializing the NaN index as zero explicitly requires soft mode. */
-        int saved_strict = g_strict;
-        g_strict = 0;
-        assert(scalar_index_eq_num(numbers, slot_from_num(NAN), 17));
-        assert(g_math_flags == EIGS_MATH_INVALID); /* immediate index materializes */
-        g_strict = saved_strict;
-    }
-    assert(scalar_index_eq_num(numbers, slot_from_num(-1), 17));
+    assert(scalar_index_eq_num(numbers, slot_from_int(0), INFINITY));
+    assert(g_math_flags == 0);
     slot_decref(numbers);
 
-    Value *buffer = xcalloc(1, sizeof(Value));
-    buffer->type = VAL_BUFFER;
-    buffer->refcount = 1;
-    buffer->data.buffer.count = 1;
-    buffer->data.buffer.data = xcalloc(1, sizeof(double));
-    EigsSlot values = slot_from_value(buffer);
-    buffer->data.buffer.data[0] = INFINITY;
-    g_math_flags = 0;
-    assert(scalar_index_eq_num(values, slot_from_num(0), EIGS_NUM_MAX));
-    assert(g_math_flags == EIGS_MATH_OVERFLOW);
-    buffer->data.buffer.data[0] = NAN;
-    g_math_flags = 0;
-    {
-        /* Match the soft-mode buffer-read contract in both helper arms. */
-        int saved_strict = g_strict;
-        g_strict = 0;
-        assert(scalar_index_eq_num(values, slot_from_num(0), 0));
-        assert(g_math_flags == EIGS_MATH_INVALID);
-        g_strict = saved_strict;
-    }
+    numbers = one_item(make_int(INT64_C(9007199254740993)));
+    assert(!scalar_index_eq_num(numbers, slot_from_int(-1), 9007199254740992.0));
+    slot_decref(numbers);
+
+    double cell = 2.5;
+    EigsSlot values = slot_from_value(aot_make_buffer(1, 0, 0, &cell));
+    assert(scalar_index_eq_num(values, slot_from_int(0), cell));
     slot_decref(values);
 
     for (int k = 0; k < 300; ++k) {
         EigsSlot child = one_item(make_str("scalar retained"));
         EigsSlot parent = one_item(slot_as_ptr(child));
         EigsSlot right = one_item(make_str("scalar retained"));
-        assert(scalar_index_eq(parent, slot_from_num(0), right));
+        assert(scalar_index_eq(parent, slot_from_f64(0), right));
         slot_decref(right);
-        scalar_sum_store(&parent, parent, slot_from_num(0), slot_from_num(0));
+        scalar_sum_store(&parent, parent, slot_from_f64(0), slot_from_f64(0));
         assert(strcmp(list_get_ref(slot_as_ptr(parent), 0)->data.str, "scalar retained") == 0);
         slot_decref(parent);
     }
@@ -206,6 +200,7 @@ int main(void) {
     Env *env = aot_boot();
     check_aliases();
     check_number_boundaries();
+    check_int_operators();
     check_scalar_consumers();
     puts("slot index: 300 alias cycles; heap/buffer boundaries OK; scalar consumers OK");
     /* LSan's nonzero exit can bypass the normal stdio flush. */
