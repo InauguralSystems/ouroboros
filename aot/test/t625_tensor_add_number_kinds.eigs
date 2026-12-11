@@ -1,0 +1,35 @@
+# List add decides the result kind per pair, including after another tensor
+# call. Exercise a value that a flat double cannot represent.
+left is [[9007199254740993, 2.0], [3, 4]]
+right is [2, 1]
+summed is add of [left, right]
+print of summed
+again is add of [summed, right]
+print of again
+nonnegative is relu of again
+mixed is add of [nonnegative, right]
+print of mixed
+try:
+    too_large is add of [[9223372036854775807], [1]]
+    print of too_large
+catch e:
+    print of e.kind
+    print of e.message
+    print of e.line
+# Outward writes must retain the result after the function releases its frame.
+acc is add of [[1], [1]]
+define grow() as:
+    acc is add of [acc, [3]]
+    return acc
+print of (grow of null)
+print of acc
+print of (grow of null)
+print of acc
+values is buffer of 4
+values[0] is 10
+values[2] is 30
+matrix is reshape of [values, 2, 2]
+offsets is buffer of 2
+offsets[1] is 7
+shifted is add of [offsets, matrix]
+print of [shifted[0], shifted[1], shifted[2], shifted[3]]

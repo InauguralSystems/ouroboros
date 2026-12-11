@@ -1,0 +1,6 @@
+# The string binder shadows an integer module binding during the loop.
+# The original integer must still be visible once the loop finishes.
+v is 1
+for v in ["a", "b"]:
+    print of v
+print of v

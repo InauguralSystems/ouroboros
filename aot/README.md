@@ -579,11 +579,11 @@ bounded-range analysis eliding guards toward the raw ceiling (~11× on cloud).
 So no-NaN/Inf stays universal and the language still vectorizes — niche by
 identity, general by implementation. Full write-up: **`DESIGN_no_nan_simd.md`**.
 
-That NaN→0 is now the soft half only. Since EigenScript#1361 the runtime is strict
-by default and a NaN RAISES; the NaN→0 stand-in applies only under `EIGS_STRICT=0`.
-The packed loops therefore clamp with `aot_vguardp`, which lets a NaN propagate,
-and test each stored chunk once (`aot_vnanany`); a NaN chunk is not stored and
-the scalar loop raises (or zeroes) in the VM's element order.
+The current EigenScript pin preserves IEEE results and tracks arithmetic flags.
+Buffer element reads and stores require finite values. Packed loops mark
+nonfinite operands and intermediate results with `aot_vprobe` and test each
+chunk before storing it. The scalar loop replays a marked chunk in source
+order, preserving prior writes and the runtime diagnostic in both strict modes.
 
 **Implemented.** The AOT recognizes the element-wise buffer-map pattern
 (`loop while ctr < bound: buf[ctr] is <+/-/* over buf[ctr] reads & literals>;
@@ -618,12 +618,11 @@ elides the guard and emits raw vector arithmetic (`test/t9_broadcast`).
 `_vi+k`). The counter isn't a literal-bounded scalar, so these maps stay guarded
 (sound). `test/t10_iota`.
 
-**Division.** `/` vectorizes via `aot_vdivn`: a packed `div` with every `b==0`
-lane forced to NaN, so the chunk's one NaN test hands it to the scalar loop, which
-raises `division by zero` at the VM's element (in both strict modes, as the VM
-does). It's never elided (no lower bound on the divisor), so div maps stay
-guarded. `test/t11_div`; the zero-divisor lane positions are pinned by
-`test/t369_vec_div_zero_lane_strict`.
+**Division.** `aot_vdiv_probe` marks nonfinite quotients for scalar replay.
+A nonzero value divided by zero yields infinity, which raises when stored
+in a buffer. `test/t369_vec_div_zero_lane_strict` exercises divisors at
+different lane positions. `test/t362_vec_chunk_prefix_strict` checks the
+writes preceding a nonfinite read or an overflowing product.
 
 ## Numeric functions (slice 2)
 

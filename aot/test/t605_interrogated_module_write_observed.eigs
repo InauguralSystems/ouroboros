@@ -1,0 +1,9 @@
+# (#387) Predicates inside the function observe the updates to the module binding.
+z is 1.0
+define u() as:
+    z is 0.25
+    z is 0.5
+    print of (converged of z)
+    return prev of z
+print of (u of [])
+print of z

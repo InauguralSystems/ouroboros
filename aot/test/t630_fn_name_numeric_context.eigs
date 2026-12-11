@@ -1,0 +1,13 @@
+# A function in an unreachable arithmetic expression must compile. When
+# that expression executes, the caught error identifies the function type.
+define g(x) as:
+    return x + 1
+print of "start"
+if 1 == 2:
+    print of (g + 1)
+print of "done"
+try:
+    print of (g + 1)
+catch err:
+    print of err.kind
+    print of err.message

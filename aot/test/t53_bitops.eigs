@@ -1,7 +1,5 @@
-# #64 increment 1 / #73: infix bitwise ops with the VM's INT_BINOP semantics —
-# int64 two's-complement over the numeric value, shift counts masked to 0..63,
-# result cast (double) exactly as the VM does. Unary ~ is OP_BNOT (#73: it
-# used to silently emit logical not — VM -6, AOT 0 on ~5).
+# Integer bit operations and Lua shifts (EigenScript N8). A shift by
+# 64 or more bits returns zero. Negative counts reverse direction.
 print of (0xEDB88320 & 1)
 print of (0xEDB88320 | 0x12345678)
 print of (0xEDB88320 ^ 0xFFFFFFFF)
@@ -9,12 +7,15 @@ print of (1 << 31)
 print of (0xEDB88320 >> 4)
 print of (~5)
 print of (~(0 - 1))
-# shift-count masking (defined for any count, like the hardware)
+# Shift counts at and beyond the word width.
 print of (1 << 64)
 print of (1 << 65)
 print of (256 >> 65)
-# negative operand: >> is arithmetic (sign-propagating) on int64
+# Right shift fills vacated bits with zeros.
 print of ((0 - 8) >> 1)
+print of (8 << -2)
+print of (8 >> -2)
+print of (type of (1 << 31))
 print of ((0 - 1) & 0xFF)
 # precedence chain: shift binds tighter than &, & tighter than ^, ^ tighter than |
 print of (1 | 2 ^ 6 & 12 << 1)

@@ -1,0 +1,7 @@
+# The omitted third argument is null. The guarded return still sees both
+# supplied arguments at the native call boundary.
+define third(a, b, c) as:
+    if c == null:
+        return a + b
+    return a + b + c
+print of (third of [1, 2])

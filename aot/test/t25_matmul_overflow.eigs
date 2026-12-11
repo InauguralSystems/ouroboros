@@ -26,7 +26,10 @@ i is 0
 loop while i < (Din * Dout):
     W[i] is big
     i is i + 1
-matmul of [O, X, W, S, Din, Dout]
+try:
+    matmul of [O, X, W, S, Din, Dout]
+catch e:
+    print of e.message
 i is 0
 loop while i < (S * Dout):
     print of O[i]

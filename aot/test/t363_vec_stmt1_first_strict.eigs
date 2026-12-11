@@ -1,29 +1,10 @@
-# (#1361) First-statement-first control for element/chunk replay ordering.
-# At element4 (chunk start at widths2/4), statement1 reads raw NaN; statement2
-# reads another raw NaN only at later element5. Strict1 must fail at the first
-# read with prior lanes intact. Strict0 normalizes both reads and completes.
-# Keep full outputs; raw-infinity extraction separately pins scalar clamping.
-raw_inf_buf is buffer of 4
-raw_inf_buf[0] is 1e300
-raw_inf_buf[1] is 1e300
-raw_inf_buf[2] is 1e300
-raw_inf_buf[3] is 1e300
-raw_inf_mat is reshape of [raw_inf_buf, 2, 2]
-raw_inf is matmul of [raw_inf_mat, raw_inf_mat]
-print of (raw_inf[0] > 1e308)
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+# (#1361) NaNs at lane 4 in statement one and lane 5 in statement two select
+# the first failing statement and leave earlier output lanes intact.
+load_file of "data/strict_nan_seed.eigs"
 define h(a, z, c, o1, o2, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]
+        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
         o2[i] is c[i] - c[i] + z[i]
         i is i + 1
     return 0

@@ -1,8 +1,5 @@
-# (round 187, #203) `t[i]` on a tensor in a NUMERIC context reads the raw
-# element: a matmul that overflowed to inf compares as inf, as the VM's flat
-# buffer read does (boxing first clamped it to 1e308 -- test_store's
-# divergence). Printing still boxes (both sides show 1e+308). A shaped buffer
-# indexes flat; out of range is caught with the VM's kind.
+# Numeric and boxed scalar reads both reject nonfinite tensor elements. Other
+# rows exercise finite arithmetic and an out-of-range element.
 nb is buffer of 4
 nb[0] is 1e300
 nb[1] is 1e300
@@ -10,9 +7,18 @@ nb[2] is 1e300
 nb[3] is 1e300
 nm is reshape of [nb, 2, 2]
 np is matmul of [nm, nm]
-print of (np[0] > 1e308)
-print of np[0]
-print of (np[3] > 1e308)
+try:
+    print of (np[0] > 1e308)
+catch e:
+    print of e.message
+try:
+    print of np[0]
+catch e:
+    print of e.message
+try:
+    print of (np[3] > 1e308)
+catch e:
+    print of e.message
 sb is buffer of 3
 sb[0] is 1
 sb[1] is 2

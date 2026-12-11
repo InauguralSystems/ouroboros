@@ -1,0 +1,3 @@
+- Both compilers accept byte and Unicode scalar escapes in plain strings and f-strings, including nested interpolations (#392, EigenScript#2739).
+- The native compiler preserves integer and floating-point kinds in arithmetic, containers and calls. It supports floor division and the VM’s shift rules. Strict arithmetic follows EigenScript’s IEEE trap setting (#302, #388).
+- Imports resolve through the module’s own namespace and the standard library. Code that configures an imported module can pass an argument or call an exported setter (#372).

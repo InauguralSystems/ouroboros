@@ -1,0 +1,12 @@
+# Discarding a returned buffer must preserve the reference held by its caller
+# or module. Reuse each binding after the calls to expose a premature release.
+cells is buffer of 2
+define put(c, i) as:
+    c[i] is 8
+    return c
+define shared() as:
+    return cells
+for i in range of 2:
+    put of [cells, i]
+    shared of null
+print of [cells[0], cells[1]]

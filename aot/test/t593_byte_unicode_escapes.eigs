@@ -1,0 +1,5 @@
+# The generated C must retain escaped source bytes, including non-UTF-8 bytes.
+print of (ord of "\xff")
+print of "\x22\x5c"
+print of f"\x7b{1}\u{7d}"
+print of "\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}"

@@ -14,7 +14,7 @@
 #    the census, not by the flag (this is t107's lesson, one gate finer).
 #
 # `w` is the one NAMED channel; `acc`, `n`, `k`, `total`, `m` are named by no
-# observer read and compile as plain C numerics inside an OBSERVED function.
+# observer read. The floating constant factor stays a plain C double.
 total is 0.0
 define show(y) as:
     if (type of y) == "str":
@@ -23,11 +23,12 @@ define show(y) as:
         print of (y * 2)
     return 0
 define bump(k) as:
+    local factor is 0.5
     total is total + k
     local acc is 0.0
     local n is 0
     loop while n < 5:
-        acc is acc + (k * 0.5)
+        acc is acc + (k * factor)
         n is n + 1
     local m is acc + 1
     print of (show of "tag")

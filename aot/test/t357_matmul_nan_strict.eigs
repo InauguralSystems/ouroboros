@@ -16,7 +16,7 @@ bb[3] is 1
 am is reshape of [ab, 2, 2]
 bm is reshape of [bb, 2, 2]
 try:
-    r is matmul of [am, bm]
+    r is matmul of [am, bm]  # strict-site: aot_tensor_matmul
     print of r[3]
 catch e:
     print of e.kind

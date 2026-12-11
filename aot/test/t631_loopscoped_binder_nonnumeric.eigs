@@ -1,0 +1,7 @@
+# Interrogated string loop bindings retain their values and previous entries.
+define f(q) as:
+    for r in ["a", "b"]:
+        print of r
+        print of (prev of r)
+    return 0
+f of 1

@@ -1,0 +1,6 @@
+# The type name follows the value through literals, containers and dict misses.
+box is [null]
+items is {"present": null}
+print of (type of null)
+print of (type of box[0])
+print of (type of items["missing"])

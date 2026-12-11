@@ -1,0 +1,7 @@
+# The variable exists solely in the caller. The differential checks the
+# module path, variable, pass-explicitly diagnostic and exit code.
+importer_only is 372
+import _isolated_read
+for warm in range of 20:
+    _isolated_read.lookup of false
+print of (_isolated_read.lookup of true)

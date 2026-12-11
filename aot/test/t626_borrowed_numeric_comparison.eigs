@@ -1,0 +1,8 @@
+# Mixed comparisons borrow a live boxed integer in either operand position.
+define compare(k) as:
+    local lo is -10.5 < k
+    local hi is k <= 20.5
+    return [lo, hi, 0 - k]
+local call_compare is compare
+print of (call_compare of 7)
+print of (call_compare of 19)

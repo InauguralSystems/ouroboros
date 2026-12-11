@@ -72,7 +72,9 @@ RUN apt-get update \
 # messages name the SUPPLIED value in `print of` spelling, not the clamped C
 # int -- mirrored in aot_rt.h (aot_raise_index_range/aot_raise_slice_range,
 # ouroboros#334).
-ARG EIGS_REF=v0.48.0
+# Pin the integer/float runtime, byte and scalar escapes (#2861), and strict
+# UTF-8 conversion and JSON encoding (#2862) from EigenScript.
+ARG EIGS_REF=cd955b4d2110bd5c03f8c13ebd87a2eecb59fe11
 RUN mkdir -p /opt/eigenscript-src && cd /opt/eigenscript-src && git init -q \
  && git remote add origin https://github.com/InauguralSystems/EigenScript.git \
  && git fetch -q --depth 1 origin "${EIGS_REF}" && git checkout -q FETCH_HEAD \

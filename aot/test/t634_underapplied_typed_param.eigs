@@ -1,0 +1,7 @@
+# The omitted numeric argument is bound to null. The live branch returns
+# the supplied argument without coercing the omitted one.
+define add(a, b) as:
+    if a > 100:
+        return a + b
+    return a
+print of (add of [7])

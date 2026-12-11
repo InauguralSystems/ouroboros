@@ -40,7 +40,9 @@ define inloop() as:
         tot is tot + e
     return tot
 
-# 6. CONTROL: a free READ with no write anywhere in the module. Not in the
-#    rename set at all, so it must keep resolving outward into the importer.
+# 6. A module-owned binding configured through its exported setter.
+configured is 0
+define configure(value) as:
+    configured is value
 define readout() as:
-    return gouter + 1
+    return configured + 1

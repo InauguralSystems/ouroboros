@@ -20,3 +20,26 @@ t1 is thread_join of h1
 t2 is thread_join of h2
 print of t1
 print of t2
+
+# Both workers enter their loop and install a catch before the first throws.
+# The first must unwind its own frames while the second is still blocked.
+define guarded(ready, resume, token) as:
+    for ix in range of 1:
+        try:
+            send of [ready, 1]
+            recv of resume
+            throw of token
+        catch reason:
+            return reason
+ready1 is channel of 1
+ready2 is channel of 1
+go1 is channel of 1
+go2 is channel of 1
+one is spawn of [guarded, ready1, go1, "first"]
+recv of ready1
+two is spawn of [guarded, ready2, go2, "second"]
+recv of ready2
+send of [go1, 1]
+print of (thread_join of one)
+send of [go2, 1]
+print of (thread_join of two)

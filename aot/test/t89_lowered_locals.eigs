@@ -63,7 +63,7 @@ define numread(k) as:
     # context — the aot_lv_num path. Only the NUMERIC arm is exercised here;
     # the checked non-numeric arm dies, so it lives in t91_*_die.eigs. Splitting
     # them is the point: with `z is 5` left in front of the read, as this
-    # fixture first had it, aot_lv_num could only ever see slot_is_num and the
+    # fixture first had it, aot_lv_num could only take its numeric arm and the
     # checked arm could be replaced by `return 0.0` with the whole suite green.
     local z is 0
     if k > 100:

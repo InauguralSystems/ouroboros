@@ -34,13 +34,13 @@ define side(t) as:
     print of t
     return 1
 define f_sqrt(n) as:
-    return (side of "s") + (sqrt of (n - 5))
+    return (side of "s") + (sqrt of (n - 5))  # strict-site: sqrt
 define f_div(n) as:
     return (side of "d") + (1 / (n - 1))
 define f_nan(b) as:
     return (side of "n") + (b[0] - b[1])
 define f_dot(xb, zb) as:
-    return (side of "r") + (dot of [xb, zb])
+    return (side of "r") + (dot of [xb, zb])  # strict-site: dot
 define f_val(fn, n) as:
     return (fn of "v") + (sqrt of (n - 5))
 define f_deep(n) as:
@@ -114,19 +114,13 @@ tbl is []
 append of [tbl, h_side]
 etbl is []
 append of [etbl, ev]
-nb is buffer of 4
-nb[0] is 1e300
-nb[1] is 1e300
-nb[2] is 1e300
-nb[3] is 1e300
-nm is reshape of [nb, 2, 2]
-np is matmul of [nm, nm]
+# Use raw cells to reach the post-call buffer read and dot in every mode.
 ib is buffer of 2
-ib[0] is np[0]
-ib[1] is np[1]
+buf_set_bits of [ib, 0, 0x7ff0000000000000]
+buf_set_bits of [ib, 1, 0x7ff0000000000000]
 xb is buffer of 8
 xb[1] is 3
-xb[5] is np[0]
+buf_copy of [ib, 0, xb, 5, 1]
 zb is buffer of 8
 zb[1] is 2
 try:

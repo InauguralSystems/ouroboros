@@ -1,0 +1,14 @@
+define count(flag) as:
+    if flag:
+        sample is "start"
+        unobserved:
+            sample is "middle"
+        sample is "end"
+    return when is sample
+
+print of count of true
+try:
+    print of count of false
+catch error:
+    print of error.kind
+print of count of true

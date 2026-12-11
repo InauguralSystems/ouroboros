@@ -1,0 +1,14 @@
+# The original subscript appears in the integrality diagnostic for both
+# reads and writes; a failed write leaves the numeric cell intact.
+cells is buffer of 2
+for bits in [0x7ff8000000000000, 0x7ff0000000000000, 0xfff0000000000000]:
+    index is f64_from_bits of bits
+    try:
+        print of cells[index]
+    catch err:
+        print of [err.kind, err.message]
+    try:
+        cells[index] is 7
+    catch err:
+        print of [err.kind, err.message]
+print of cells[0]

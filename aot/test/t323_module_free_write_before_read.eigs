@@ -8,14 +8,7 @@
 # BOTH arms write (the meet); a nested `define` that binds the name; a nested
 # `define` that reads a name the encloser already bound (the arm that keeps
 # lib/ui_w_dialog in the envelope); a write at loop-body depth 0 read later in
-# the same body; and — the control that must never enter the rename set at all
-# — a free read with no write anywhere, which resolves outward into this
-# program (t322's rule, re-asserted here beside its refused neighbours).
-#
-# Planted fault: delete the `module_freeread_name` guard from splice_module and
-# this fixture stays GREEN while the four refuse fixtures go red; break the
-# guard the other way (drop the `func`/`assign` binding arms from fr_scan) and
-# THIS one goes red as a build refusal. The pair brackets the boundary.
+# the same body; and an explicitly configured module binding.
 gouter is 100
 import _frok
 print of (_frok.wr of null)
@@ -24,4 +17,5 @@ print of (_frok.bothif of 0)
 print of ((_frok.mk of 3) of 4)
 print of (_frok.outerbind of null)
 print of (_frok.inloop of null)
+_frok.configure of gouter
 print of (_frok.readout of null)

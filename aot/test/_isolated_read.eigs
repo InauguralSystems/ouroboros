@@ -1,0 +1,8 @@
+# Take the failing branch after both function-entry and loop warm-up.
+define lookup(should_read) as:
+    total is 0
+    for i in range of 200:
+        total is total + i
+        if should_read and i == 150:
+            return importer_only
+    return total

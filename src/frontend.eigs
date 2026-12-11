@@ -18,6 +18,8 @@
 # Tokenizer
 # ============================================================
 
+import utf8
+
 # Token types (strings for readability):
 # "num", "str", "ident", "op", "kw", "newline", "indent", "dedent", "eof"
 # "lparen", "rparen", "lbracket", "rbracket", "lbrace", "rbrace"
@@ -52,6 +54,67 @@ define _hex_val(c) as:
     if i >= 16:
         return i - 6
     return i
+
+# Both string forms consume the same escape, apart from f-string braces.
+# Return the bytes to append and the position of the next source character.
+define _string_escape(source, slash, fstring, original, offset) as:
+    local size is len of source
+    local pos is slash + 1
+    if pos >= size:
+        throw of "ouroboros: unterminated string escape"
+    local esc is char_at of [source, pos]
+    local msg is "unknown escape"
+    if esc == "n":
+        return ["\n", pos + 1]
+    if esc == "r":
+        return ["\r", pos + 1]
+    if esc == "t":
+        return ["\t", pos + 1]
+    if (esc == "\\") or (esc == "\""):
+        return [esc, pos + 1]
+    if fstring and ((esc == "{") or (esc == "}")):
+        return [esc, pos + 1]
+    if esc == "x":
+        msg is "expected two hex digits after '\\x'"
+        if (pos + 2) < size:
+            local a is char_at of [source, pos + 1]
+            local b is char_at of [source, pos + 2]
+            if (_is_hex_digit of a) and (_is_hex_digit of b):
+                local byte is 16 * (_hex_val of a) + (_hex_val of b)
+                if byte != 0:
+                    return [(chr of byte), pos + 3]
+                msg is "a string cannot hold a NUL byte yet"
+    elif esc == "u":
+        msg is "expected hex digits in '\\u{...}'"
+        if ((pos + 1) < size) and ((char_at of [source, pos + 1]) == "{"):
+            pos is pos + 2
+            local start is pos
+            local cp is 0
+            loop while (pos < size) and (_is_hex_digit of (char_at of [source, pos])):
+                # Stop accumulating once invalid so a long escape never overflows.
+                if cp <= 0x10FFFF:
+                    cp is cp * 16 + (_hex_val of (char_at of [source, pos]))
+                pos is pos + 1
+            if (pos > start) and (pos < size) and ((char_at of [source, pos]) == "}"):
+                if cp == 0:
+                    msg is "a string cannot hold a NUL byte yet"
+                elif (cp > 0x10FFFF) or ((cp >= 0xD800) and (cp <= 0xDFFF)):
+                    msg is "expected a Unicode scalar value in '\\u{...}'"
+                else:
+                    return [(utf8.utf8_encode of cp), pos + 1]
+    elif esc == "0":
+        msg is "a string cannot hold a NUL byte yet"
+
+    # Positions count source bytes, including physical newlines in literals.
+    local line is 1
+    local column is 1
+    for i in range of (offset + slash):
+        if (char_at of [original, i]) == "\n":
+            line is line + 1
+            column is 1
+        else:
+            column is column + 1
+    throw of ("ouroboros: " + msg + " at line " + (str of line) + ":" + (str of column))
 
 # Full keyword list matching C lexer
 _keywords is ["is", "of", "define", "as", "if", "else", "elif", "loop", "while", "return", "and", "or", "not", "for", "in", "null", "true", "false", "try", "catch", "break", "continue", "import", "match", "case", "unobserved", "local", "prev", "at", "what", "who", "when", "where", "why", "how", "converged", "stable", "improving", "oscillating", "diverging", "equilibrium"]
@@ -92,7 +155,60 @@ define _interrogative_index(word) as:
             return i
     return 0
 
+# Return the matching interpolation brace. Only braces in expression code
+# contribute to depth. A nested f-string has its own literal and expression
+# regions, both of which may contain quotes or escaped braces.
+define _fstr_interp_end(source, start, nesting, original, offset) as:
+    local size is len of source
+    local pos is start
+    local depth is 1
+    loop while pos < size:
+        local c is char_at of [source, pos]
+        if (c == "f") and (pos + 1 < size) and ((char_at of [source, pos + 1]) == "\"") and ((pos == start) or (not (_is_alnum of (char_at of [source, pos - 1])))):
+            if nesting >= 64:
+                throw of "ouroboros: f-string nesting too deep (max 64 levels)"
+            pos is pos + 2
+            loop while pos < size:
+                local fc is char_at of [source, pos]
+                if fc == "\"":
+                    pos is pos + 1
+                    break
+                elif fc == "\\":
+                    pos is (_string_escape of [source, pos, true, original, offset])[1]
+                elif fc == "{":
+                    pos is _fstr_interp_end of [source, pos + 1, nesting + 1, original, offset]
+                    if pos < size:
+                        pos is pos + 1
+                else:
+                    pos is pos + 1
+        elif c == "\"":
+            pos is pos + 1
+            loop while pos < size:
+                local sc is char_at of [source, pos]
+                pos is pos + 1
+                if sc == "\"":
+                    break
+                if (sc == "\\") and (pos < size):
+                    pos is pos + 1
+        elif c == "#":
+            loop while (pos < size) and ((char_at of [source, pos]) != "\n"):
+                pos is pos + 1
+        else:
+            if c == "{":
+                depth is depth + 1
+            elif c == "}":
+                depth is depth - 1
+                if depth == 0:
+                    return pos
+            pos is pos + 1
+    return size
+
 define eigen_tokenize(source) as:
+    return _tokenize_at of [source, source, 0, 0]
+
+define _tokenize_at(source, original, offset, nesting) as:
+    if nesting >= 64:
+        throw of "ouroboros: f-string nesting too deep (max 64 levels)"
     tokens is []
     pos is 0
     line is 1
@@ -105,7 +221,7 @@ define eigen_tokenize(source) as:
         # Handle line start: measure indent
         if at_line_start == 1:
             at_line_start is 0
-            if bracket_depth == 0:
+            if (bracket_depth == 0) and (nesting == 0):
                 # lexer.c:252-256 measures indent in THREE ordered runs --
                 # spaces, then tabs, then trailing spaces -- and STOPS: a tab
                 # after that demotes to inline whitespace. This loop used to
@@ -211,6 +327,7 @@ define eigen_tokenize(source) as:
             if (handled == 0) and (c == "f") and ((pos + 1) < src_len):
                 if (char_at of [source, pos + 1]) == "\"":
                     pos is pos + 2
+                    fstr_line is line
                     # Wrap the whole desugaring in parens so the f-string is a
                     # single primary (like the C parser's TOK_FSTR), regardless
                     # of surrounding precedence. Without this, `print of f"..."`
@@ -227,42 +344,15 @@ define eigen_tokenize(source) as:
                             pos is pos + 1
                             reading_fstr is 0
                         elif fc == "\\":
-                            pos is pos + 1
-                            if pos < src_len:
-                                esc is char_at of [source, pos]
-                                if esc == "n":
-                                    buf is buf + "\n"
-                                elif esc == "t":
-                                    buf is buf + "\t"
-                                elif esc == "r":
-                                    # lexer.c:361 decodes \r; this table never
-                                    # did, and the first line of OUR OWN SOURCE
-                                    # to use "\r" exposed it: self-compiled,
-                                    # the comparison became c == "r" and the
-                                    # stage-2 lexer ate any lone identifier r
-                                    # before a newline ("return r" lost its
-                                    # operand). The bootstrap fixed point is
-                                    # the gate that caught it.
-                                    buf is buf + "\r"
-                                elif esc == "\\":
-                                    buf is buf + "\\"
-                                elif esc == "\"":
-                                    buf is buf + "\""
-                                elif esc == "{":
-                                    buf is buf + "{"
-                                elif esc == "}":
-                                    buf is buf + "}"
-                                else:
-                                    # EigenScript#2108: unknown escapes are
-                                    # lexer errors, not quote-removing text.
-                                    throw of ("ouroboros: unknown escape in f-string at line " + (str of line))
-                                pos is pos + 1
+                            decoded is _string_escape of [source, pos, true, original, offset]
+                            buf is buf + decoded[0]
+                            pos is decoded[1]
                         elif fc == "{":
                             # Emit accumulated literal
                             if ((len of buf) > 0) or (has_segments == 0):
                                 if has_segments == 1:
-                                    append of [tokens, ["op", "+", line, "synthetic"]]
-                                append of [tokens, ["str", buf, line]]
+                                    append of [tokens, ["op", "+", fstr_line, "synthetic"]]
+                                append of [tokens, ["str", buf, fstr_line]]
                                 has_segments is 1
                             buf is ""
                             pos is pos + 1
@@ -272,60 +362,16 @@ define eigen_tokenize(source) as:
                             else:
                                 has_segments is 1
                             append of [tokens, ["lparen", null, line]]
-                            append of [tokens, ["ident", "str", line]]
+                            append of [tokens, ["ident", "_#fstr", line]]
                             append of [tokens, ["kw", "of", line]]
                             append of [tokens, ["lparen", null, line]]
-                            # Collect expression text inside braces
-                            depth is 1
-                            expr_buf is ""
-                            loop while (pos < src_len) and (depth > 0):
-                                bc is char_at of [source, pos]
-                                if bc == "\"":
-                                    # #334's OTHER half, never mirrored: a
-                                    # string literal inside {...} is copied
-                                    # wholesale so its braces are text --
-                                    # f"{"a}b"}" prints a}b on the VM and this
-                                    # collector cut at the } inside the string
-                                    # ("unterminated string", rc 1). Escapes
-                                    # ride through in pairs, exactly as
-                                    # lexer.c:400-410 does.
-                                    expr_buf is expr_buf + bc
-                                    pos is pos + 1
-                                    loop while (pos < src_len) and ((char_at of [source, pos]) != "\""):
-                                        local bsc is char_at of [source, pos]
-                                        if (bsc == "\\") and ((pos + 1) < src_len):
-                                            expr_buf is expr_buf + bsc
-                                            pos is pos + 1
-                                            bsc is char_at of [source, pos]
-                                        expr_buf is expr_buf + bsc
-                                        pos is pos + 1
-                                    if pos < src_len:
-                                        expr_buf is expr_buf + "\""
-                                        pos is pos + 1
-                                elif bc == "{":
-                                    depth is depth + 1
-                                    expr_buf is expr_buf + bc
-                                    pos is pos + 1
-                                elif bc == "}":
-                                    depth is depth - 1
-                                    if depth > 0:
-                                        expr_buf is expr_buf + bc
-                                    pos is pos + 1
-                                else:
-                                    expr_buf is expr_buf + bc
-                                    pos is pos + 1
-                            # C lexer: a brace expression still open at
-                            # end-of-source is a loud error (#99).
-                            if depth > 0:
-                                throw of ("ouroboros: unterminated f-string expression at line " + (str of line))
-                            # Recursively tokenize the inner expression.
-                            # Layout tokens from the sub-lex are meaningless
-                            # inside a spliced expression — the C lexer drops
-                            # NEWLINE, INDENT and DEDENT; dropping only
-                            # eof/newline left `f"v={ 1 + 2 }"` with a stray
-                            # indent token (leading space = line-start indent
-                            # in the sub-lex) and broke the parse (#99).
-                            inner_tokens is eigen_tokenize of expr_buf
+                            expr_start is pos
+                            expr_end is _fstr_interp_end of [source, pos, nesting, original, offset]
+                            if expr_end == src_len:
+                                throw of ("ouroboros: unterminated f-string expression at line " + (str of fstr_line))
+                            expr_buf is substr of [source, expr_start, expr_end - expr_start]
+                            pos is expr_end + 1
+                            inner_tokens is _tokenize_at of [expr_buf, original, offset + expr_start, nesting + 1]
                             for iti in range of (len of inner_tokens):
                                 itok is inner_tokens[iti]
                                 if itok[0] != "eof":
@@ -334,28 +380,32 @@ define eigen_tokenize(source) as:
                                             if itok[0] != "dedent":
                                                 itok[2] is itok[2] + line - 1
                                                 append of [tokens, itok]
+                            line is line + (len of (split of [expr_buf, "\n"])) - 1
                             append of [tokens, ["rparen", null, line]]
                             append of [tokens, ["rparen", null, line]]
                         else:
                             buf is buf + fc
+                            if fc == "\n":
+                                line is line + 1
                             pos is pos + 1
                     # C lexer: an f-string still open at end-of-source is a
                     # loud "unterminated f-string" error (#99).
                     if reading_fstr == 1:
-                        throw of ("ouroboros: unterminated f-string at line " + (str of line))
+                        throw of ("ouroboros: unterminated f-string at line " + (str of fstr_line))
                     # Emit trailing literal
                     if (len of buf) > 0:
                         if has_segments == 1:
-                            append of [tokens, ["op", "+", line, "synthetic"]]
-                        append of [tokens, ["str", buf, line]]
+                            append of [tokens, ["op", "+", fstr_line, "synthetic"]]
+                        append of [tokens, ["str", buf, fstr_line]]
                     elif has_segments == 0:
-                        append of [tokens, ["str", "", line]]
-                    append of [tokens, ["rparen", null, line]]  # close the wrap
+                        append of [tokens, ["str", "", fstr_line]]
+                    append of [tokens, ["rparen", null, fstr_line]]  # close the wrap
                     handled is 1
             # Strings
             if (handled == 0) and (c == "\""):
                 pos is pos + 1
                 buf is ""
+                str_line is line
                 reading_str is 1
                 loop while (pos < src_len) and (reading_str == 1):
                     ch is char_at of [source, pos]
@@ -363,33 +413,20 @@ define eigen_tokenize(source) as:
                         pos is pos + 1
                         reading_str is 0
                     elif ch == "\\":
-                        pos is pos + 1
-                        esc is char_at of [source, pos]
-                        if esc == "n":
-                            buf is buf + "\n"
-                        elif esc == "t":
-                            buf is buf + "\t"
-                        elif esc == "r":
-                            # see the f-string site: lexer.c:361 parity
-                            buf is buf + "\r"
-                        elif esc == "\\":
-                            buf is buf + "\\"
-                        elif esc == "\"":
-                            buf is buf + "\""
-                        else:
-                            # Braces are accepted only by the f-string
-                            # decoder above; every other escape is an error.
-                            throw of ("ouroboros: unknown escape in string at line " + (str of line))
-                        pos is pos + 1
+                        decoded is _string_escape of [source, pos, false, original, offset]
+                        buf is buf + decoded[0]
+                        pos is decoded[1]
                     else:
                         buf is buf + ch
+                        if ch == "\n":
+                            line is line + 1
                         pos is pos + 1
                 # C lexer: a string still open at end-of-source is a loud
                 # "unterminated string" error — emitting the accumulated
                 # buffer silently swallowed every following line (#99).
                 if reading_str == 1:
-                    throw of ("ouroboros: unterminated string at line " + (str of line))
-                append of [tokens, ["str", buf, line]]
+                    throw of ("ouroboros: unterminated string at line " + (str of str_line))
+                append of [tokens, ["str", buf, str_line]]
                 handled is 1
             # Numbers (integer, decimal, leading-dot, scientific notation),
             # matching the C lexer's strtod. A leading `.` starts a number only
@@ -417,17 +454,16 @@ define eigen_tokenize(source) as:
                         if (_is_hex_digit of (char_at of [source, pos + 2])):
                             is_hex is 1
                 if is_hex == 1:
-                    hval is 0
+                    hex_start is pos
                     pos is pos + 2
                     reading_hex is 1
                     loop while (pos < src_len) and (reading_hex == 1):
                         hch is char_at of [source, pos]
                         if (_is_hex_digit of hch):
-                            hval is (hval * 16) + (_hex_val of hch)
                             pos is pos + 1
                         else:
                             reading_hex is 0
-                    append of [tokens, ["num", hval, line]]
+                    append of [tokens, ["num", num of (substr of [source, hex_start, pos - hex_start]), line]]
                     handled is 1
             if (num_start == 1) and (handled == 0):
                 buf is ""
@@ -496,11 +532,11 @@ define eigen_tokenize(source) as:
                 else:
                     append of [tokens, ["ident", buf, line]]
                 handled is 1
-            # Three-character operators (<<=, >>=) — must precede the two-char
+            # Three-character operators (<<=, >>=, //=) — must precede the two-char
             # checks so longest-match wins.
             if (handled == 0) and ((pos + 2) < src_len):
                 three is (c + (char_at of [source, pos + 1])) + (char_at of [source, pos + 2])
-                if (three == "<<=") or (three == ">>="):
+                if (three == "<<=") or (three == ">>=") or (three == "//="):
                     append of [tokens, ["op", three, line]]
                     pos is pos + 3
                     handled is 1
@@ -540,7 +576,7 @@ define eigen_tokenize(source) as:
                     append of [tokens, ["op", two, line]]
                     pos is pos + 2
                     handled is 1
-                elif (two == "<<") or (two == ">>"):
+                elif (two == "<<") or (two == ">>") or (two == "//"):
                     append of [tokens, ["op", two, line]]
                     pos is pos + 2
                     handled is 1
@@ -647,7 +683,7 @@ define eigen_tokenize(source) as:
 #   ["break"]
 #   ["continue"]
 #   ["import", name]
-#   ["listcomp", expr, var, iter_expr, filter_expr_or_null]
+#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line]
 #   ["unobserved", body_stmts]
 #   ["interrogate", kind, expr]
 #   ["predicate", kind]
@@ -1333,6 +1369,8 @@ define _compound_base_op(op) as:
         return "*"
     if op == "/=":
         return "/"
+    if op == "//=":
+        return "//"
     if op == "%=":
         return "%"
     if op == "&=":
@@ -1426,10 +1464,10 @@ define _p_parse_mul(p) as:
             op_line is _p_op_line of p
             _p_advance of p
             left is _p_finish_binop of [["binop", "*", left, _p_parse_unary of p, op_line], p]
-        elif op == "/":
+        elif (op == "/") or (op == "//"):
             op_line is _p_op_line of p
             _p_advance of p
-            left is _p_finish_binop of [["binop", "/", left, _p_parse_unary of p, op_line], p]
+            left is _p_finish_binop of [["binop", op, left, _p_parse_unary of p, op_line], p]
         elif op == "%":
             op_line is _p_op_line of p
             _p_advance of p
@@ -1699,6 +1737,7 @@ define _p_parse_primary(p) as:
         return expr
 
     if tt == "lbracket":
+        local bracket_line is (_p_cur of p)[2]
         _p_advance of p
         # Empty list
         if (_p_peek_type of p) == "rbracket":
@@ -1718,7 +1757,7 @@ define _p_parse_primary(p) as:
                         _p_advance of p
                         filter_expr is _p_parse_expr of p
                 _p_expect of [p, "rbracket"]
-                return ["listcomp", first, var_tok[1], iter_expr, filter_expr]
+                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, bracket_line]
         elems is [first]
         loop while (_p_peek_type of p) == "comma":
             _p_advance of p
@@ -1890,6 +1929,8 @@ define _apply_binop(op, left, right) as:
         return left * right
     if op == "/":
         return left / right
+    if op == "//":
+        return left // right
     if op == "%":
         return left % right
     if op == "&":
@@ -1970,6 +2011,8 @@ define eigen_eval(node, env) as:
             return left * right
         if op == "/":
             return left / right
+        if op == "//":
+            return left // right
         if op == "%":
             return left % right
         # #1637: the host's own comparison -- a bool, with the C VM's raise on
@@ -2235,10 +2278,10 @@ define eigen_eval(node, env) as:
             source is read_text of path
         catch err:
             throw of f"import: module '{mod_name}' not found"
-        # Parse and eval in a child environment
+        # Imported modules start with a fresh builtin environment.
         mod_tokens is eigen_tokenize of source
         mod_ast is eigen_parse of mod_tokens
-        mod_env is _env_new of env
+        mod_env is _env_new of (_make_default_env of null)
         eigen_eval of [mod_ast, mod_env]
         # Collect bindings into a dict
         mod_dict is {}
@@ -2377,6 +2420,7 @@ define _make_default_env as:
     _env_set_local of [env, "flush", flush]
     _env_set_local of [env, "len", len]
     _env_set_local of [env, "str", str]
+    _env_set_local of [env, "_#fstr", str]
     _env_set_local of [env, "num", num]
     _env_set_local of [env, "append", append]
     _env_set_local of [env, "type", type]

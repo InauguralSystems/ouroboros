@@ -1094,7 +1094,7 @@ byte-exact-beats-loud-beats-silent:
    the VM's exact `cannot compare X and Y with 'op'` (EK_TYPE) on any
    other pair — the old macro answered 0 for EVERY non-num/num pair
    (`"a" < "b"` → 0 silently; `1 < "a"` ran past a VM stop). Type names
-   mirror slot_type_name: null reports "none" on every oracle-probed
+   mirror slot_type_name: null now reports "null" (#370) on each
    path (literal, dict miss, list element). t64 (parity) + t65 (_err).
 
 2. **Boxed function locals get a per-call env.** String/list/dict/null
@@ -2301,7 +2301,16 @@ refusal it replaces, not widen it.
 
 ---
 
-## F-OURO-42 — a module NUMERIC name a function both assigns and interrogates is an interrogated call-local (OP_SET_FN_NAME_LOCAL's frame binding), no longer a refusal — FIXED for the numeric class; CONSTRAINT for the boxed / observed / nested-reference members (#218)
+## F-OURO-42 — writes to an existing module binding and its history (#218, #387)
+
+EigenScript#2474 changed the routing described below. A plain write to
+an existing outer binding updates it even when the function interrogates
+the name or an inner function reads it. A local declaration and a
+loop-scoped binder still create separate bindings. If the module's
+conditional assignment never ran, there is no outer binding to update.
+
+**Historical behavior on the v0.43.0 pin**
+
 
 **The VM's rule (v0.43.0, `compiler.c` `emit_assign_for_tos` +
 `scan_for_interrogated`).** Inside a function, a plain assign to a name

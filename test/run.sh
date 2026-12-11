@@ -96,8 +96,8 @@ reject_one() {
   # rejected", so the hang case's own regression gate was green with the
   # no-progress guard reverted (proven by plant). A hang must FAIL BY NAME on
   # either arm; "rejected" means exited nonzero under its own power.
-  timeout 20 "$EIGS" "$OURO_TMP"/ouro_reject.eigs >/dev/null 2>&1; c_rc=$?
-  timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_reject.eigs >/dev/null 2>&1; f_rc=$?
+  timeout 20 "$EIGS" "$OURO_TMP"/ouro_reject.eigs >"$OURO_TMP"/reject-vm.log 2>&1; c_rc=$?
+  timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_reject.eigs >"$OURO_TMP"/reject-frontend.log 2>&1; f_rc=$?
   if [ "$c_rc" -eq 124 ] || [ "$c_rc" -eq 137 ]; then
     echo "FAIL: C oracle HUNG on [$(printf '%s' "$1" | tr '\n' ';')]"; fail=1
   elif [ "$f_rc" -eq 124 ] || [ "$f_rc" -eq 137 ]; then
@@ -106,6 +106,13 @@ reject_one() {
     echo "FAIL: C oracle accepted [$(printf '%s' "$1" | tr '\n' ';')] (reject case is stale)"; fail=1
   elif [ "$f_rc" -eq 0 ]; then
     echo "FAIL: accepted [$(printf '%s' "$1" | tr '\n' ';')] (should reject)"; fail=1
+  elif [ "$#" -eq 2 ] && {
+    ! head -n 1 "$OURO_TMP"/reject-vm.log | grep -Eq "line $2(:|$)" ||
+    ! head -n 1 "$OURO_TMP"/reject-frontend.log | grep -Eq "line $2(:|$)"
+  }; then
+    echo "FAIL: expected rejection at line $2"
+    head -n 1 "$OURO_TMP"/reject-vm.log "$OURO_TMP"/reject-frontend.log
+    fail=1
   else
     echo "PASS: rejected [$(printf '%s' "$1" | tr '\n' ';')]"
   fi
@@ -205,9 +212,8 @@ reject_one 'for false in [1]:
 reject_one 'print of true[0]'
 reject_one 'x is true.y'
 reject_one 'print of (report of converged)'
-# EigenScript#2108: only n/t/r/backslash/quote escapes are accepted in plain
-# strings; f-strings additionally accept escaped braces. Unknown escapes,
-# including a backslash immediately followed by a newline, are lexer errors.
+# Unknown escapes, including a backslash immediately followed by a newline,
+# are lexer errors (EigenScript#2108).
 reject_one 'print of "plain\q"'
 reject_one 'print of "plain\0"'
 reject_one 'print of "plain\u"'
@@ -218,6 +224,15 @@ reject_one 'print of f"fstr\0"'
 reject_one 'print of f"fstr\u"'
 reject_one 'print of f"fstr\
 continued"'
+# Byte escapes require two hex digits and Unicode escapes a nonzero scalar.
+for escape in '\x4' '\xg0' '\x00' '\u{}' '\u{0}' '\u{D800}' '\u{DFFF}' '\u{110000}' '\u{123' '\u{ffg}'; do
+    reject_one "print of \"$escape\""
+    reject_one "print of f\"$escape\""
+done
+# Preserve the outer source position through both levels of interpolation.
+# The preceding multibyte character makes a character-based column wrong.
+reject_one 'x is "ok"
+print of f"é{f"code {len of "\x0"}"}"' 2:31
 # EigenScript#1908: every source binder reserves __name__ forms as E006.
 reject_one 'f is (__lambda__) => __lambda__'
 reject_one 'x is [v for __comp__ in [1]]'

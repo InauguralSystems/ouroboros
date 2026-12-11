@@ -3,5 +3,7 @@
 define setit() as:
     gx is 5
     return 0
-define getit() as:
+define getit(initial) as:
+    if initial != null:
+        return initial
     return gx

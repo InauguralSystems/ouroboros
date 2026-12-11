@@ -1,0 +1,7 @@
+# (#387) The module binding can change from numeric to string.
+z is 1.0
+define u() as:
+    z is "s"
+    return prev of z
+print of (u of [])
+print of z

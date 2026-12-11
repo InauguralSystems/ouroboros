@@ -11,6 +11,7 @@
  * mirrored here so the VM hot path stays untouched and the VM remains the
  * differential oracle. */
 #include "eigs_embed.h"
+#include "builtins_internal.h"
 #include "eigenscript.h"
 #include "value_slot.h"
 #include "trace.h"
@@ -21,46 +22,56 @@
 #include <string.h>
 #include <setjmp.h>      /* round 153: try/catch handlers */
 
-/* ---- THE raw number readers (#1637, EigenScript#1647) -------------------
- * Since the bool type, a Value's number member (data.num_) and a slot's
- * (d_) are meaningful only when the type says VAL_NUM / slot_is_num; read
- * on a bool they are a silent wrong number. This block is the ONLY code in
- * the AOT that names VAL_NUM_RAW or SLOT_NUM_RAW. Each reader is one line
- * that tests the type BEFORE it touches the member; *_proven is for a path
- * already type-proven by its caller and dies by name if the proof was
- * wrong (never a silent read). Right after the block the two macros are
- * replaced, and both members are renamed out of reach, so a raw read in
- * the rest of this header or in any C that compile.eigs emits does not
- * COMPILE. aot/core_check.sh pins the block's shape. */
+/* ---- THE raw number readers ----
+ * Numeric contexts that explicitly require a C double (buffers, tensors)
+ * promote integers here. General operators keep the original kind and go
+ * through eigs_op_binary/unary. No other AOT code reads a payload directly. */
 static void __attribute__((noinline, cold, noreturn)) aot_unproven_number(const char *what, int type) {
     fprintf(stderr, "AOT internal error: %s read as a number holds type %d\n", what, type);
     exit(1);
 }
-static inline int aot_num_if(const Value *v, double *d) { if (v && v->type == VAL_NUM) { *d = VAL_NUM_RAW(v); return 1; } return 0; }
-static inline double aot_num_proven(const Value *v) { if (v && v->type == VAL_NUM) return VAL_NUM_RAW(v); aot_unproven_number("a value", v ? (int)v->type : -1); }
-static inline void aot_num_put(Value *v, double d) { if (v && v->type == VAL_NUM) { VAL_NUM_RAW(v) = d; return; } aot_unproven_number("a store target", v ? (int)v->type : -1); }
-
-/* Validate a list-pattern RHS before any target is written.  The bytecode VM's
- * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
- * to the ordinary assignment opcodes; the emitter follows the same ordering. */
-static inline void aot_destructure_check(Value *v, int n) {
-    if (!v || v->type != VAL_LIST)
-        rt_error(EK_TYPE, g_trace_current_line,
-                 "destructuring requires a list, got %s",
-                 v ? val_type_name(v->type) : "none");
-    if (v->data.list.count != n)
-        rt_error(EK_VALUE, g_trace_current_line,
-                 "destructuring expected list of length %d, got %d",
-                 n, v->data.list.count);
+static inline int64_t aot_unbox_i64_owned(Value *v) {
+    if (!v || v->type != VAL_INT)
+        aot_unproven_number("an int64 assignment", v ? (int)v->type : -1);
+    int64_t value = eigs_number_arg(v, "int64 assignment").value.i64;
+    val_decref(v);
+    return value;
 }
-static inline void aot_num_init(Value *v, double d) { v->type = VAL_NUM; VAL_NUM_RAW(v) = d; }
-static inline int aot_slot_num_if(EigsSlot s, double *d) { if (slot_is_num(s)) { *d = SLOT_NUM_RAW(s); return 1; } return 0; }
-static inline double aot_slot_num_proven(EigsSlot s) { if (slot_is_num(s)) return SLOT_NUM_RAW(s); aot_unproven_number("a slot", -2); }
-#undef VAL_NUM_RAW
-#undef SLOT_NUM_RAW
-#define VAL_NUM_RAW(v)  aot_raw_number_read_outside_the_reader_block
-#define SLOT_NUM_RAW(s) aot_raw_number_read_outside_the_reader_block
-#define num_ aot_raw_number_member_outside_the_reader_block
+static inline int aot_num_if(const Value *v, double *out) {
+    if (v && v->type == VAL_FLOAT) { *out = VAL_F64_RAW(v); return 1; }
+    if (v && v->type == VAL_INT) { *out = (double)VAL_I64_RAW(v); return 1; }
+    return 0;
+}
+static inline double aot_num_proven(const Value *v) {
+    double d;
+    if (aot_num_if(v, &d)) return d;
+    aot_unproven_number("a value", v ? (int)v->type : -1);
+}
+static inline void aot_num_put(Value *v, double d) {
+    if (v && v->type == VAL_FLOAT) { VAL_F64_RAW(v) = d; return; }
+    aot_unproven_number("a float store target", v ? (int)v->type : -1);
+}
+
+static inline void aot_num_init(Value *v, double d) { v->type = VAL_FLOAT; VAL_F64_RAW(v) = d; }
+static inline int aot_slot_num_if(EigsSlot s, double *out) {
+    if (slot_f64_value(s, out)) return 1;
+    int64_t i;
+    if (slot_int_value(s, &i)) { *out = (double)i; return 1; }
+    return 0;
+}
+static inline double aot_slot_num_proven(EigsSlot s) {
+    double d;
+    if (aot_slot_num_if(s, &d)) return d;
+    aot_unproven_number("a slot", -2);
+}
+#undef VAL_F64_RAW
+#undef VAL_I64_RAW
+#undef SLOT_F64_RAW
+#define VAL_F64_RAW(v) aot_raw_number_read_outside_the_reader_block
+#define VAL_I64_RAW(v) aot_raw_number_read_outside_the_reader_block
+#define SLOT_F64_RAW(s) aot_raw_number_read_outside_the_reader_block
+#define f64_ aot_raw_float_member_outside_the_reader_block
+#define i64_ aot_raw_int_member_outside_the_reader_block
 #define d_   aot_raw_slot_member_outside_the_reader_block
 /* ---- end of the raw number readers ---- */
 
@@ -93,14 +104,22 @@ static inline double aot_slot_num_proven(EigsSlot s) { if (slot_is_num(s)) retur
  * standard guarantees only for volatile ones. */
 enum { AOT_TRY_MAX = 64 };
 enum { AOT_FRAMES_MAX = 4096 };
-typedef struct AotErrorFrame { const char *name; const char *file; int line; } AotErrorFrame;
-static AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
-static int aot_error_frame_n = 0;
-static const char *aot_current_file = "<embed>";
-static void aot_frame_enter(const char *name) {
+typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
+/* Native call frames, catch targets and cleanup records point into the
+ * running worker's C stack. Each spawned worker owns its unwind state. */
+static _Thread_local AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
+static _Thread_local int aot_error_frame_n = 0;
+/* A raising callback returns through the linked VM before the caller can
+ * handle its error. Its native frames stay in the unwound suffix until the
+ * next native call or catch handles that pending error. */
+static _Thread_local int aot_pending_frame_n;
+static _Thread_local const char *aot_current_file = "<embed>";
+static void aot_enter_scope(const char *name, Env *module) {
+    if (!g_has_error) aot_pending_frame_n = 0;
     if (aot_error_frame_n < AOT_FRAMES_MAX)
-        aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line};
+        aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
 }
+static void aot_frame_enter(const char *name) { aot_enter_scope(name, NULL); }
 static void aot_frame_leave(int *unused) { (void)unused; if (aot_error_frame_n > 0) aot_error_frame_n--; }
 static void aot_set_location(const char *file, int line) {
     aot_current_file = file;
@@ -130,21 +149,30 @@ static void aot_set_location(const char *file, int line) {
     __aot_ln = (line);                                                       \
     _aot_rl_result;                                                         \
 })
-static jmp_buf *aot_try_bufs[AOT_TRY_MAX];
-static int aot_try_frame_n[AOT_TRY_MAX];
-static int aot_try_unobs_depth[AOT_TRY_MAX];
-static int aot_try_n = 0;
-/* Only loop-created boxed storage and saved binder references are registered.
- * Ordinary expression temporaries keep their existing exception contract.
- * Dispose before longjmp, while the registered stack slots are still live;
- * dropping a snapshot never restores its old value on a caught exit. */
+typedef struct AotErrorSilence {
+    struct AotErrorSilence *prev;
+    VM *saved_vm;
+    int frame_count;
+    int current_line;
+} AotErrorSilence;
+static __thread AotErrorSilence *aot_silence_top;
+static _Thread_local AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
+static void aot_error_silence_end(const AotErrorSilence *s);
+static _Thread_local jmp_buf *aot_try_bufs[AOT_TRY_MAX];
+static _Thread_local int aot_try_frame_n[AOT_TRY_MAX];
+static _Thread_local Env *aot_try_call_env[AOT_TRY_MAX];
+static _Thread_local int aot_try_unobs_depth[AOT_TRY_MAX];
+static _Thread_local int aot_try_n = 0;
+/* Stack records own boxed references that span a potentially raising step,
+ * including loop binders and the left operand of a binary operation.
+ * Dispose before longjmp, while the registered stack slots are still live. */
 typedef struct AotForOwned {
     struct AotForOwned *prev;
     int handler_depth;
     EigsSlot *slot;
     Value *saved;
 } AotForOwned;
-static AotForOwned *aot_for_owned_top = NULL;
+static _Thread_local AotForOwned *aot_for_owned_top = NULL;
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
     aot_for_owned_top = r;
@@ -175,6 +203,18 @@ static inline void aot_for_owned_unwind(int handler_depth) {
         aot_for_owned_drop();
 }
 
+/* Runtime builtins own cleanup between a callback return and propagation of
+ * its pending error. A callback must return across that ABI before a native
+ * catch in the builtin's caller can take control. */
+typedef struct AotCallback {
+    struct AotCallback *prev;
+    jmp_buf handler;
+    int try_depth;
+    AotForOwned *loop_mark;
+    AotErrorSilence *silence_mark;
+} AotCallback;
+static _Thread_local AotCallback *aot_callback_top;
+
 /* EigenScript b8c610ea/9e6d1541: each while loop owns its counter.  The
  * exported runtime step still uses the publication global, so bracket it with
  * the loop's native counter; nested/called loops can no longer contaminate it. */
@@ -188,7 +228,9 @@ static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
 }
 static void aot_try_push(jmp_buf *b) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
+    aot_try_silence[aot_try_n] = aot_silence_top;
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
+    aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
     aot_try_bufs[aot_try_n++] = b;
 }
@@ -199,7 +241,7 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
     Value *d = make_dict(4);
     dict_set_owned(d, "kind", make_str(err_kind_name((ErrKind)g_error_kind)));
     dict_set_owned(d, "message", make_str(g_error_raw));
-    dict_set_owned(d, "line", make_num((double)g_error_line));
+    dict_set_owned(d, "line", make_int(g_error_line));
     dict_set_owned(d, "file", make_str(g_error_file));
     return d;
 }
@@ -248,16 +290,35 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
  * here rather than calling that header inline so the indirect call sits
  * inside this file's AOT_FOREIGN, where test/run.sh's call-graph gate sees it. */
 #define AOT_GATED_VM(fn, arg) (eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg))
-#define AOT_GATED(fn, arg) ({ AotErrorSilence __es = aot_error_silence_begin(); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
+#define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
-static int aot_depth = 0;
+static _Thread_local int aot_depth = 0;
+static void aot_print_frames(int frame_n) {
+    for (int i = frame_n - 1; i >= 0; i--)
+        fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
+                aot_error_frames[i].file, aot_error_frames[i].line);
+}
 static void aot_error_exit(void) {
     if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0)
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
+    AotCallback *cb = aot_callback_top;
+    if (cb && aot_try_n == cb->try_depth) {
+        if (!aot_pending_frame_n) aot_pending_frame_n = aot_error_frame_n;
+        aot_for_owned_drain_to(cb->loop_mark);
+        while (aot_silence_top != cb->silence_mark)
+            aot_error_silence_end(aot_silence_top);
+        longjmp(cb->handler, 1);
+    }
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
+        aot_pending_frame_n = 0;
+        /* A native callback can jump across its caller's temporary VM frame.
+         * Drop only the synthetic frames installed since this handler. */
+        while (aot_silence_top != aot_try_silence[aot_try_n - 1])
+            aot_error_silence_end(aot_silence_top);
         aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
+        g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
         g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
         longjmp(*aot_try_bufs[aot_try_n - 1], 1);
     }
@@ -266,24 +327,31 @@ static void aot_error_exit(void) {
     if (g_error_value) fprintf(stderr, "%s\n", g_error_msg);
     else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file,
                  g_error_line, g_error_raw);
-    for (int i = aot_error_frame_n - 1; i >= 0; i--)
-        fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
-                aot_error_frames[i].file, aot_error_frames[i].line);
+    aot_print_frames(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
     exit(1);
 }
-typedef struct AotErrorSilence { VM *saved_vm; int frame_count; int current_line; } AotErrorSilence;
-static VM aot_silence_vm;
+static __thread VM aot_silence_vm;
 static EigsChunk aot_silence_chunk;
 static uint8_t aot_silence_code[1];
-static AotErrorSilence aot_error_silence_begin(void) {
-    AotErrorSilence s = {eigs_current->vm, 0, 0};
+static void aot_error_silence_begin(AotErrorSilence *s) {
+    if (!g_has_error) aot_pending_frame_n = 0;
+    s->prev = aot_silence_top;
+    s->saved_vm = eigs_current->vm;
+    aot_silence_top = s;
     if (!eigs_current->vm) {
-        memset(&aot_silence_vm, 0, sizeof aot_silence_vm);
+        /* Only occupied stack and frame entries are live. Reinitializing
+         * their full reserved capacity on every boxed operator is wasteful. */
+        aot_silence_vm.sp = 0;
+        aot_silence_vm.frame_count = 0;
+        aot_silence_vm.execute_depth = 0;
+        aot_silence_vm.current_line = 0;
+        aot_silence_vm.binary_prev_line = 0;
+        aot_silence_vm.binary_prev_trace_line = 0;
         aot_silence_vm.owner = eigs_current;
         eigs_current->vm = &aot_silence_vm;
     }
-    s.frame_count = g_vm.frame_count;
-    s.current_line = g_vm.current_line;
+    s->frame_count = g_vm.frame_count;
+    s->current_line = g_vm.current_line;
     /* Runtime builtins have no source token and raise at line 0.  The VM
      * attributes those raises to its current bytecode line; the equivalent
      * AOT call site is the statement stamp. */
@@ -297,9 +365,9 @@ static AotErrorSilence aot_error_silence_begin(void) {
         f->ip = aot_silence_code;
         f->try_count = 1;
     }
-    return s;
 }
 static void aot_error_silence_end(const AotErrorSilence *s) {
+    aot_silence_top = s->prev;
     g_vm.frame_count = s->frame_count;
     g_vm.current_line = s->current_line;
     eigs_current->vm = s->saved_vm;
@@ -311,15 +379,49 @@ static void aot_error_silence_end(const AotErrorSilence *s) {
  * used for native runtime raises; without it a caught throw was deferred and
  * printed by the interpreted function before control reached the AOT catch. */
 static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
-    if (aot_try_n <= 0) return AOT_FOREIGN(call_eigs_fn(fn, arg));
-    AotErrorSilence s = aot_error_silence_begin();
+    if (!g_has_error) aot_pending_frame_n = 0;
+    if (!aot_try_n && !aot_callback_top && !vm_error_has_handler() && !g_sandbox_active) {
+        Value *result = AOT_FOREIGN(call_eigs_fn(fn, arg));
+        if (g_has_error) {
+            /* The native callback left its error pending across this call. */
+            if (aot_pending_frame_n) {
+                val_decref(result);
+                aot_error_exit();
+            }
+            /* The unhandled VM call reports its own message and frames.
+             * Complete that report with the compiled callers exactly once. */
+            if (g_error_print_pending) {
+                g_error_print_pending = 0;
+                fprintf(stderr, "%s\n", g_error_msg);
+            }
+            aot_print_frames(aot_error_frame_n);
+            exit(1);
+        }
+        return result;
+    }
+    AotErrorSilence s; aot_error_silence_begin(&s);
     Value *res = AOT_FOREIGN(call_eigs_fn(fn, arg));
     aot_error_silence_end(&s);
     return res;
 }
 /* Painting the name blue: the macro's inner rt_error is the real function;
  * every call site in this header and in generated C dies cleanly after it. */
-#define rt_error(...) do { AotErrorSilence __es = aot_error_silence_begin(); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
+#define rt_error(...) do { AotErrorSilence __es; aot_error_silence_begin(&__es); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
+
+/* Validate a list-pattern RHS before any target is written.  The bytecode VM's
+ * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
+ * to the ordinary assignment opcodes; the emitter follows the same ordering. */
+static inline void aot_destructure_check(Value *v, int n) {
+    if (!v || v->type != VAL_LIST)
+        rt_error(EK_TYPE, g_trace_current_line,
+                 "destructuring requires a list, got %s",
+                 v ? val_type_name(v->type) : "null");
+    if (v->data.list.count != n)
+        rt_error(EK_VALUE, g_trace_current_line,
+                 "destructuring expected list of length %d, got %d",
+                 n, v->data.list.count);
+}
+
 /* (round 154) below the macro on purpose: the first cut sat above it, so
  * its rt_error was the plain VM function -- the error went PENDING and the
  * program ran on (`down of 100000` printed 100000, then the message at
@@ -335,99 +437,47 @@ static inline int aot_depth_enter(void) {
 }
 static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
 
-/* ---- strict mode (EigenScript#1361: ON by default, EIGS_STRICT=0 opts out) --
- * Every builtin the emitted C CALLS already follows the flag. What does not
- * is each place this header or the emitter computes a builtin's or an
- * operator's answer ITSELF and substitutes a stand-in on a NaN or a domain
- * error. Each such site keeps its stand-in on the soft path and, on that
- * branch only, reads the runtime's own per-state flag (g_strict ==
- * eigs_current->state->strict: no second env read, nothing baked into the
- * binary) and raises the VM's error. The raise goes through the exiting
- * rt_error above (the runtime's eigs_strict_nan_raise alone would only leave
- * the error PENDING under aot_boot's g_try_depth, and the program would run
- * past it -- round 154's lesson), so these helpers must stay below it. */
-/* The raise is split out as NORETURN and the flag test stays inline: a cold
- * call that can RETURN (soft mode) makes gcc assume it may write any global,
- * so each num_guard cost a reload of a module numeric and kept the line
- * stamp stored every iteration -- +4.2% Ir on bench/transformer_block, whose
- * scalar matmul inner loop went 90 -> 94 instructions at 4b43ed2 -> 42eb592.
- * A call that cannot return has no continuation to feed (92), and
- * num_guard's NaN test is marked unlikely (88). */
-static void __attribute__((noinline, cold, noreturn)) aot_strict_nan_raise(const char *who) {
-    AotErrorSilence __es = aot_error_silence_begin();
-    eigs_strict_nan_raise(who);     /* the VM's text: "<who|arithmetic>: result is not a number ..." */
-    aot_error_silence_end(&__es);
-    aot_error_exit();
-    __builtin_unreachable();
+/* The runtime reports arithmetic flags and applies the per-state IEEE trap.
+ * A pending exception must immediately enter the generated catch handler. */
+static inline double aot_result_named(double x, const char *who) {
+    if (__builtin_expect(isfinite(x), 1)) return x;
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    double result = eigs_math_result_named(x, who);
+    aot_error_silence_end(&silence);
+    if (g_has_error) aot_error_exit();
+    return result;
 }
-static inline void aot_strict_nan(const char *who) {
-    if (g_strict) aot_strict_nan_raise(who);
-}
-/* (round 184) num_guard is `static inline` in eigenscript.h, but gcc left it
- * out of line at the emitted code's hundreds of call sites (7.2% of DMG's
- * profile as a CALL). Same body, forced inline; byte-exact. (#1361) Defined
- * HERE, before its first user, so every num_guard in this header and in the
- * emitted C is this one: the boxed operators and aot_ddiv/aot_dmod below
- * used to take the runtime's copy, whose strict raise only goes pending. */
-static inline __attribute__((always_inline)) double aot_num_guard_inl(double x) {
-    if (__builtin_expect(x != x, 0)) { g_math_flags |= EIGS_MATH_INVALID; aot_strict_nan(NULL); return 0.0; }
-    if (x > EIGS_NUM_MAX)  { g_math_flags |= EIGS_MATH_OVERFLOW; return EIGS_NUM_MAX; }
-    if (x < -EIGS_NUM_MAX) { g_math_flags |= EIGS_MATH_OVERFLOW; return -EIGS_NUM_MAX; }
-    return x;
-}
-#define num_guard(x) aot_num_guard_inl(x)
+#define num_guard(x) aot_result_named((x), NULL)
 
-/* A scalar buffer read must transfer to the current AOT handler immediately.
- * The runtime inline buffer_read_num was defined before the AOT num_guard
- * override, so calling it here would only set a pending error and continue.
- * Bulk kernel storage remains raw; normalize when an element is read. */
-static inline __attribute__((always_inline)) double aot_buffer_read_num(const Value *buffer, int64_t index) {
-    return num_guard(buffer->data.buffer.data[index]);
+static inline double aot_buffer_read_num(const Value *buffer, int64_t index) {
+    double cell = buffer->data.buffer.data[index];
+    if (__builtin_expect(isfinite(cell), 1)) return cell;
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    double result = buffer_read_f64(buffer, index);
+    aot_error_silence_end(&silence);
+    if (g_has_error) aot_error_exit();
+    return result;
 }
 /* A NaN reached a packed (SIMD) computation: raise under strict, return
  * under EIGS_STRICT=0 so the caller recomputes with the soft guard. */
-static void __attribute__((noinline, cold)) aot_vnan(void) { aot_strict_nan(NULL); }
+static void __attribute__((noinline, cold)) aot_vnan(void) { (void)num_guard(NAN); }
 /* `sqrt of <provably numeric>` (emit_num's intrinsic). The VM's op_sqrt
  * (builtins_tensor.c) answers a negative argument with 0 + EIGS_MATH_INVALID
  * and, under strict, raises this EK_VALUE text; the old num_guard(sqrt(x))
  * got the soft half right and, under strict, would name "arithmetic". */
 static double __attribute__((noinline, cold)) aot_sqrt_domain(void) {
-    if (g_strict)
+    if (g_strict_arithmetic)
         rt_error(EK_VALUE, g_trace_current_line, "sqrt: argument out of domain (negative)");
     g_math_flags |= EIGS_MATH_INVALID;
-    return 0.0;
+    return NAN;
 }
 static inline double aot_sqrt(double x) {
     if (__builtin_expect(x < 0, 0)) return aot_sqrt_domain();
     return num_guard(sqrt(x));
 }
 
-/* ---- portable SIMD layer for vectorized element-wise numeric loops ----
- * The emitter writes vectorized loops in terms of AOT_VW / aot_v*; this maps
- * them to the widest available ISA at compile time. The packed guard uses
- * min/max INTRINSICS (vector-extension select-clamp is ~4x more ops and loses).
- * aot_vguard is byte-exact vs num_guard (NaN->0 via cmp+and, +/-1e308 clamp).
- *
- * (#1361) Under strict (the runtime's default) the VM RAISES where num_guard
- * meets a NaN, and a lane zeroed by aot_vguard is invisible downstream. A
- * NaN check per guard cost +27% instructions on bench/dot_reduction, so the
- * strict-aware form is split instead:
- *   - aot_vguardp: the same +/-1e308 clamp with the operands ordered so a NaN
- *     PROPAGATES (minpd/maxpd return their SECOND operand when either is NaN)
- *     and no cmp+and at all. Byte-identical to aot_vguard on every non-NaN
- *     lane, and a NaN anywhere in the expression reaches its result.
- *   - aot_vnanany: one unordered compare + movemask, once per stored CHUNK
- *     (or once per reduction), where aot_vguard paid two ops per guard.
- *   - on a NaN: a packed map or matmul chunk is not stored and the emitter
- *     breaks to its scalar loop, which raises (strict) or zeroes (soft) in
- *     the VM's element order; a reduction (aot_dot_n & co., one result, no
- *     partial state) calls aot_vnan(), which raises under strict, and under
- *     EIGS_STRICT=0 recomputes with the old soft loop.
- * aot_vdivn is the element-wise map's division: a zero-divisor lane becomes
- * a NaN (the mask ORed in is all-ones bits) instead of raising inside the
- * packed body, so a chunk's one NaN test covers both failures and the map
- * hands the chunk to its scalar loop, which raises in the VM's element and
- * statement order (emit_vectorized). */
+/* Packed float arithmetic uses the VM's IEEE result. Each nonfinite lane
+ * must still set the arithmetic flags and, under strict mode, raise. */
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
 #endif
@@ -440,26 +490,29 @@ typedef __m256d aot_vec;
 #define aot_vmul   _mm256_mul_pd
 #define aot_vadd   _mm256_add_pd
 #define aot_vsub   _mm256_sub_pd
-static inline aot_vec aot_vguard(aot_vec x){
-    x = _mm256_and_pd(x, _mm256_cmp_pd(x, x, _CMP_EQ_OQ));
-    x = _mm256_min_pd(x, _mm256_set1_pd(1e308));
-    return _mm256_max_pd(x, _mm256_set1_pd(-1e308));
+static inline aot_vec aot_vguard(aot_vec x) {
+    aot_vec absx = _mm256_andnot_pd(_mm256_set1_pd(-0.0), x);
+    if (__builtin_expect(_mm256_movemask_pd(_mm256_cmp_pd(absx, _mm256_set1_pd(INFINITY), _CMP_NLT_UQ)) != 0, 0)) {
+        double lane[AOT_VW];
+        aot_vstore(lane, x);
+        for (int i = 0; i < AOT_VW; ++i) lane[i] = num_guard(lane[i]);
+        return aot_vload(lane);
+    }
+    return x;
 }
-static inline aot_vec aot_vguardp(aot_vec x){
-    x = _mm256_min_pd(_mm256_set1_pd(1e308), x);
-    return _mm256_max_pd(_mm256_set1_pd(-1e308), x);
+/* Speculative loop chunks carry a NaN marker into later operations. Only
+ * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+static inline aot_vec aot_vprobe(aot_vec x) {
+    aot_vec absx = _mm256_andnot_pd(_mm256_set1_pd(-0.0), x);
+    return _mm256_or_pd(x, _mm256_cmp_pd(absx, _mm256_set1_pd(INFINITY), _CMP_NLT_UQ));
 }
+#define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm256_movemask_pd(_mm256_cmp_pd(x, x, _CMP_UNORD_Q)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm256_add_pd(_mm256_set1_pd((double)base), _mm256_set_pd(3.0,2.0,1.0,0.0)); }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){   /* any b==0 lane RAISES (round 72: the VM raises post-fail-soft-reform; the old lane mask was the same fossil as aot_ddiv's) */
-    aot_vec z = _mm256_cmp_pd(b, _mm256_setzero_pd(), _CMP_EQ_OQ);
-    if (_mm256_movemask_pd(z))
-        rt_error(EK_VALUE, g_trace_current_line, "division by zero");
+static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
     return aot_vguard(_mm256_div_pd(a, b));
 }
-static inline aot_vec aot_vdivn(aot_vec a, aot_vec b){
-    return aot_vguardp(_mm256_or_pd(_mm256_div_pd(a, b), _mm256_cmp_pd(b, _mm256_setzero_pd(), _CMP_EQ_OQ)));
-}
+#define aot_vdiv_probe(a, b) aot_vprobe(_mm256_div_pd((a), (b)))
 static inline double aot_vhsum(aot_vec x){
     __m128d lo = _mm256_castpd256_pd128(x), hi = _mm256_extractf128_pd(x, 1);
     __m128d s = _mm_add_pd(lo, hi);
@@ -474,26 +527,29 @@ typedef __m128d aot_vec;
 #define aot_vmul   _mm_mul_pd
 #define aot_vadd   _mm_add_pd
 #define aot_vsub   _mm_sub_pd
-static inline aot_vec aot_vguard(aot_vec x){
-    x = _mm_and_pd(x, _mm_cmpeq_pd(x, x));
-    x = _mm_min_pd(x, _mm_set1_pd(1e308));
-    return _mm_max_pd(x, _mm_set1_pd(-1e308));
+static inline aot_vec aot_vguard(aot_vec x) {
+    aot_vec absx = _mm_andnot_pd(_mm_set1_pd(-0.0), x);
+    if (__builtin_expect(_mm_movemask_pd(_mm_cmpnlt_pd(absx, _mm_set1_pd(INFINITY))) != 0, 0)) {
+        double lane[AOT_VW];
+        aot_vstore(lane, x);
+        for (int i = 0; i < AOT_VW; ++i) lane[i] = num_guard(lane[i]);
+        return aot_vload(lane);
+    }
+    return x;
 }
-static inline aot_vec aot_vguardp(aot_vec x){
-    x = _mm_min_pd(_mm_set1_pd(1e308), x);
-    return _mm_max_pd(_mm_set1_pd(-1e308), x);
+/* Speculative loop chunks carry a NaN marker into later operations. Only
+ * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+static inline aot_vec aot_vprobe(aot_vec x) {
+    aot_vec absx = _mm_andnot_pd(_mm_set1_pd(-0.0), x);
+    return _mm_or_pd(x, _mm_cmpnlt_pd(absx, _mm_set1_pd(INFINITY)));
 }
+#define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm_movemask_pd(_mm_cmpunord_pd(x, x)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm_add_pd(_mm_set1_pd((double)base), _mm_set_pd(1.0,0.0)); }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){   /* any b==0 lane RAISES (round 72, see the AVX2 variant) */
-    aot_vec z = _mm_cmpeq_pd(b, _mm_setzero_pd());
-    if (_mm_movemask_pd(z))
-        rt_error(EK_VALUE, g_trace_current_line, "division by zero");
+static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
     return aot_vguard(_mm_div_pd(a, b));
 }
-static inline aot_vec aot_vdivn(aot_vec a, aot_vec b){
-    return aot_vguardp(_mm_or_pd(_mm_div_pd(a, b), _mm_cmpeq_pd(b, _mm_setzero_pd())));
-}
+#define aot_vdiv_probe(a, b) aot_vprobe(_mm_div_pd((a), (b)))
 static inline double aot_vhsum(aot_vec x){ return _mm_cvtsd_f64(_mm_add_pd(x, _mm_unpackhi_pd(x, x))); }
 #else
 typedef double aot_vec;
@@ -506,17 +562,16 @@ typedef double aot_vec;
 #define aot_vsub(a,b)   ((a)-(b))
 static inline aot_vec aot_vguard(aot_vec x){ return num_guard(x); }
 static inline aot_vec aot_viota(long base){ return (double)base; }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){ if (b == 0.0) rt_error(EK_VALUE, g_trace_current_line, "division by zero"); return num_guard(a / b); }
+static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){ return num_guard(a / b); }
 static inline double aot_vhsum(aot_vec x){ return x; }
-/* One lane: num_guard already raises (strict) or zeroes (soft) per element,
- * exactly the VM's order, so the propagating forms ARE the soft ones. The
- * element-wise map skips its packed loop at this width (emit_vectorized's
- * `AOT_VW > 1`), so aot_vdivn is never executed here. aot_vnanany is a real
- * test: emit_outvec's unguarded arm accumulates raw and needs it. */
+static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
 #define aot_vguardp(x)   aot_vguard(x)
-#define aot_vdivn(a, b)  aot_vdiv((a), (b))
+#define aot_vdiv_probe(a, b) aot_vprobe((a) / (b))
 #define aot_vnanany(x)   ((x) != (x))
 #endif
+
+#define aot_vload_probe(p) aot_vprobe(aot_vload(p))
+#define aot_vset_probe(x) aot_vprobe(aot_vset(x))
 
 /* ---- lifecycle ---- */
 static Env *aot_boot(void) {
@@ -572,7 +627,19 @@ static Env *aot_boot(void) {
 }
 static void aot_closure_cleanup(void);
 static Env *aot_capture_env(Env *, const char *);
-static void aot_shutdown(Env *g) { (void)g; aot_closure_cleanup(); }
+static void aot_close_runtime(void) {
+    aot_closure_cleanup();
+    eigs_close(eigs_current->state);
+}
+static void aot_shutdown(Env *g) {
+    (void)g;
+    /* Top-level returns may still unwind native block cleanup attributes.
+     * Finish those with the state attached, then drain the embed runtime. */
+    if (atexit(aot_close_runtime) != 0) {
+        fputs("AOT: could not register runtime shutdown\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
 
 /* ---- variable access ----
  * Two tiers, mirroring the VM's two read opcodes:
@@ -679,14 +746,23 @@ static inline Value *aot_slot_value(EigsSlot *sp) {
     return v;
 }
 
+/* Imported namespaces inherit only the pristine builtin layer. Send their
+ * lookup misses through the same cold diagnostic as the bytecode VM. */
+static void aot_missing_name(Env *env, const char *name) {
+    const char *module = (env && env->parent == g_builtin_env) ? aot_current_file : NULL;
+    AotErrorSilence saved; aot_error_silence_begin(&saved);
+    eigs_raise_missing_name(name, g_trace_current_line, module);
+    aot_error_silence_end(&saved);
+    aot_error_exit();
+}
 static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
     if (!strncmp(name, "__cap", 5)) {
         Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+        if (!v) aot_missing_name(g, name);
         val_incref(v); return v;
     }
     EigsSlot *sp = aot_name_slot(g, name, c);
-    if (!sp) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!sp) aot_missing_name(g, name);
     Value *v = aot_slot_value(sp);
     val_incref(v);
     return v;
@@ -694,11 +770,11 @@ static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
 static Value *aot_getb_named_ic(Env *g, const char *name, AotNameIC *c) {
     if (!strncmp(name, "__cap", 5)) {
         Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+        if (!v) aot_missing_name(g, name);
         return v;
     }
     EigsSlot *sp = aot_name_slot(g, name, c);
-    if (!sp) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!sp) aot_missing_name(g, name);
     return aot_slot_value(sp);
 }
 static Value *aot_get_ic(Env *l, const char *name, AotNameIC *c) {
@@ -722,7 +798,7 @@ static Value *aot_get(Env *g, const char *name) {
 static Value *aot_get_named(Env *g, const char *name) {
     g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
-    if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!v) aot_missing_name(g, name);
     val_incref(v);
     return v;
 }
@@ -730,7 +806,7 @@ static Value *aot_get_named(Env *g, const char *name) {
 static Value *aot_getb_named(Env *g, const char *name) {
     g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
-    if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!v) aot_missing_name(g, name);
     return v;
 }
 static void aot_set(Env *g, const char *name, Value *val) {
@@ -757,7 +833,57 @@ static Env *aot_closure_for(Value *fn) {
     for (AotClosureCapture *c = aot_closures; c; c = c->next) if (c->fn == fn) return c->env;
     return NULL;
 }
+/* VM callers (including a builtin invoking a callback) need an actual
+ * VAL_FN with a live closure environment. Compile the small generated
+ * argument-forwarding lambda once per source site. Its native body receives
+ * the ordinary arguments followed by its shared iteration cells. */
+typedef struct AotLambdaTemplate {
+    EigsChunk *body;
+    struct AotLambdaTemplate *next;
+} AotLambdaTemplate;
+static AotLambdaTemplate *aot_lambda_templates;
+
+static Value *aot_lexical_lambda(AotLambdaTemplate *site, Env *scope, const char *source) {
+    if (!site->body) {
+        int saved_errors = g_parse_errors;
+        g_parse_errors = 0;
+        TokenList tokens = tokenize(source);
+        ASTNode *ast = parse(&tokens);
+        EigsChunk *factory = ast && !g_parse_errors
+            ? compile_ast(ast, g_builtin_env, source, aot_current_file) : NULL;
+        int failed = g_parse_errors;
+        g_parse_errors = saved_errors;
+        free_ast(ast);
+        free_tokenlist(&tokens);
+        if (failed || !factory || factory->fn_count != 1) {
+            chunk_decref(factory);
+            env_decref(scope);
+            rt_error(EK_VALUE, g_trace_current_line, "cannot compile lexical lambda");
+        }
+        site->body = factory->functions[0];
+        chunk_incref(site->body);
+        chunk_decref(factory);
+        site->next = aot_lambda_templates;
+        aot_lambda_templates = site;
+    }
+    EigsChunk *body = site->body;
+    env_mark_captured(scope);
+    Value *fn = make_fn(body->name, body->local_names, body->param_count, scope);
+    env_decref(scope);
+    chunk_incref(body);
+    fn->data.fn.body = (ASTNode **)body;
+    fn->data.fn.body_count = -1;
+    return fn;
+}
+
 static void aot_closure_cleanup(void) {
+    while (aot_lambda_templates) {
+        AotLambdaTemplate *site = aot_lambda_templates;
+        aot_lambda_templates = site->next;
+        chunk_decref(site->body);
+        site->body = NULL;
+        site->next = NULL;
+    }
     while (aot_closures) { AotClosureCapture *c = aot_closures; aot_closures = c->next;
         env_decref(c->env); val_decref(c->fn); free(c); }
 }
@@ -870,10 +996,10 @@ static inline Value *aot_slot_owned(EigsSlot s) {
  * this TU (DMG emits ~20k lines) gcc keeps slot_decref out of line, so the
  * library form costs a real call per store: 2.1M calls, +6.3 host
  * instructions per emulated cycle on the DMG canary at 2M cycles. The only
- * raw storage write in this header; both callers test slot_is_num on the
+ * raw storage write in this header; both callers test slot_is_f64 on the
  * same slot immediately before, with nothing stored in between. */
 static inline __attribute__((always_inline)) void aot_num_slot_rewrite(EigsSlot *storage, int i, double guarded) {
-    storage[i] = slot_from_num(guarded);
+    storage[i] = slot_from_f64(guarded);
 }
 static inline Value *aot_dot_get_tb_ic(Value *target, const char *key,
                                        int *ic, const char **ick) {
@@ -945,7 +1071,7 @@ static inline double aot_dot_num_tb_si(Value *target, const char *key,
     if (__builtin_expect(target != NULL && target->type == VAL_DICT
                          && !target->module_ns, 1)) {
         double d;
-        if (__builtin_expect(dict_value_get_num(target, idx, &d), 1)) return d;
+        if (__builtin_expect(aot_slot_num_if(dict_value_slot(target, idx), &d), 1)) return d;
     }
     return aot_dot_num_si_cold(target, key, site);
 }
@@ -958,7 +1084,7 @@ static inline double aot_dot_num_tb_ic(Value *target, const char *key,
         if (__builtin_expect(i >= 0 && i < target->data.dict.count
                              && target->data.dict.keys[i] == *ick, 1)) {
             double v;
-            if (dict_value_get_num(target, i, &v)) return v;
+            if (aot_slot_num_if(dict_value_slot(target, i), &v)) return v;
         }
     }
     return aot_dot_num_tb_slow(target, key, ic, ick, site);
@@ -974,8 +1100,7 @@ static inline void aot_dot_set_num_tb_ic(Value *target, const char *key, double 
              * FIRST, so nothing is stored between this read of the slot and
              * the rewrite's own read of it: the compiler then sees the old
              * occupant is a number and drops the rewrite's release. */
-            d = num_guard(d);   /* the slow path's own guard is then identity */
-            if (slot_is_num(dict_value_slot(target, i))) {
+            if (slot_is_f64(dict_value_slot(target, i))) {
                 aot_num_slot_rewrite(dict_values_storage(target), i, d);
                 return;
             }
@@ -983,9 +1108,11 @@ static inline void aot_dot_set_num_tb_ic(Value *target, const char *key, double 
     }
     aot_dot_set_num_tb_slow(target, key, d, ic, ick);
 }
+static inline int aot_idx_is_int(double d, int *out);
 static inline Value *aot_index_get_ib(Value *target, double d) {
     if (__builtin_expect(target != NULL && target->type == VAL_LIST, 1)) {
-        long i = (long)d;
+        int i = 0;
+        if (!aot_idx_is_int(d, &i)) i = -1;
         if (__builtin_expect((double)i == d && i >= 0
                              && i < (long)target->data.list.count, 1)) {
             /* Owned element: a fresh box for a numeric slot, the element's
@@ -1025,84 +1152,79 @@ static Value *aot_dict_lit_dyn(int n, Value **ks, Value **vs) {
     return d;
 }
 
-static Value *aot_add(Value *a, Value *b) {
-    Value *r;
-    if (a->type == VAL_NUM && b->type == VAL_NUM) {
-        r = make_num(num_guard(aot_num_proven(a) + aot_num_proven(b)));
-    } else if (a->type == VAL_STR && b->type == VAL_STR) {
-        size_t la = strlen(a->data.str), lb = strlen(b->data.str);
-        char *s = (char *)malloc(la + lb + 1);
-        memcpy(s, a->data.str, la); memcpy(s + la, b->data.str, lb); s[la + lb] = 0;
-        r = make_str_owned(s);
-    } else {
-        /* (round 153) the VM's three '+' diagnoses, verbatim: now that a
-         * `try` can catch this, kind and message are program-visible data
-         * (a fixture printed e.message and got the old AOT-only text). */
-        const char *ta = val_type_name(a->type), *tb = val_type_name(b->type);
-        if ((a->type == VAL_STR) != (b->type == VAL_STR))
-            rt_error(EK_TYPE, g_trace_current_line, "cannot apply '+' to %s and %s (use an f-string or 'str of' to concatenate)", ta, tb);
-        else if (a->type == VAL_LIST || b->type == VAL_LIST)
-            rt_error(EK_TYPE, g_trace_current_line, "cannot apply '+' to %s and %s (use 'append of [xs, v]' to add an element, or 'concat of [a, b]' to join two lists)", ta, tb);
-        else
-            rt_error(EK_TYPE, g_trace_current_line, "cannot apply '+' to %s and %s", ta, tb);
-        r = make_null();
+/* Compiled language functions use the native builtin calling convention.
+ * Numeric and ordered operators only inspect a function's kind to report
+ * an operand error. Give those operators its language kind; equality still
+ * receives the actual objects so identity is preserved. */
+static inline EigsSlot aot_operator_operand(Value *v) {
+    static Value fn_kind = {.type = VAL_FN};
+    if (v && v->type == VAL_BUILTIN && eigs_native_fn_name(v->data.builtin))
+        return slot_from_heap(&fn_kind);
+    return eigs_container_slot(v);
+}
+
+/* Native int64 locals use the VM's checked arithmetic. The fast path
+ * has no boxing or reference-count traffic. Overflow unwinds exactly like
+ * the boxed operator, including a catch in generated code. */
+#define AOT_I64_BIN(name, operation, symbol)                                 \
+    static inline int64_t name(int64_t a, int64_t b) {                       \
+        int64_t result;                                                      \
+        if (!operation(a, b, &result)) return result;                         \
+        rt_error(EK_VALUE, g_trace_current_line, "integer overflow in '" symbol "'"); \
+        return 0;                                                            \
     }
-    val_decref(a); val_decref(b); return r;
-}
-#define AOT_NUMOP(NAME, EXPR, OPNAME) \
-    static Value *NAME(Value *a, Value *b) { \
-        if (a->type != VAL_NUM || b->type != VAL_NUM) \
-            rt_error(EK_TYPE, g_trace_current_line, "cannot apply '%s' to %s and %s", \
-                     OPNAME, val_type_name(a->type), val_type_name(b->type)); \
-        double x = aot_num_proven(a), y = aot_num_proven(b); (void)x; (void)y; \
-        Value *r = make_num(num_guard(EXPR)); \
-        val_decref(a); val_decref(b); return r; }
-AOT_NUMOP(aot_sub, x - y, "-")
-AOT_NUMOP(aot_mul, x * y, "*")
+AOT_I64_BIN(aot_i64_add, __builtin_add_overflow, "+")
+AOT_I64_BIN(aot_i64_sub, __builtin_sub_overflow, "-")
+AOT_I64_BIN(aot_i64_mul, __builtin_mul_overflow, "*")
+#undef AOT_I64_BIN
 
-/* Round 72: division/modulo by zero RAISES, mirroring vm.c's OP_DIV/OP_MOD
- * (rt_error EK_VALUE "division by zero"/"modulo by zero"). The old b==0->0
- * arms carried a comment saying "matching the VM" -- a FOSSIL of the
- * pre-fail-soft-reform VM (the 2026-08 reform made these raise upstream;
- * the pinned oracle raises, and `print of (7 / 0)` printed 0 rc 0 here
- * against the VM's rc 1 -- silent-wrong on the most common operator pair,
- * with zero fixtures covering it). Same rule in every storage regime:
- * boxed NUMOP, unboxed ddiv/dmod, and the int-classified emit (aot_imod
- * below -- raw C `%` by zero compiled to ud2/SIGILL under -O3). */
-static inline double aot_div_zero_check(double y) {
-    if (y == 0.0)
-        rt_error(EK_VALUE, g_trace_current_line, "division by zero");
-    return y;
+static inline int64_t aot_i64_neg(int64_t x) {
+    if (x == INT64_MIN) {
+        rt_error(EK_VALUE, g_trace_current_line, "integer overflow in unary '-'");
+        return 0;
+    }
+    return -x;
 }
-static inline double aot_mod_zero_check(double y) {
-    if (y == 0.0)
-        rt_error(EK_VALUE, g_trace_current_line, "modulo by zero");
-    return y;
-}
-AOT_NUMOP(aot_div, x / aot_div_zero_check(y), "/")
-AOT_NUMOP(aot_mod, fmod(x, aot_mod_zero_check(y)), "%")
 
-/* Boxed siblings of the native-double bitwise fast paths.  They are used when
- * either operand is a checked boxed read: keeping both Values until the
- * operation has both dynamic types makes its error deterministic (#280). */
-#define AOT_INTOP(NAME, EXPR, OPNAME) \
-    static Value *NAME(Value *a, Value *b) { \
-        if (a->type != VAL_NUM || b->type != VAL_NUM) \
-            rt_error(EK_TYPE, g_trace_current_line, "cannot apply '%s' to %s and %s", \
-                     OPNAME, val_type_name(a->type), val_type_name(b->type)); \
-        int64_t x = (int64_t)aot_num_proven(a), y = (int64_t)aot_num_proven(b); \
-        Value *r = make_num((double)(EXPR)); \
-        val_decref(a); val_decref(b); return r; }
-AOT_INTOP(aot_band, x & y, "&")
-AOT_INTOP(aot_bor, x | y, "|")
-AOT_INTOP(aot_bxor, x ^ y, "^")
-AOT_INTOP(aot_bshl, x << (y & 63), "<<")
-AOT_INTOP(aot_bshr, x >> (y & 63), ">>")
-#undef AOT_INTOP
+/* Generated operators adopt their arguments. The runtime borrows operands
+ * and produces an owned slot; release all three even on a caught error. */
+static inline Value *aot_binary(EigsOperator op, Value *a, Value *b) {
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    int equality = op == EIGS_OP_EQ || op == EIGS_OP_NE;
+    EigsSlot result = eigs_op_binary(op, equality ? eigs_container_slot(a) : aot_operator_operand(a),
+                                         equality ? eigs_container_slot(b) : aot_operator_operand(b));
+    aot_error_silence_end(&silence);
+    val_decref(a);
+    val_decref(b);
+    if (g_has_error) { slot_decref(result); aot_error_exit(); }
+    Value *value = slot_to_value(result);
+    slot_decref(result);
+    return value;
+}
+#define AOT_BINARY(name, opcode) \
+    static inline Value *name(Value *a, Value *b) { return aot_binary(opcode, a, b); }
+AOT_BINARY(aot_eq, EIGS_OP_EQ)
+AOT_BINARY(aot_ne, EIGS_OP_NE)
+AOT_BINARY(aot_add, EIGS_OP_ADD)
+AOT_BINARY(aot_sub, EIGS_OP_SUB)
+AOT_BINARY(aot_mul, EIGS_OP_MUL)
+AOT_BINARY(aot_div, EIGS_OP_DIV)
+AOT_BINARY(aot_idiv, EIGS_OP_IDIV)
+AOT_BINARY(aot_mod, EIGS_OP_MOD)
+AOT_BINARY(aot_band, EIGS_OP_BAND)
+AOT_BINARY(aot_bor, EIGS_OP_BOR)
+AOT_BINARY(aot_bxor, EIGS_OP_BXOR)
+AOT_BINARY(aot_bshl, EIGS_OP_SHL)
+AOT_BINARY(aot_bshr, EIGS_OP_SHR)
+AOT_BINARY(aot_lt, EIGS_OP_LT)
+AOT_BINARY(aot_gt, EIGS_OP_GT)
+AOT_BINARY(aot_le, EIGS_OP_LE)
+AOT_BINARY(aot_ge, EIGS_OP_GE)
+#undef AOT_BINARY
 
 /* Specialized (unboxed double) div/mod. Single-eval helpers so the emitter
    doesn't have to duplicate the operand expressions. */
-static inline double aot_ddiv(double a, double b) { return num_guard(a / aot_div_zero_check(b)); }
+static inline double aot_ddiv(double a, double b) { return num_guard(a / b); }
 /* (round 134, #192) the VM's ARITH_FAST sets EIGS_MATH_UNDERFLOW when a
  * product or quotient of two nonzero operands is exactly zero; num_guard
  * sees only the result, so these two see both operands. Emitted only when
@@ -1114,64 +1236,39 @@ static inline double aot_mul_uf(double a, double b) {
     return r;
 }
 static inline double aot_ddiv_uf(double a, double b) {
-    double r = num_guard(a / aot_div_zero_check(b));
-    if (r == 0.0 && a != 0.0 && b != 0.0) g_math_flags |= EIGS_MATH_UNDERFLOW;
+    double r = num_guard(a / b);
+    if (r == 0.0 && a != 0.0 && isfinite(a) && isfinite(b)) g_math_flags |= EIGS_MATH_UNDERFLOW;
     return r;
 }
-static inline double aot_dmod(double a, double b) { return num_guard(fmod(a, aot_mod_zero_check(b))); }
+static inline double aot_dmod(double a, double b) {
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    EigsSlot result = eigs_op_binary(EIGS_OP_MOD, slot_from_f64(a), slot_from_f64(b));
+    aot_error_silence_end(&silence);
+    if (g_has_error) aot_error_exit();
+    return aot_slot_num_proven(result);
+}
 /* Int-classified modulo: raw C `%` is UB on zero (measured: gcc -O3 emitted
  * ud2 -- rc 132 SIGILL, no diagnostic). Negative operands keep C truncated
  * semantics, which match the VM's (probed both paths). */
 static inline long aot_imod(long a, long b) {
     if (b == 0)
         rt_error(EK_VALUE, g_trace_current_line, "modulo by zero");
-    return a % b;
+    long r = b == -1 ? 0 : a % b;
+    return r && ((r < 0) != (b < 0)) ? r + b : r;
 }
 
-/* Ordering comparisons — the VM's NUM_CMP macro exactly (vm.c ~3100):
- * num/num numeric compare; str/str byte-wise strcmp with the SAME operator
- * applied to the strcmp result; ANY other pair raises EK_TYPE
- * "cannot compare X and Y with 'op'". The old macro silently returned 0 for
- * every non-num/num pair — `"a" < "b"` printed 0 where the VM prints 1, and
- * `1 < "a"` printed 0 where the VM stops (#100 item 1). Type names mirror
- * slot_type_name: a null VALUE reports "none" (the VM stores null as an
- * immediate null slot on every probed path — literal, dict miss, list
- * element — so "none" is what its message prints). */
 static const char *aot_cmp_type_name(Value *v) {
-    if (!v || v->type == VAL_NULL) return "none";
-    return val_type_name(v->type);
+    return v ? val_type_name(v->type) : "null";
 }
-/* #1637: the result is a bool (the VM pushes slot_from_bool), and a bool
- * operand is neither a number nor a string, so ordering one raises
- * "cannot compare bool and num with '<'" through the else arm. */
-#define AOT_CMP(NAME, OP, OPNAME) \
-    static Value *NAME(Value *a, Value *b) { \
-        int res = 0; \
-        if (a->type == VAL_NUM && b->type == VAL_NUM) { \
-            res = (aot_num_proven(a) OP aot_num_proven(b)); \
-        } else if (a->type == VAL_STR && b->type == VAL_STR) { \
-            int c = strcmp(a->data.str ? a->data.str : "", \
-                           b->data.str ? b->data.str : ""); \
-            res = (c OP 0); \
-        } else { \
-            rt_error(EK_TYPE, g_trace_current_line, "cannot compare %s and %s with '%s'", \
-                     aot_cmp_type_name(a), aot_cmp_type_name(b), OPNAME); \
-        } \
-        val_decref(a); val_decref(b); \
-        return make_bool(res); }
-AOT_CMP(aot_lt, <,  "<")
-AOT_CMP(aot_gt, >,  ">")
-AOT_CMP(aot_le, <=, "<=")
-AOT_CMP(aot_ge, >=, ">=")
 
 /* ---- comparison against a numeric operand, without the boxes (#130) -------
  * DMG's emulation loop is full of `cpu.halted == 1`, `mem.x > 0`, and the
  * emitter rendered every one of them fully boxed:
  *
- *   aot_truthy(aot_eq(aot_dot_get_ic(cpu, "halted"), make_num(1)))
+ *   aot_truthy(aot_eq(aot_dot_get_ic(cpu, "halted"), make_float(1)))
  *
  * — a box for the literal, a box for the result, and two frees, per
- * conditional, several times per emulated instruction. make_num called
+ * conditional, several times per emulated instruction. make_float called
  * DIRECTLY from run_headless_loop was 5.66% of runtime.
  *
  * The `_n` forms take the numeric side as a C double and the `_t` forms
@@ -1197,14 +1294,14 @@ static inline Value *aot_num_view(EigsView *w, double d) {
     return &w->v;
 }
 static inline int aot_veq_op(Value *a, Value *b, const char *op) {
-    AotErrorSilence __es = aot_error_silence_begin();
+    AotErrorSilence __es; aot_error_silence_begin(&__es);
     int e = values_equal_op(a, b, op);
     aot_error_silence_end(&__es);
     if (__builtin_expect(g_has_error, 0)) aot_error_exit();
     return e;
 }
 static inline int aot_eq_op_n_t(Value *a, double b, const char *op) {
-    if (a && a->type == VAL_NUM) { int e = (aot_num_proven(a) == b); val_decref(a); return e; }
+    if (a && a->type == VAL_FLOAT) { int e = (aot_num_proven(a) == b); val_decref(a); return e; }
     EigsView bv;
     int e = aot_veq_op(a, aot_num_view(&bv, b), op);
     val_decref(a);
@@ -1218,7 +1315,7 @@ static inline Value *aot_ne_n(Value *a, double b)  { return make_bool(!aot_eq_op
  * SOURCE order (`1 != flag` is "num and bool"), so the numeric side is the
  * LEFT operand of the comparison. */
 static inline int aot_eq_op_nl_t(Value *b, double a, const char *op) {
-    if (b && b->type == VAL_NUM) { int e = (a == aot_num_proven(b)); val_decref(b); return e; }
+    if (b && b->type == VAL_FLOAT) { int e = (a == aot_num_proven(b)); val_decref(b); return e; }
     EigsView av;
     int e = aot_veq_op(aot_num_view(&av, a), b, op);
     val_decref(b);
@@ -1231,7 +1328,7 @@ static inline Value *aot_ne_nl(Value *b, double a)  { return make_bool(!aot_eq_o
 
 #define AOT_CMP_N(NAME, BASE, OP) \
     static inline int NAME##_t(Value *a, double b) { \
-        if (a && a->type == VAL_NUM) { int r = (aot_num_proven(a) OP b) ? 1 : 0; val_decref(a); return r; } \
+        if (a && a->type == VAL_FLOAT) { int r = (aot_num_proven(a) OP b) ? 1 : 0; val_decref(a); return r; } \
         EigsView bv; \
         return aot_truthy(BASE(a, aot_num_view(&bv, b))); } \
     static inline Value *NAME(Value *a, double b) { return make_bool(NAME##_t(a, b)); }
@@ -1247,7 +1344,7 @@ AOT_CMP_N(aot_ge_n, aot_ge, >=)
  * (t65_cmp_mixed_err caught exactly that). Keep the order, keep the op. */
 #define AOT_CMP_NL(NAME, BASE, OP) \
     static inline int NAME##_t(Value *b, double a) { \
-        if (b && b->type == VAL_NUM) { int r = (a OP aot_num_proven(b)) ? 1 : 0; val_decref(b); return r; } \
+        if (b && b->type == VAL_FLOAT) { int r = (a OP aot_num_proven(b)) ? 1 : 0; val_decref(b); return r; } \
         EigsView av; \
         return aot_truthy(BASE(aot_num_view(&av, a), b)); } \
     static inline Value *NAME(Value *b, double a) { return make_bool(NAME##_t(b, a)); }
@@ -1271,14 +1368,14 @@ AOT_CMP_NL(aot_ge_nl, aot_ge, >=)
  * the null singleton so `null == 1` is false and `null < 1` raises naming
  * "null", exactly as the owned path does. */
 static inline int aot_eq_op_nb_t(Value *a, double b, const char *op) {
-    if (a && a->type == VAL_NUM) return aot_num_proven(a) == b;
+    if (a && a->type == VAL_FLOAT) return aot_num_proven(a) == b;
     EigsView bv;
     return aot_veq_op(a ? a : make_null(), aot_num_view(&bv, b), op);
 }
 static inline int aot_eq_nb_t(Value *a, double b) { return aot_eq_op_nb_t(a, b, "=="); }
 static inline int aot_ne_nb_t(Value *a, double b) { return !aot_eq_op_nb_t(a, b, "!="); }
 static inline int aot_eq_op_nlb_t(Value *b, double a, const char *op) {
-    if (b && b->type == VAL_NUM) return a == aot_num_proven(b);
+    if (b && b->type == VAL_FLOAT) return a == aot_num_proven(b);
     EigsView av;
     return aot_veq_op(aot_num_view(&av, a), b ? b : make_null(), op);
 }
@@ -1287,13 +1384,15 @@ static inline int aot_ne_nlb_t(Value *b, double a) { return !aot_eq_op_nlb_t(b, 
 
 #define AOT_CMP_NB(NAME, BASE, OP) \
     static inline int NAME(Value *a, double b) { \
-        if (a && a->type == VAL_NUM) return (aot_num_proven(a) OP b) ? 1 : 0; \
+        if (a && a->type == VAL_FLOAT) return (aot_num_proven(a) OP b) ? 1 : 0; \
         EigsView bv; \
+        val_incref(a); /* BASE consumes both arguments. */ \
         return aot_truthy(BASE(a ? a : make_null(), aot_num_view(&bv, b))); }
 #define AOT_CMP_NBL(NAME, BASE, OP) \
     static inline int NAME(Value *b, double a) { \
-        if (b && b->type == VAL_NUM) return (a OP aot_num_proven(b)) ? 1 : 0; \
+        if (b && b->type == VAL_FLOAT) return (a OP aot_num_proven(b)) ? 1 : 0; \
         EigsView av; \
+        val_incref(b); /* BASE consumes both arguments. */ \
         return aot_truthy(BASE(aot_num_view(&av, a), b ? b : make_null())); }
 AOT_CMP_NB(aot_lt_nb_t, aot_lt, <)
 AOT_CMP_NB(aot_gt_nb_t, aot_gt, >)
@@ -1313,13 +1412,13 @@ AOT_CMP_NBL(aot_ge_nlb_t, aot_ge, >=)
 #define AOT_CMP_NBS(NAME, VFORM, OP) \
     static inline int NAME(EigsSlot a, double b) { \
         double x; \
-        if (aot_slot_num_if(a, &x)) return (x OP b) ? 1 : 0; \
-        return VFORM(eigs_slot_ref(a), b); }
+        if (slot_f64_value(a, &x)) return (x OP b) ? 1 : 0; \
+        EigsView view; return VFORM(slot_view(a, &view), b); }
 #define AOT_CMP_NBSL(NAME, VFORM, OP) \
     static inline int NAME(EigsSlot b, double a) { \
         double x; \
-        if (aot_slot_num_if(b, &x)) return (a OP x) ? 1 : 0; \
-        return VFORM(eigs_slot_ref(b), a); }
+        if (slot_f64_value(b, &x)) return (a OP x) ? 1 : 0; \
+        EigsView view; return VFORM(slot_view(b, &view), a); }
 AOT_CMP_NBS(aot_eq_nbs_t, aot_eq_nb_t, ==)
 AOT_CMP_NBS(aot_ne_nbs_t, aot_ne_nb_t, !=)
 AOT_CMP_NBS(aot_lt_nbs_t, aot_lt_nb_t, <)
@@ -1333,14 +1432,6 @@ AOT_CMP_NBSL(aot_gt_nlbs_t, aot_gt_nlb_t, >)
 AOT_CMP_NBSL(aot_le_nlbs_t, aot_le_nlb_t, <=)
 AOT_CMP_NBSL(aot_ge_nlbs_t, aot_ge_nlb_t, >=)
 
-static Value *aot_eq(Value *a, Value *b) {
-    int e = aot_veq_op(a, b, "=="); val_decref(a); val_decref(b);
-    return make_bool(e);
-}
-static Value *aot_ne(Value *a, Value *b) {
-    int e = aot_veq_op(a, b, "!="); val_decref(a); val_decref(b);
-    return make_bool(!e);
-}
 
 /* ---- numeric buffers (VAL_BUFFER = double[] + count) ---- */
 /* Index resolution mirrors vm_index_is_int + vm_index_resolve: integer-only,
@@ -1380,12 +1471,20 @@ static void aot_buf_expect(Value *b) { aot_buf_expect_at(b, "?"); }
  * as `print of` spells numbers (eigs_num_text) -- not the clamped C int and
  * not the negative-resolved one. vm.c's raise_index_range/raise_slice_range,
  * mirrored; callers pass the original double. */
-static void aot_raise_index_range(const char *kind, double index,
-                                  const char *length_kind, long length) {
+static void aot_number_text(char *buf, size_t size, EigsNum n) {
+    if (n.is_int) eigs_int_text(buf, size, n.value.i64);
+    else eigs_num_text(buf, size, n.value.f64);
+}
+static void aot_raise_typed_index_range(const char *kind, EigsNum index,
+                                        const char *length_kind, long length) {
     char text[32];
-    eigs_num_text(text, sizeof(text), index);
+    aot_number_text(text, sizeof(text), index);
     rt_error(EK_INDEX, g_trace_current_line, "%s %s out of range (%s %ld)",
              kind, text, length_kind, length);
+}
+static void aot_raise_index_range(const char *kind, double d,
+                                  const char *length_kind, long length) {
+    aot_raise_typed_index_range(kind, (EigsNum){.value.f64 = d}, length_kind, length);
 }
 static void aot_raise_slice_range(double start, double end, long length) {
     char start_text[32], end_text[32];
@@ -1394,17 +1493,20 @@ static void aot_raise_slice_range(double start, double end, long length) {
     rt_error(EK_INDEX, g_trace_current_line, "slice %s:%s out of range (length %ld)",
              start_text, end_text, length);
 }
-/* EigenScript af8f5194 (#2032): integral finite values outside int range are
- * accepted and clamped, so callers produce their normal range diagnostic. */
+/* The VM checks exact int64 representability before clamping for its C index. */
 static inline int aot_idx_is_int(double d, int *out) {
-    if (d < (double)INT_MIN || d > (double)INT_MAX) {
-        if (!isfinite(d) || (fabs(d) < 4503599627370496.0 && (double)(long long)d != d)) return 0;
-        *out = d < 0.0 ? INT_MIN : INT_MAX;
-        return 1;
-    }
-    int i = (int)d;
-    if ((double)i != d) return 0;
-    *out = i;
+    return vm_index_is_int(d, out);
+}
+/* A subscript's integrality check owns its diagnostic, including NaN and
+ * infinity. The general numeric-argument accessor rejects those earlier. */
+static inline EigsNum aot_subscript_number(const Value *v) {
+    EigsNum index = {0};
+    eigs_number_read(v, &index, "index");
+    return index;
+}
+static inline int aot_index_number(EigsNum n, int *out) {
+    if (!n.is_int) return aot_idx_is_int(n.value.f64, out);
+    *out = n.value.i64 < INT_MIN ? INT_MIN : n.value.i64 > INT_MAX ? INT_MAX : (int)n.value.i64;
     return 1;
 }
 static long aot_idx_k(double d, int count, int is_list) {
@@ -1433,7 +1535,7 @@ static inline long aot_idx(double d, int count) { return aot_idx_k(d, count, 0);
  * one representation — same rule aot_buf_len already follows for strings. */
 static double aot_list_num_at(Value *b, long i, const char *site) {
     double d;
-    if (list_get_num(b, (int)i, &d)) return d;
+    if (aot_slot_num_if(list_slot(b, (int)i), &d)) return d;
     ValType t = list_elem_type(b, (int)i);
     rt_error(EK_TYPE, g_trace_current_line, "non-numeric element in `%s`[%ld] (%s)",
             site, i, val_type_name(t));
@@ -1443,13 +1545,18 @@ static double aot_buf_get_at(Value *b, double idx, const char *site) {
     if (b && b->type == VAL_LIST) return aot_list_num_at(b, aot_idx_k(idx, b->data.list.count, 1), site);
     aot_buf_expect_at(b, site); return aot_buffer_read_num(b, aot_idx(idx, b->data.buffer.count));
 }
+static inline void aot_buffer_store(Value *buffer, int i, double value) {
+    if (__builtin_expect(!isfinite(value), 0))
+        rt_error(EK_VALUE, g_trace_current_line, "buffer store: expected a finite number");
+    buffer->data.buffer.data[i] = value;
+}
 static void   aot_buf_set_at(Value *b, double idx, double v, const char *site) {
     if (b && b->type == VAL_LIST) {
         long i = aot_idx_k(idx, b->data.list.count, 1);
-        list_set_num(b, (int)i, v);   /* guarded immediate; old slot released after */
+        list_set_f64(b, (int)i, v);   /* guarded immediate; old slot released after */
         return;
     }
-    aot_buf_expect_at(b, site); b->data.buffer.data[aot_idx(idx, b->data.buffer.count)] = v;
+    aot_buf_expect_at(b, site); aot_buffer_store(b, aot_idx(idx, b->data.buffer.count), v);
 }
 /* Integer-index fast path: the index was computed in native `long` arithmetic
    (provably-integer induction vars + dimensions), so skip the float integer
@@ -1461,8 +1568,8 @@ static long aot_idx_ik(long i, int count, int is_list) {
     if (i < 0) i += count;
     if (i < 0 || i >= count) {
         /* (round 97) name the container kind -- see aot_idx_k. */
-        if (is_list) aot_raise_index_range("index", (double)orig, "list length", count);
-        else         aot_raise_index_range("buffer index", (double)orig, "length", count);
+        if (is_list) aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = orig}, "list length", count);
+        else         aot_raise_typed_index_range("buffer index", (EigsNum){.is_int = 1, .value.i64 = orig}, "length", count);
     }
     return i;
 }
@@ -1474,10 +1581,10 @@ static double aot_buf_get_i_at(Value *b, long idx, const char *site) {
 static void   aot_buf_set_i_at(Value *b, long idx, double v, const char *site) {
     if (b && b->type == VAL_LIST) {
         long i = aot_idx_ik(idx, b->data.list.count, 1);
-        list_set_num(b, (int)i, v);   /* guarded immediate; old slot released after */
+        list_set_f64(b, (int)i, v);   /* guarded immediate; old slot released after */
         return;
     }
-    aot_buf_expect_at(b, site); b->data.buffer.data[aot_idx_i(idx, b->data.buffer.count)] = v;
+    aot_buf_expect_at(b, site); aot_buffer_store(b, aot_idx_i(idx, b->data.buffer.count), v);
 }
 /* max |element|, for the matmul's once-per-call overflow precheck: if
    reduction_len * maxabs(A) * maxabs(B) <= 1e308, no product or partial sum can
@@ -1703,65 +1810,8 @@ static inline double aot_norm_range(Value *A, double sa, double ea) {
  * `hi` was aot_buf_len, whose own message ("buffer op on a non-buffer
  * value") fired first and made aot_slice_any unreachable for dicts/numbers
  * -- the mirror could not mirror. */
-/* #254: null is a source-language value spelled `null`.  The pinned VM's
- * immediate-slot diagnostic calls it `none` (and the older VM called it
- * `number`); neither is a truthful name for the rejected target.  Keep this
- * narrow exception local to slicing while the upstream report recorded in
- * `upstream-254.md` is filed. */
-static inline const char *aot_slice_type_name(Value *v) {
-    return v && v->type == VAL_NULL ? "null" : aot_cmp_type_name(v);
-}
-static inline long aot_slice_len(Value *A) {
-    if (!A || A->type == VAL_NUM || A->type == VAL_NULL) { rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_slice_type_name(A)); return 0; }
-    if (A->type == VAL_LIST)   return A->data.list.count;
-    if (A->type == VAL_STR)    return (long)strlen(A->data.str);
-    if (A->type == VAL_BUFFER) return A->data.buffer.count;
-    rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_slice_type_name(A));
-    return 0;
-}
 static Value *aot_make_buffer(int count, int rows, int cols, const double *src);
-/* An explicit null bound has the same meaning as an omitted bound.  Bounds
- * arrive boxed here because an AOT numeric slot cannot otherwise represent
- * the VM's number-or-null union.  Consume the temporary on both successful
- * paths; rt_error does not return on the invalid-type paths. */
-static double aot_slice_bound(Value *v, Value *target, int upper) {
-    if (!v || v->type == VAL_NULL) {
-        val_decref(v);
-        return upper ? (double)aot_slice_len(target) : 0.0;
-    }
-    if (v->type != VAL_NUM) {
-        const char *tn = val_type_name(v->type);
-        rt_error(v->type == VAL_BOOL ? EK_TYPE : EK_VALUE, g_trace_current_line,
-                 "slice bound must be an integer or null, got %s", tn);
-        return 0.0;
-    }
-    double d = aot_num_proven(v);
-    val_decref(v);
-    return d;
-}
-static Value *aot_slice_any(Value *A, double sa, double ea) {
-    if (!A || A->type == VAL_NUM || A->type == VAL_NULL) {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_slice_type_name(A));
-        return make_null();
-    }
-    int len;
-    if (A->type == VAL_LIST)        len = A->data.list.count;
-    else if (A->type == VAL_STR)    len = (int)strlen(A->data.str);
-    else if (A->type == VAL_BUFFER) len = A->data.buffer.count;
-    else {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_slice_type_name(A));
-        return make_null();
-    }
-    int orig_start, orig_end;
-    if (!aot_sbound_is_int(sa, &orig_start)) { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", sa); aot_error_exit(); return make_null(); }
-    if (!aot_sbound_is_int(ea, &orig_end))   { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", ea); aot_error_exit(); return make_null(); }
-    int start = orig_start, end = orig_end;
-    if (start < 0) start += len;
-    if (end   < 0) end   += len;
-    if (start < 0 || start > len || end < 0 || end > len || start > end) {
-        aot_raise_slice_range(sa, ea, len);
-        return make_null();
-    }
+static Value *aot_copy_slice(Value *A, int start, int end) {
     int n = end - start;
     if (A->type == VAL_LIST) {
         Value *r = make_list(n > 0 ? n : 1);
@@ -1776,6 +1826,94 @@ static Value *aot_slice_any(Value *A, double sa, double ea) {
         return make_str_owned(buf);
     }
     return aot_make_buffer(n, 0, 0, A->data.buffer.data + start);
+}
+
+/* Keep the source kind through validation so an exact integer is never
+ * rounded for a range message. A null bound gets an integer default. */
+static int aot_read_slice_index(Value *v, int fallback, EigsNum *shown) {
+    if (!v || v->type == VAL_NULL) {
+        *shown = (EigsNum){.is_int = 1, .value.i64 = fallback};
+        return fallback;
+    }
+    if (!val_is_number(v)) {
+        (rt_error)(v->type == VAL_BOOL ? EK_TYPE : EK_VALUE, g_trace_current_line,
+                   "slice bound must be an integer or null, got %s", val_type_name(v->type));
+        return 0;
+    }
+    *shown = eigs_number_arg(v, "slice");
+    if (shown->is_int) {
+        int64_t i = shown->value.i64;
+        if (i >= INT_MIN && i <= INT_MAX) return (int)i;
+        (rt_error)(EK_VALUE, g_trace_current_line, "slice bound %lld is out of range", (long long)i);
+    } else {
+        int i;
+        if (aot_sbound_is_int(shown->value.f64, &i)) return i;
+        (rt_error)(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", shown->value.f64);
+    }
+    return 0;
+}
+
+typedef struct { int start, end; } AotSliceBounds;
+
+/* Bounds are owned stack operands, just as they are for OP_SLICE_GET.
+ * Preserve both number tags until validation and error reporting finish. */
+static AotSliceBounds aot_slice_bounds(Value *target, Value *lo, Value *hi) {
+    int len = 0, start = 0, end = 0;
+    EigsNum original_lo, original_hi;
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    if (target->type == VAL_LIST) len = target->data.list.count;
+    else if (target->type == VAL_STR) len = (int)val_str_len(target);
+    else if (target->type == VAL_BUFFER) len = target->data.buffer.count;
+    else (rt_error)(EK_TYPE, g_trace_current_line, "cannot slice %s", val_type_name(target->type));
+    if (!g_has_error) start = aot_read_slice_index(lo, 0, &original_lo);
+    if (!g_has_error) end = aot_read_slice_index(hi, len, &original_hi);
+    if (!g_has_error) {
+        if (start < 0) start += len;
+        if (end < 0) end += len;
+        if (start < 0 || start > end || end > len) {
+            char a[32], b[32];
+            aot_number_text(a, sizeof(a), original_lo);
+            aot_number_text(b, sizeof(b), original_hi);
+            (rt_error)(EK_INDEX, g_trace_current_line, "slice %s:%s out of range (length %d)", a, b, len);
+        }
+    }
+    aot_error_silence_end(&silence);
+    val_decref(lo); val_decref(hi);
+    if (g_has_error) { val_decref(target); aot_error_exit(); }
+    return (AotSliceBounds){ start, end };
+}
+
+static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
+    AotSliceBounds bounds = aot_slice_bounds(target, lo, hi);
+    Value *out = aot_copy_slice(target, bounds.start, bounds.end);
+    val_decref(target);
+    return out;
+}
+
+static Value *aot_slice_any(Value *A, double sa, double ea) {
+    if (!A || val_is_number(A) || A->type == VAL_NULL) {
+        rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
+        return make_null();
+    }
+    int len;
+    if (A->type == VAL_LIST)        len = A->data.list.count;
+    else if (A->type == VAL_STR)    len = (int)strlen(A->data.str);
+    else if (A->type == VAL_BUFFER) len = A->data.buffer.count;
+    else {
+        rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
+        return make_null();
+    }
+    int orig_start, orig_end;
+    if (!aot_sbound_is_int(sa, &orig_start)) { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", sa); aot_error_exit(); return make_null(); }
+    if (!aot_sbound_is_int(ea, &orig_end))   { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", ea); aot_error_exit(); return make_null(); }
+    int start = orig_start, end = orig_end;
+    if (start < 0) start += len;
+    if (end   < 0) end   += len;
+    if (start < 0 || start > len || end < 0 || end > len || start > end) {
+        aot_raise_slice_range(sa, ea, len);
+        return make_null();
+    }
+    return aot_copy_slice(A, start, end);
 }
 static inline double aot_range_poly(Env *g, const char *name, Value *A, double sa, double ea, const char *site) {
     Value *r = aot_call_name(g, name, aot_slice_any(A, sa, ea));
@@ -1838,7 +1976,7 @@ static void aot_observe_val(Env *e, const char *name, Value *val) {
         g_last_obs_slot_idx = oidx;
         if (g_trace_obs_hist) {
             const ObserverSlot *os = &oe->obs[oidx];
-            trace_record_obs(name, os->entropy, os->dH, os->last_entropy);
+            trace_record_obs(name, observer_slot_snapshot(os));
         }
     }
     val_decref(val);
@@ -1858,10 +1996,7 @@ static void aot_obs_reset_name(Env *e, const char *name) {
     Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
     if (!oe || idx < 0 || !oe->obs || idx >= oe->obs_cap) return;
     ObserverSlot *s = &oe->obs[idx];
-    free(s->dh_window);
-    free(s->v_window);
-    free(s->vr_window);
-    memset(s, 0, sizeof *s);
+    observer_slot_dispose(s);
     if (g_last_obs_slot_env == oe && g_last_obs_slot_idx == idx) {
         g_last_obs_slot_env = NULL;
         g_last_obs_slot_idx = -1;
@@ -1900,16 +2035,16 @@ static void aot_assign_count_reset_name(Env *e, const char *name) {
     env_dump_unlock(oe);
 }
 static void aot_observe_num(Env *e, const char *name, double val) {
-    env_set_local_owned(e, name, make_num(val));
+    env_set_local_owned(e, name, make_float(val));
     int oidx = -1, odepth = 0;
     Env *oe = env_resolve_chain(e, name, env_hash_name(name), &oidx, &odepth);
     if (g_unobserved_depth != 0) {
         /* Mirror OBSERVE_{ASSIGN_LOCAL,NAME_POST}: see the boxed path. */
-        if (oe && oidx >= 0) observer_slot_sample_num_gated(oe, oidx, val);
+        if (oe && oidx >= 0) observer_slot_sample_numeric_gated(oe, oidx, slot_from_f64(val));
         return;
     }
     if (oe && oidx >= 0) {
-        observer_slot_update_num(oe, oidx, val);
+        observer_slot_update_numeric(oe, oidx, slot_from_f64(val));
         g_last_obs_slot_env = oe;
         g_last_obs_slot_idx = oidx;
         /* `where/why/how is x at L`: stamp the slot's entropy/dH onto the most
@@ -1917,7 +2052,7 @@ static void aot_observe_num(Env *e, const char *name, double val) {
          * this call), exactly like OBSERVE_NAME_POST under g_trace_obs_hist. */
         if (g_trace_obs_hist) {
             const ObserverSlot *os = &oe->obs[oidx];
-            trace_record_obs(name, os->entropy, os->dH, os->last_entropy);
+            trace_record_obs(name, observer_slot_snapshot(os));
         }
     }
 }
@@ -2009,7 +2144,7 @@ Value* builtin_observe(Value *arg);
 static ObserverSlot aot_slot_query_view(Env *e, int idx, const ObserverSlot *s) {
     ObserverSlot q = *s;
     double h;
-    if (observer_entropy_now(e, idx, &h)) q.entropy = h;
+    if (observer_entropy_now(e, idx, &h)) q.ent_entropy = h;
     return q;
 }
 static int aot_slot_value_opaque(Env *e, int idx) {
@@ -2031,24 +2166,24 @@ static int aot_slot_value_opaque(Env *e, int idx) {
  * OP_INTERROGATE / OP_INTERROGATE_NAMED: `what` projects the current value,
  * while the other five named forms query the binding's observer slot.  VAL is
  * owned, exactly like the VM stack value popped by those opcodes. */
-static double aot_when_count(Env *e, const char *name);
+static int64_t aot_when_count(Env *e, const char *name);
 static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *val) {
     Value *result = make_null();
     if (kind == 0) { /* what */
         val_decref(result);
-        if (val && val->type == VAL_NUM) result = make_num(aot_num_proven(val));
+        if (val && val_is_number(val)) { val_incref(val); result = val; }
         else if (val && val->type == VAL_BOOL) result = make_bool(val->data.boolean);
-        else if (val && val->type == VAL_STR) result = make_num(val_str_len(val));
-        else if (val && val->type == VAL_LIST) result = make_num(val->data.list.count);
-        else if (val && val->type == VAL_BUFFER) result = make_num(val->data.buffer.count);
-        else result = make_num(0);
+        else if (val && val->type == VAL_STR) result = make_int(val_str_len(val));
+        else if (val && val->type == VAL_LIST) result = make_int(val->data.list.count);
+        else if (val && val->type == VAL_BUFFER) result = make_int(val->data.buffer.count);
+        else result = make_float(0);
     } else if (kind == 1 && name) { /* named who */
         val_decref(result);
         result = make_str(name);
     } else if (kind == 1) { /* value-form who */
         val_decref(result);
         result = make_str(!val ? "unknown" :
-                          val->type == VAL_NUM ? "number" :
+                          val_is_number(val) ? "number" :
                           val->type == VAL_STR ? "string" :
                           val->type == VAL_LIST ? "list" :
                           val->type == VAL_DICT ? "dict" :
@@ -2056,10 +2191,10 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
                           val->type == VAL_BUILTIN ? "builtin" :
                           val->type == VAL_BUFFER ? "buffer" :
                           val->type == VAL_BOOL ? "bool" :
-                          val->type == VAL_NULL ? "none" : "unknown");
+                          val->type == VAL_NULL ? "null" : "unknown");
     } else if (kind == 2 && name) { /* named when */
         val_decref(result);
-        result = make_num(aot_when_count(e, name));
+        result = make_int(aot_when_count(e, name));
     } else if (kind >= 3 && kind <= 5 && name) {
         int idx = -1, depth = 0;
         Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
@@ -2067,15 +2202,13 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
         val_decref(result);
         if (s && s->used) {
             ObserverSlot q = aot_slot_query_view(oe, idx, s);
-            result = make_num(kind == 3 ? q.entropy
-                              : kind == 4 ? q.dH
-                              : observer_settledness(q.dH));
+            result = observer_slot_readout(&q, kind);
         } else {
-            result = make_num(kind == 5 ? 1.0 : 0.0);
+            result = make_float(kind == 5 ? 1.0 : 0.0);
         }
     } else if (kind >= 2 && kind <= 5) {
         val_decref(result);
-        result = make_num(kind == 5 ? 1.0 : 0.0);
+        result = make_float(kind == 5 ? 1.0 : 0.0);
     }
     val_decref(val);
     return result;
@@ -2165,9 +2298,9 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
         Value *list = make_list(4);
         list_append_owned(list, make_str(aot_slot_value_opaque(oe, oidx) ? "opaque"
                                                                          : observer_slot_report(&q)));
-        list_append_owned(list, make_num(q.entropy));
-        list_append_owned(list, make_num(s->dH));
-        list_append_owned(list, make_num(s->prev_dH));
+        list_append_owned(list, observer_slot_readout(&q, 3));
+        list_append_owned(list, observer_slot_readout(&q, 4));
+        list_append_owned(list, observer_slot_readout(&q, 6));
         return list;
     }
     return AOT_FOREIGN(builtin_observe(NULL));
@@ -2191,16 +2324,14 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
  *   VM  130 / diverging / 1        AOT  10 / moving / 0     both rc 0
  *
  * Wrap by hand exactly as vm.c's dot-read does, per its own NOTE: num ->
- * slot_from_num, heap -> slot_from_heap (borrow, no incref), null -> null. */
+ * slot_from_f64, heap -> slot_from_heap (borrow, no incref), null -> null. */
 static void aot_trace_assign_val(const char *name, Value *val) {
     aot_assign_count_note(name);
-    if (!val || val->type == VAL_NULL) { EigsSlot s0 = slot_null(); trace_assign(name, s0); return; }
-    if (val->type == VAL_NUM) { trace_assign(name, slot_from_num(aot_num_proven(val))); return; }
-    trace_assign(name, slot_from_heap(val));
+    trace_assign(name, eigs_container_slot(val));
 }
 static void aot_trace_assign(const char *name, double v) {
     aot_assign_count_note(name);
-    EigsSlot s = slot_from_num(v);
+    EigsSlot s = slot_from_f64(v);
     trace_assign(name, s);
 }
 /* The query result is polymorphic — a number, a string (`who`), or `null` on a
@@ -2229,9 +2360,30 @@ static Value *aot_prev_val(const char *name) {
     }
     return make_null();
 }
-static Value *aot_query_at_val(int kind, const char *name, int line) {
+static Value *aot_query_at_val(int kind, const char *name, Value *line) {
+    EigsSlot slot = eigs_container_slot(line);
+    int64_t exact;
+    if (!slot_int_value(slot, &exact)) {
+        double fraction;
+        if (!slot_f64_value(slot, &fraction)) {
+            const char *type = line ? val_type_name(line->type) : "null";
+            val_decref(line);
+            rt_error(EK_TYPE, g_trace_current_line, "'at' line must be a number, got %s", type);
+            return make_null();
+        }
+        if (!num_to_i64_exact(fraction, &exact)) {
+            val_decref(line);
+            rt_error(EK_VALUE, g_trace_current_line, "'at' line must be a whole number, got %g", fraction);
+            return make_null();
+        }
+    }
+    val_decref(line);
+    if (exact < INT_MIN || exact > INT_MAX) {
+        rt_error(EK_VALUE, g_trace_current_line, "'at' line %lld is out of range", (long long)exact);
+        return make_null();
+    }
     EigsSlot out;
-    if (trace_query_at(kind, name, line, &out)) {
+    if (trace_query_at(kind, name, (int)exact, &out)) {
         Value *v = slot_to_value(out);
         slot_decref(out);
         return v;
@@ -2242,19 +2394,23 @@ static Value *aot_query_at_val(int kind, const char *name, int line) {
  * the occurrence ring and its MISS/EVICTED distinction; the AOT only mirrors
  * the opcode's validation, ownership, and diagnostic surface. */
 static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
-    double ord_d = 0.0;
-    if (!aot_num_if(ord_v, &ord_d)) {
-        val_decref(ord_v);
-        rt_error(EK_TYPE, g_trace_current_line, "'when' ordinal must be a number");
-        return make_null();
+    EigsSlot slot = eigs_container_slot(ord_v);
+    int64_t exact;
+    if (!slot_int_value(slot, &exact)) {
+        double fraction;
+        if (!slot_f64_value(slot, &fraction)) {
+            val_decref(ord_v);
+            rt_error(EK_TYPE, g_trace_current_line, "'when' ordinal must be a number");
+            return make_null();
+        }
+        if (!num_to_i64_exact(fraction, &exact)) {
+            val_decref(ord_v);
+            rt_error(EK_VALUE, g_trace_current_line, "'when' ordinal must be a whole number, got %g", fraction);
+            return make_null();
+        }
     }
     val_decref(ord_v);
-    if (ord_d != (double)(long long)ord_d) {
-        rt_error(EK_VALUE, g_trace_current_line,
-                 "'when' ordinal must be a whole number, got %g", ord_d);
-        return make_null();
-    }
-    long long ordinal = (long long)ord_d;
+    long long ordinal = exact;
     EigsSlot out;
     long long total = 0, oldest = 0;
     int r = trace_query_when(kind, name, ordinal, &out, &total, &oldest);
@@ -2271,15 +2427,15 @@ static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
     }
     return make_null();
 }
-static double aot_when_count(Env *e, const char *name) {
+static int64_t aot_when_count(Env *e, const char *name) {
     long long *native_total = aot_assign_count_slot(name);
-    if (native_total && *native_total > 0) return (double)*native_total;
+    if (native_total && *native_total > 0) return *native_total;
     long long env_total = env_get_assign_count(e, name, env_hash_name(name));
-    if (env_total > 0) return (double)env_total;
+    if (env_total > 0) return env_total;
     EigsSlot unused;
     long long total = 0, oldest = 0;
     (void)trace_query_when(2, name, 0, &unused, &total, &oldest);
-    return (double)total;
+    return total;
 }
 
 /* A C cleanup attribute is the native equivalent of the VM's synthesized
@@ -2334,7 +2490,7 @@ static void __attribute__((noinline, cold)) aot_nonnum_raise(const char *site, c
  * so a silent 0.0 would be the worst-outcome class (compiles, prints
  * garbage). Cold, predictable branch: in-envelope programs never take it. */
 static double aot_num_ck_at(Value *v, const char *site) {
-    if (!v || v->type != VAL_NUM)
+    if (!v || !val_is_number(v))
         aot_nonnum_raise(site, v ? val_type_name(v->type) : "null");
     double d = aot_num_proven(v);
     val_decref(v);
@@ -2344,13 +2500,13 @@ static double aot_num_ck_at(Value *v, const char *site) {
 /* Checked unbox that does NOT consume — the boxed-wrapper argument convention
  * borrows __a. Same diagnostic as aot_num_ck_at. */
 static double aot_num_ck_bat(Value *v, const char *site) {
-    if (!v || v->type != VAL_NUM)
+    if (!v || !val_is_number(v))
         aot_nonnum_raise(site, v ? val_type_name(v->type) : "null");
     return aot_num_proven(v);
 }
 
 static double aot_num_ck(Value *v) {
-    if (!v || v->type != VAL_NUM) {
+    if (!v || !val_is_number(v)) {
         rt_error(EK_TYPE, g_trace_current_line, "non-numeric value in a numeric context (type %d; the VM raises here)",
                 v ? (int)v->type : -1);
     }
@@ -2400,10 +2556,10 @@ static inline void aot_lv_set(EigsSlot *s, Value *val) {   /* adopts val */
 }
 static inline void aot_lv_set_num(EigsSlot *s, double d) {
     slot_decref(*s);
-    *s = slot_from_num(num_guard(d));
+    *s = slot_from_f64(d);
 }
 static inline double aot_lv_num(EigsSlot *s, const char *site) {
-    if (slot_is_num(*s)) return aot_slot_num_proven(*s);
+    if (slot_is_f64(*s)) return aot_slot_num_proven(*s);
     return aot_num_ck_at(slot_to_value(*s), site);
 }
 
@@ -2413,14 +2569,14 @@ static inline double aot_lv_num(EigsSlot *s, const char *site) {
  * types are pointers. The Value-level accessors round-trip through a box in
  * both directions and that round trip is pure waste for a numeric binding:
  *
- *   write  aot_set(e, n, make_num(d))  -> make_num allocates a VAL_NUM,
+ *   write  aot_set(e, n, make_float(d))  -> make_float allocates a VAL_FLOAT,
  *          env_set_local_hashed calls slot_from_value which collapses it back
  *          to an immediate, then the birth ref is dropped. One malloc and one
  *          free per numeric assignment, for a double that never needed a box.
  *   read   env_get_hashed on an immediate MATERIALIZES a heap Value and
  *          writes it back into the slot, so the next write re-collapses it.
  *
- * Measured on DMG after the dict ICs landed: make_num 10.7% + free_value 9.0%
+ * Measured on DMG after the dict ICs landed: make_float 10.7% + free_value 9.0%
  * of runtime, with env_get_hashed/env_set_local_hashed another 11.7%. These
  * read and write the slot directly: no allocation, no refcount traffic, and
  * no slot mutation on the read side.
@@ -2435,13 +2591,13 @@ static inline double aot_lv_num(EigsSlot *s, const char *site) {
 static inline double aot_get_num_named_ic(Env *g, const char *name,
                                           AotNameIC *c, const char *site) {
     EigsSlot *sp = aot_name_slot(g, name, c);
-    if (sp && slot_is_num(*sp)) return aot_slot_num_proven(*sp);
+    if (sp && slot_is_f64(*sp)) return aot_slot_num_proven(*sp);
     return aot_num_ck_at(aot_get_named_ic(g, name, c), site);
 }
 static inline double aot_get_num_local_ic(Env *l, const char *name,
                                           AotNameIC *c, const char *site) {
     EigsSlot *sp = aot_name_slot(l, name, c);
-    if (sp && slot_is_num(*sp)) return aot_slot_num_proven(*sp);
+    if (sp && slot_is_f64(*sp)) return aot_slot_num_proven(*sp);
     return aot_num_ck_at(aot_get_ic(l, name, c), site);
 }
 static inline double aot_get_num_sh(Env *l, Env *g, const char *name,
@@ -2449,7 +2605,7 @@ static inline double aot_get_num_sh(Env *l, Env *g, const char *name,
     if (!*hc) *hc = env_hash_name(name);
     int found = 0;
     EigsSlot s = env_get_hashed_slot(l, name, *hc, &found);
-    if (found && slot_is_num(s)) return aot_slot_num_proven(s);
+    if (found && slot_is_f64(s)) return aot_slot_num_proven(s);
     return aot_num_ck_at(aot_get_sh(l, g, name), site);
 }
 
@@ -2464,12 +2620,12 @@ static inline void aot_set_num_ic(Env *e, const char *name,
                          && !g_vm_multithreaded, 1)) {
         EigsSlot *sp = &e->values[c->idx];
         slot_decref(*sp);
-        *sp = slot_from_num(num_guard(d));
+        *sp = slot_from_f64(d);
         if (e->assign_counts) e->assign_counts[c->idx]++;
         return;
     }
     if (!c->h) c->h = env_hash_name(name);
-    env_set_local_hashed_slot(e, name, c->h, slot_from_num(num_guard(d)));
+    env_set_local_hashed_slot(e, name, c->h, slot_from_f64(d));
     int idx = aot_env_hash_find(&e->hash, name, c->h, e->names);
     if (idx >= 0) {
         c->start = e; c->home = e; c->idx = idx; c->depth = 0;
@@ -2510,7 +2666,7 @@ static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
                                   uint32_t *hc, double d) {
     if (!*hc) *hc = env_hash_name(name);
     Env *home = env_get(l, name) ? l : g;
-    env_set_local_hashed_slot(home, name, *hc, slot_from_num(num_guard(d)));
+    env_set_local_hashed_slot(home, name, *hc, slot_from_f64(d));
 }
 
 
@@ -2519,95 +2675,58 @@ static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
  * "cannot negate non-numeric" on anything else. The old emission coerced
  * through aot_num, so `-s` on a string printed 0 where the VM stops
  * (#100 item 5). Consumes v, returns owned. */
-static Value *aot_neg(Value *v) {
-    if (!v || v->type != VAL_NUM)
-        rt_error(EK_TYPE, g_trace_current_line, "cannot negate %s", aot_cmp_type_name(v));   /* the VM's slot_type_name */
-    double d = aot_num_proven(v);
+static Value *aot_unary(EigsOperator op, Value *v) {
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    EigsSlot result = eigs_op_unary(op, aot_operator_operand(v));
+    aot_error_silence_end(&silence);
     val_decref(v);
-    return make_num(-d);
+    if (g_has_error) { slot_decref(result); aot_error_exit(); }
+    Value *value = slot_to_value(result);
+    slot_decref(result);
+    return value;
 }
+static Value *aot_neg(Value *v) { return aot_unary(EIGS_OP_NEG, v); }
+static Value *aot_bnot(Value *v) { return aot_unary(EIGS_OP_BNOT, v); }
 
 /* ---- tensor handles -------------------------------------------------------
- * Flat row-major double buffers that bridge the runtime's nested-list tensor
- * Values. The runtime's own tensor builtins (builtins_tensor.c) already flatten
- * to double[], compute, and rebuild nested lists; we run the SAME kernels on the
- * flat form WITHOUT the per-call flatten/rebuild churn. Byte-exact vs the VM:
- *   - matmul: raw i-k-j accumulation, NO num_guard (matches ne_matmul_buf)
- *   - add:    elementwise num_guard(a+b)            (matches op_add elementwise)
- *   - relu:   clamp negatives to 0                  (matches builtin_tensor_relu)
- * A per-call frame POOL owns every produced tensor; aot_tframe_leave frees them
- * once the return Value is built — no per-op free threading in generated C.
- * rows/cols are the EFFECTIVE dims (rows>=1); is1d marks a vector (serialized
- * 1-D). kind: 0=list-backed, 1=buffer-backed (the result Value type mirrors the
- * input, so a buffer program returns a buffer byte-for-byte like the VM). owns:
- * 1 => data is heap-allocated and pool-freed; 0 => a ZERO-COPY VIEW borrowed
- * from a shaped VAL_BUFFER (no flatten, no copy — the Phase-2 win). */
-typedef struct { double *data; long rows; long cols; int is1d; int kind; int owns; } AotTensor;
-
-static double **g_tpool = NULL;
+ * A list tensor retains its exact typed slots. Buffer-only kernels read and
+ * write contiguous doubles in place. Each producer gives the frame pool one
+ * owned reference, including views obtained from dictionary fields. */
+typedef Value *AotTensor;
+static AotTensor *g_tpool = NULL;
 static long g_tpool_n = 0, g_tpool_cap = 0;
 
-static AotTensor aot_tensor_null(void) { AotTensor t; t.data=NULL; t.rows=0; t.cols=0; t.is1d=0; t.kind=0; t.owns=0; return t; }
+static AotTensor aot_tensor_null(void) { return NULL; }
 static long aot_tframe_enter(void) { return g_tpool_n; }
-static AotTensor aot_treg(AotTensor t) {       /* pool-own t.data IFF owned (views are borrowed) */
-    if (t.owns && t.data) {
+static AotTensor aot_treg(AotTensor tensor) {
+    if (tensor) {
         if (g_tpool_n == g_tpool_cap) {
             g_tpool_cap = g_tpool_cap ? g_tpool_cap * 2 : 64;
-            g_tpool = (double**)realloc(g_tpool, (size_t)g_tpool_cap * sizeof(double*));
+            g_tpool = realloc(g_tpool, (size_t)g_tpool_cap * sizeof(*g_tpool));
         }
-        g_tpool[g_tpool_n++] = t.data;
+        g_tpool[g_tpool_n++] = tensor;
     }
-    return t;
+    return tensor;
 }
-static void aot_tframe_leave(long mark) { while (g_tpool_n > mark) free(g_tpool[--g_tpool_n]); }
-
-/* A tensor Value -> AotTensor. A shaped VAL_BUFFER becomes a ZERO-COPY VIEW
- * (data borrowed; rows==0 buffer => 1-D row vector). A nested list is flattened
- * into an owned copy (byte-exact vs tensor_to_flat; transitional path). */
-static AotTensor aot_tensor_from_value(Value *v) {
-    AotTensor t = aot_tensor_null();
-    if (!v) return t;
-    if (v->type == VAL_BUFFER) {
-        t.data = v->data.buffer.data;   /* borrowed: no copy */
-        t.kind = 1; t.owns = 0;
-        if (v->data.buffer.rows > 0) { t.rows = v->data.buffer.rows; t.cols = v->data.buffer.cols; t.is1d = 0; }
-        else { t.rows = 1; t.cols = v->data.buffer.count; t.is1d = 1; }
-        return t;
-    }
-    if (v->type == VAL_LIST && v->data.list.count > 0) {
-        ValType ft = list_elem_type(v, 0);
-        t.kind = 0; t.owns = 1;
-        if (ft == VAL_NUM) {
-            t.rows = 1; t.cols = v->data.list.count; t.is1d = 1;
-            t.data = (double*)calloc((size_t)t.cols, sizeof(double));
-            for (long i = 0; i < t.cols; i++) {
-                double d;
-                t.data[i] = list_get_num(v, (int)i, &d) ? d : 0.0;
-            }
-        } else if (ft == VAL_LIST) {
-            Value *first = list_get_ref(v, 0);
-            t.rows = v->data.list.count; t.cols = first->data.list.count; t.is1d = 0;
-            t.data = (double*)calloc((size_t)(t.rows * t.cols), sizeof(double));
-            for (long r = 0; r < t.rows; r++) {
-                Value *row = list_get_ref(v, (int)r);   /* NULL for a numeric row */
-                long rc = (row && row->type == VAL_LIST) ? row->data.list.count : 0;
-                for (long c = 0; c < t.cols && c < rc; c++) {
-                    double d;
-                    t.data[r * t.cols + c] = list_get_num(row, (int)c, &d) ? d : 0.0;
-                }
-            }
-        }
-    }
-    return t;
+static void aot_tframe_leave(long *mark) {
+    while (g_tpool_n > *mark) val_decref(g_tpool[--g_tpool_n]);
 }
-
-/* a tensor field of a dict (policy.w1) -> view (buffer) or copy (list). */
+static Value *aot_tensor_to_value(AotTensor tensor) {
+    if (!tensor) return make_null();
+    val_incref(tensor);
+    return tensor;
+}
+/* An outward assignment outlives the function's tensor frame. */
+static void aot_tensor_store_global(AotTensor *target, AotTensor value) {
+    val_incref(value);
+    val_decref(*target);
+    *target = value;
+}
 static AotTensor aot_tensor_field(Value *dict, const char *key) {
-    /* A view: only read here (a buffer's data is borrowed from the heap
-     * buffer itself, a list is copied), never retained. */
-    EIGS_VIEW(fv);
-    Value *f = dict ? dict_get_view(dict, key, &fv) : NULL;
-    return aot_tensor_from_value(f);
+    if (!dict) return make_null();
+    int found;
+    EigsSlot field = dict_get_slot(dict, key, &found);
+    return found ? slot_to_value(field) : make_null();
 }
 
 /* build an owned shaped VAL_BUFFER (copies src), matching the VM's make_buffer. */
@@ -2623,136 +2742,91 @@ static Value *aot_make_buffer(int count, int rows, int cols, const double *src) 
     return v;
 }
 
-/* AotTensor -> Value, mirroring the input representation byte-for-byte:
- *   buffer-backed -> shaped VAL_BUFFER (is1d => rows=0 1-D, else 2-D)
- *   list-backed   -> nested list       (is1d => 1-D list, else 2-D) */
-/* (round 187, #203) `t[i]` on a tensor-classified name in a NUMERIC context:
- * the raw element. Boxing it first (aot_tensor_to_value -> make_num) ran the
- * element through num_guard, so a matmul that overflowed to inf compared as
- * 1e308 where the VM's buffer read pushes the raw slot (test_store's
- * `np[0] > 1e308`). A 2-D tensor's `t[i]` is a row, not a number: the VM
- * raises a type error at the consuming operator, as does this. Out of range
- * takes the VM's text for the tensor's kind. */
-static inline double aot_tensor_num_at(AotTensor t, double d, const char *site) {
-    int ii = 0;
-    int integral = aot_idx_is_int(d, &ii);
-    long i = ii;
-    /* a BUFFER-kind tensor indexes flat whatever its shape (the VM's shaped
-     * buffer is one flat buffer); a LIST-kind 2-D tensor's t[i] is a row. */
-    long n = (t.kind == 1 || t.is1d) ? (t.is1d ? t.cols : t.rows * t.cols) : -1;
-    if (__builtin_expect(n >= 0 && integral && i >= 0 && i < n, 1))
-        return num_guard(t.data[i]);
-    if (n < 0)
-        rt_error(EK_TYPE, g_trace_current_line, "non-numeric value in a numeric context at %s (type list)", site);
-    if (!integral)
-        rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
-    if (t.kind == 1)
-        aot_raise_index_range("buffer index", d, "length", n);
-    aot_raise_index_range("index", d, "list length", n);
-    return 0;
+/* Only positively inferred buffer tensors reach this numeric fast path. */
+static inline double aot_tensor_num_at(AotTensor t, double index, const char *site) {
+    return aot_buf_get_at(t, index, site);
 }
-static Value *aot_tensor_to_value(AotTensor t) {
-    if (t.kind == 1) {
-        if (t.is1d) return aot_make_buffer((int)t.cols, 0, 0, t.data);
-        return aot_make_buffer((int)(t.rows * t.cols), (int)t.rows, (int)t.cols, t.data);
-    }
-    if (t.is1d) {
-        Value *out = make_list(t.cols);
-        for (long i = 0; i < t.cols; i++) list_append_owned(out, make_num(t.data[i]));
-        return out;
-    }
-    Value *outer = make_list(t.rows);
-    for (long r = 0; r < t.rows; r++) {
-        Value *row = make_list(t.cols);
-        for (long c = 0; c < t.cols; c++) list_append_owned(row, make_num(t.data[r * t.cols + c]));
-        list_append_owned(outer, row);
-    }
-    return outer;
+
+static Value *aot_tensor_builtin(BuiltinFn fn, Value *arg) {
+    Value *out = AOT_FOREIGN(AOT_GATED(fn, arg));
+    if (g_has_error) { val_decref(out); aot_error_exit(); }
+    return out;
+}
+static AotTensor aot_tensor_binary(BuiltinFn fn, AotTensor a, AotTensor b) {
+    EigsSlot items[] = {eigs_container_slot(a), eigs_container_slot(b)};
+    Value args = {.type = VAL_LIST};
+    *list_values_storage_ref(&args) = items;
+    args.data.list.count = args.data.list.capacity = 2;
+    return aot_tensor_builtin(fn, &args);
 }
 
 static AotTensor aot_tensor_matmul(AotTensor a, AotTensor b) {
-    AotTensor o = aot_tensor_null();
-    /* Shape mismatch: the VM raises EK_VALUE (#512 upstream — builtins_tensor.c
-     * builtin_tensor_matmul), same message and dims (a 1-D operand reports as
-     * 1xN on both tiers). The old silent null tensor serialized to `[]` and the
-     * program ran on (#100 item 8). */
-    if (a.cols != b.rows)
-        rt_error(EK_VALUE, g_trace_current_line, "matmul: incompatible shapes (%ldx%ld · %ldx%ld)",
-                 a.rows, a.cols, b.rows, b.cols);
-    o.rows = a.rows; o.cols = b.cols;
-    o.is1d = a.is1d;                           /* 1-D result iff the left operand is a vector */
-    o.kind = a.kind; o.owns = 1;
-    long ac = a.cols, bc = b.cols;
-    o.data = (double*)calloc((size_t)(o.rows * bc), sizeof(double));
-    /* i-k-j with j (the output column) innermost: o[i, :] += a[i,k] * b[k, :] is a
-     * CONTIGUOUS axpy over j that the compiler auto-vectorizes with perfect cache
-     * locality (b swept row-by-row, linearly). Raw, no guard — matches
-     * ne_matmul_buf byte-for-byte; -ffp-contract=off keeps the mul+add unfused.
-     * A hand-rolled output-axis SIMD (k innermost) instead STRIDES b by bc and
-     * measured SLOWER — the contiguous form already wins. */
-    for (long i = 0; i < a.rows; i++) {
-        const double *arow = a.data + i * ac;
-        double *orow = o.data + i * bc;
+    if (!a || !b || a->type != VAL_BUFFER || b->type != VAL_BUFFER)
+        return aot_tensor_binary(builtin_tensor_matmul, a, b);
+    long ar = a->data.buffer.rows ? a->data.buffer.rows : 1;
+    long ac = a->data.buffer.rows ? a->data.buffer.cols : a->data.buffer.count;
+    long br = b->data.buffer.rows ? b->data.buffer.rows : 1;
+    long bc = b->data.buffer.rows ? b->data.buffer.cols : b->data.buffer.count;
+    if (ac != br || ar * bc > EIGS_TENSOR_MAX_ELEMENTS)
+        return aot_tensor_binary(builtin_tensor_matmul, a, b);
+    AotTensor out = aot_make_buffer((int)(ar * bc),
+        a->data.buffer.rows, a->data.buffer.rows ? (int)bc : 0, NULL);
+    /* Row-major i-k-j accumulation. The inner loop sweeps adjacent columns;
+     * -ffp-contract=off keeps the result identical to the linked VM kernel. */
+    for (long i = 0; i < ar; i++) {
+        double *row = out->data.buffer.data + i * bc;
         for (long k = 0; k < ac; k++) {
-            double aik = arow[k];
-            const double *brow = b.data + k * bc;
-            for (long j = 0; j < bc; j++) orow[j] += aik * brow[j];
+            double x = a->data.buffer.data[i * ac + k];
+            const double *right = b->data.buffer.data + k * bc;
+            for (long j = 0; j < bc; j++) row[j] += x * right[j];
         }
     }
-    /* #1361: inf - inf leaves a raw NaN, and the VM's builtin_tensor_matmul
-     * scans its result for one (both the buffer and the list path): strict
-     * raises "matmul: result is not a number", naming matmul. The soft half
-     * (the buffer's null sentinel, the list's 0) is left exactly as it was --
-     * the buffer NaN read is an open upstream decision (ROADMAP). */
-    for (long i = 0, n = o.rows * bc; i < n; i++)
-        if (__builtin_expect(o.data[i] != o.data[i], 0)) { aot_strict_nan("matmul"); break; }
-    return o;
+    /* Let the linked runtime set sticky flags or raise at the first special
+     * result, without retaining a partially initialized buffer on error. */
+    for (long i = 0; i < ar * bc; i++) {
+        if (__builtin_expect(!isfinite(out->data.buffer.data[i]), 0)) {
+            val_decref(out);
+            return aot_tensor_binary(builtin_tensor_matmul, a, b);
+        }
+    }
+    return out;
 }
 
-/* Elementwise add, mirroring the VM's `add` (builtins_tensor.c) on the shapes
- * this kernel supports; the old version blindly read b.data over a's count —
- * an OOB heap read when b is shorter (#100 item 8):
- *   - buffer/buffer: the VM's fast path keys on EQUAL COUNT (shape ignored)
- *     -> elementwise, result shaped like a. Unequal counts fall through the
- *     VM's tensor_elementwise to a scalar 0.0 — unrepresentable here -> loud.
- *   - list/list: equal dims -> elementwise; both 1-D -> the VM's min-count
- *     elementwise (list-op-list truncates to the shorter); 2-D mismatches
- *     broadcast in the VM (matrix±vector) — not implemented -> loud.
- *   - mixed buffer/list: the VM's tensor_elementwise handles only NUM/LIST,
- *     so a buffer operand falls through to scalar 0.0 — unrepresentable
- *     here -> loud. */
 static AotTensor aot_tensor_add(AotTensor a, AotTensor b) {
-    AotTensor o = a;                           /* inherit rows/cols/is1d/kind */
-    o.owns = 1;
-    long n = -1;
-    if (a.rows == b.rows && a.cols == b.cols && a.kind == b.kind) {
-        n = a.rows * a.cols;
-    } else if (a.kind == 1 && b.kind == 1 &&
-               a.rows * a.cols == b.rows * b.cols) {
-        n = a.rows * a.cols;                   /* VM fast path: count, not shape */
-    } else if (a.kind == 0 && b.kind == 0 && a.is1d && b.is1d) {
-        n = a.cols < b.cols ? a.cols : b.cols; /* VM list-op-list min-count */
-        o.cols = n;
+    /* The runtime recursively preserves int/float kinds in lists and handles
+     * matrix/vector broadcasting. Equal-shaped buffers use flat doubles. */
+    if (!a || !b || a->type != VAL_BUFFER || b->type != VAL_BUFFER ||
+        a->data.buffer.count != b->data.buffer.count ||
+        a->data.buffer.rows != b->data.buffer.rows ||
+        a->data.buffer.cols != b->data.buffer.cols)
+        return aot_tensor_binary(builtin_tensor_add, a, b);
+    int n = a->data.buffer.count;
+    AotTensor out = aot_make_buffer(n, a->data.buffer.rows, a->data.buffer.cols, NULL);
+    for (int i = 0; i < n; i++) {
+        double sum = a->data.buffer.data[i] + b->data.buffer.data[i];
+        if (__builtin_expect(!isfinite(sum), 0)) {
+            val_decref(out);
+            return aot_tensor_binary(builtin_tensor_add, a, b);
+        }
+        out->data.buffer.data[i] = sum;
     }
-    if (n < 0) {
-        fprintf(stderr, "aot: tensor add on mismatched shapes "
-                "(%ldx%ld vs %ldx%ld) — the VM broadcasts/coerces here; "
-                "not supported by the AOT tensor kernel\n",
-                a.rows, a.cols, b.rows, b.cols);
-        exit(1);
-    }
-    o.data = (double*)calloc(n > 0 ? (size_t)n : 1, sizeof(double));
-    for (long i = 0; i < n; i++) o.data[i] = num_guard(a.data[i] + b.data[i]);
-    return o;
+    return out;
 }
 
 static AotTensor aot_tensor_relu(AotTensor a) {
-    AotTensor o = a;
-    o.owns = 1;
-    long n = a.rows * a.cols;
-    o.data = (double*)calloc((size_t)n, sizeof(double));
-    for (long i = 0; i < n; i++) { double x = a.data[i]; o.data[i] = (x < 0.0) ? 0.0 : x; }
-    return o;
+    if (!a || a->type != VAL_BUFFER || a->data.buffer.count == 0)
+        return aot_tensor_builtin(builtin_tensor_relu, a);
+    int n = a->data.buffer.count;
+    AotTensor out = aot_make_buffer(n, a->data.buffer.rows, a->data.buffer.cols, NULL);
+    for (int i = 0; i < n; i++) {
+        double x = a->data.buffer.data[i];
+        if (__builtin_expect(!isfinite(x), 0)) {
+            val_decref(out);
+            return aot_tensor_builtin(builtin_tensor_relu, a);
+        }
+        out->data.buffer.data[i] = x < 0.0 ? 0.0 : x;
+    }
+    return out;
 }
 
 /* ---- call a global/builtin by name, single arg (consumes arg) ---- */
@@ -2767,17 +2841,18 @@ static int aot_idx_resolve(int *i, int len) { int r = (*i < 0) ? *i + len : *i; 
  * integer, then in range), THEN the value. A bool/str/null value raises
  * "cannot store <type> in a buffer (buffers hold numbers)", but only after
  * the index has passed (ouroboros#266 critic, p3). Borrows val. */
-static void aot_buf_store_val(Value *target, double d, Value *val) {
+static void aot_buf_store_val(Value *target, EigsNum index, Value *val) {
+    double d = index.is_int ? (double)index.value.i64 : index.value.f64;
     int i; double x;
-    if (!aot_idx_is_int(d, &i))
+    if (!aot_index_number(index, &i))
         rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
     else if (!aot_idx_resolve(&i, target->data.buffer.count))
-        aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
+        aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     else if (!aot_num_if(val, &x))
         rt_error(EK_TYPE, g_trace_current_line, "cannot store %s in a buffer (buffers hold numbers)",
                  val ? val_type_name(val->type) : "null");
     else
-        target->data.buffer.data[i] = x;
+        aot_buffer_store(target, i, x);
 }
 
 /* Target-borrowed integer index read/write (#130): `mem.data[addr]` is the
@@ -2805,7 +2880,7 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
         else if (aot_idx_resolve(&i, target->data.buffer.count))
-            result = make_num(aot_buffer_read_num(target, i));
+            result = make_float(aot_buffer_read_num(target, i));
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
@@ -2816,29 +2891,30 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
 }
 
 /* Numeric element read straight to a double: no box for the index, and none
- * for the element when the list already holds a VAL_NUM. */
+ * for the element when the list already holds a VAL_FLOAT. */
 static inline double aot_index_num_ib(Value *target, double d, const char *site) {
     /* (round 184) the two hot shapes answer without a Value: a BUFFER slot
      * (DMG's `mem.data[addr]` on every fetch and memory read went through
-     * aot_index_get_ib's slow path -- make_num, unbox, free -- because the
+     * aot_index_get_ib's slow path -- make_float, unbox, free -- because the
      * borrowed read fast-paths lists only) and a list slot holding a number
      * (no incref/decref pair). Buffer stores guard on the way in, so the slot
-     * is what make_num would have returned; anything else takes the old
+     * is what make_float would have returned; anything else takes the old
      * path and its error texts. */
     if (__builtin_expect(target != NULL, 1)) {
-        long i = (long)d;
+        int i = 0;
+        if (!aot_idx_is_int(d, &i)) i = -1;
         if (target->type == VAL_BUFFER) {
             if (__builtin_expect((double)i == d && i >= 0 && i < (long)target->data.buffer.count, 1))
                 return aot_buffer_read_num(target, i);
         } else if (target->type == VAL_LIST) {
             if (__builtin_expect((double)i == d && i >= 0 && i < (long)target->data.list.count, 1)) {
                 double r;
-                if (list_get_num(target, (int)i, &r)) return r;
+                if (aot_slot_num_if(list_slot(target, (int)i), &r)) return r;
             }
         }
     }
     Value *v = aot_index_get_ib(target, d);
-    if (v && v->type == VAL_NUM) { double r = aot_num_proven(v); val_decref(v); return r; }
+    if (v && val_is_number(v)) { double r = aot_num_proven(v); val_decref(v); return r; }
     return aot_num_ck_at(v, site);
 }
 
@@ -2884,13 +2960,49 @@ static __attribute__((noinline)) void aot_tmp_drain_slow(int m) {
 static inline __attribute__((always_inline)) void aot_tmp_drain_to(int m) {
     if (__builtin_expect(aot_tmp_n > m, 0)) aot_tmp_drain_slow(m);
 }
+static Value *aot_run_callback(BuiltinFn fn, Value *arg) {
+    AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
+                      .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
+    int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
+    long tensor_mark = aot_tframe_enter();
+    int runtime_try_depth = g_try_depth;
+    Env *call_env = g_builtin_call_env, *closure = aot_active_closure;
+    int unobs = g_unobserved_depth, line = g_trace_current_line;
+    const char *file = aot_current_file;
+    aot_callback_top = &cb;
+    Value *result;
+    if (setjmp(cb.handler) == 0) {
+        result = AOT_FOREIGN(fn(arg));
+    } else {
+        aot_error_frame_n = frame_n;
+        aot_depth = depth;
+        g_try_depth = runtime_try_depth;
+        g_builtin_call_env = call_env;
+        aot_active_closure = closure;
+        g_unobserved_depth = unobs;
+        aot_tmp_drain_to(tmp);
+        aot_tframe_leave(&tensor_mark);
+        /* The VM thunk may have changed the live trace line at callback
+         * entry. Restore it without changing the compiled caller's frame. */
+        aot_current_file = file;
+        g_trace_current_line = line;
+        result = make_null();
+    }
+    aot_callback_top = cb.prev;
+    return result;
+}
+#define AOT_CALLBACK(name) \
+    static Value *name##_body(Value *); \
+    static Value *name(Value *arg) { return aot_run_callback(name##_body, arg); } \
+    static Value *name##_body(Value *__a)
+
 /* A BORROWED Value* for a container slot (#1665 arm D). A reference slot is
  * its own Value (or the null/bool singleton). A numeric slot is an immediate
  * with no Value to lend, so it is boxed once into this statement's temporary
  * pool and released when the statement drains -- the emitter marks the
  * statement as temp-using wherever it emits a borrowed container read. */
 static __attribute__((noinline)) Value *aot_slot_borrow_cold(EigsSlot s) {
-    if (!slot_is_num(s)) return eigs_slot_ref(s);   /* null / bool singleton */
+    if (!slot_is_f64(s) && !slot_is_smi(s)) return eigs_slot_ref(s);   /* null / bool singleton */
     return aot_tmp(slot_to_value(s));
 }
 static inline Value *aot_slot_borrow(EigsSlot s) {
@@ -2906,9 +3018,7 @@ static inline Value *aot_slot_borrow(EigsSlot s) {
  * (that is aot_slot_borrow's job). */
 static __thread EigsView aot_base_facade;
 static __attribute__((noinline)) Value *aot_slot_base_cold(EigsSlot s) {
-    double d;
-    if (!aot_slot_num_if(s, &d)) return eigs_slot_ref(s);   /* null / bool singleton */
-    return aot_num_view(&aot_base_facade, d);
+    return slot_view(s, &aot_base_facade);
 }
 static inline Value *aot_slot_base(EigsSlot s) {
     if (__builtin_expect(slot_is_heap(s), 1)) return slot_as_ptr(s);
@@ -2919,7 +3029,7 @@ static inline Value *aot_index_borrow_base_ib(Value *target, long k) {
                          && k >= 0 && k < (long)target->data.list.count, 1))
         return aot_slot_base(list_slot(target, (int)k));
     if (target && target->type == VAL_LIST)
-        aot_raise_index_range("index", (double)k, "list length", target->data.list.count);
+        aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
     return NULL;
@@ -2929,7 +3039,7 @@ static inline Value *aot_index_borrow_ib(Value *target, long k) {
                          && k >= 0 && k < (long)target->data.list.count, 1))
         return aot_slot_borrow(list_slot(target, (int)k));
     if (target && target->type == VAL_LIST)
-        aot_raise_index_range("index", (double)k, "list length", target->data.list.count);
+        aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
     return NULL;
@@ -2942,14 +3052,13 @@ static inline void aot_index_set_num_ib(Value *target, double d, double v) {
             && aot_idx_resolve(&i, target->data.list.count)) {
             /* A numeric slot is an immediate: rewrite it in place (guard
              * first; see aot_dot_set_num_tb_ic). */
-            v = num_guard(v);   /* make_num's guard below is then identity */
-            if (slot_is_num(list_slot(target, i))) {
+            if (slot_is_f64(list_slot(target, i))) {
                 aot_num_slot_rewrite(list_values_storage(target), i, v);
                 return;
             }
         }
     }
-    aot_index_set_ib(target, d, make_num(v));
+    aot_index_set_ib(target, d, make_float(v));
 }
 static void aot_index_set_ib(Value *target, double d, Value *val) {
     int i;
@@ -2966,7 +3075,7 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
-        aot_buf_store_val(target, d, val);
+        aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -2974,13 +3083,15 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
     if (val) val_decref(val);
 }
 
-/* Integer-index read (#130). Identical to aot_index_get with a VAL_NUM index
+/* Integer-index read (#130). Identical to aot_index_get with a VAL_FLOAT index
  * that is already known integral, minus the box: 474 sites in DMG's generated
- * C read `aot_index_get(x, make_num(<literal>))`, each allocating and freeing
- * a VAL_NUM purely to carry an index. The `d` argument is the same double the
+ * C read `aot_index_get(x, make_float(<literal>))`, each allocating and freeing
+ * a VAL_FLOAT purely to carry an index. The `d` argument is the same double the
  * boxed form would have carried, so the non-integral and out-of-range
  * diagnostics stay byte-identical. */
 static Value *aot_index_get_i(Value *target, double d) {
+    AotForOwned owned_target;
+    aot_for_owned_begin(&owned_target, NULL, target);
     Value *result = NULL;
     int i;
     if (target->type == VAL_LIST) {
@@ -3001,7 +3112,7 @@ static Value *aot_index_get_i(Value *target, double d) {
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
         else if (aot_idx_resolve(&i, target->data.buffer.count))
-            result = make_num(aot_buffer_read_num(target, i));
+            result = make_float(aot_buffer_read_num(target, i));
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
@@ -3009,48 +3120,54 @@ static Value *aot_index_get_i(Value *target, double d) {
          * dict arm requires VAL_STR, so the final else raises. */
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
     }
-    val_decref(target);
+    aot_for_owned_end(&owned_target);
     return result ? result : make_null();
 }
 
 static Value *aot_index_get(Value *target, Value *idx) {
+    AotForOwned owned_target, owned_index;
+    aot_for_owned_begin(&owned_target, NULL, target);
+    aot_for_owned_begin(&owned_index, NULL, idx);
     Value *result = NULL;
-    if (target->type == VAL_LIST && idx->type == VAL_NUM) {
+    if (target->type == VAL_LIST && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
-            aot_raise_index_range("index", aot_num_proven(idx), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target->type == VAL_DICT && idx->type == VAL_STR) {
         int found;
         EigsSlot v = dict_get_slot(target, idx->data.str, &found);
         if (found) result = slot_to_value(v);
-    } else if (target->type == VAL_STR && idx->type == VAL_NUM) {
+    } else if (target->type == VAL_STR && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
             char b[2] = { target->data.str[i], 0 }; result = make_str(b);
         } else
-            aot_raise_index_range("string index", aot_num_proven(idx), "length", (int)strlen(target->data.str));
-    } else if (target->type == VAL_BUFFER && idx->type == VAL_NUM) {
+            aot_raise_typed_index_range("string index", index, "length", (int)strlen(target->data.str));
+    } else if (target->type == VAL_BUFFER && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.buffer.count))
-            result = make_num(aot_buffer_read_num(target, i));
+            result = make_float(aot_buffer_read_num(target, i));
         else
-            aot_raise_index_range("buffer index", aot_num_proven(idx), "length", target->data.buffer.count);
+            aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     } else {
         /* The oracle's final else (vm.c ~2018). Missing here, an unindexable
          * target — `null["k"]` above all, the index-side twin of the #898 dot
          * read — answered null instead of raising. */
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
     }
-    val_decref(target);
-    val_decref(idx);
+    aot_for_owned_end(&owned_index);
+    aot_for_owned_end(&owned_target);
     return result ? result : make_null();
 }
 
@@ -3068,12 +3185,11 @@ static inline int aot_lv_index_fast(EigsSlot *dst, EigsSlot target, double d) {
         int i = (int)d;
         if ((double)i == d) {
             EigsSlot r = list_slot(t, i);
-            double rn;
-            if (aot_slot_num_if(r, &rn)) {
+            if (!slot_is_heap(r)) {
                 /* The stored immediate, copied raw (storage is already
                  * guarded). Copy before releasing dst: it can own the
                  * target. */
-                EigsSlot result = slot_from_num(rn);
+                EigsSlot result = r;
                 slot_decref(*dst);
                 *dst = result;
                 return 1;
@@ -3089,8 +3205,8 @@ static inline int aot_lv_index_fast(EigsSlot *dst, EigsSlot target, double d) {
     } else if (t && t->type == VAL_BUFFER && d >= 0.0 && d < t->data.buffer.count) {
         int i = (int)d;
         if ((double)i == d) {
-            double n = t->data.buffer.data[i];
-            /* The old buffer read calls make_num: preserve its num_guard. */
+            double n = aot_buffer_read_num(t, i);
+            /* The old buffer read calls make_float: preserve its num_guard. */
             aot_lv_set_num(dst, n);
             return 1;
         }
@@ -3098,13 +3214,22 @@ static inline int aot_lv_index_fast(EigsSlot *dst, EigsSlot target, double d) {
     return 0;
 }
 
-static inline void aot_lv_index_i(EigsSlot *dst, EigsSlot target, double index) {
+static inline void aot_lv_index_f64(EigsSlot *dst, EigsSlot target, double index) {
     if (aot_lv_index_fast(dst, target, index)) return;
     aot_lv_set(dst, aot_index_get_i(slot_to_value(target), index));
 }
 
+static inline void aot_lv_index_int(EigsSlot *dst, EigsSlot target, int64_t index) {
+    if (index >= 0 && index <= INT_MAX && aot_lv_index_fast(dst, target, (double)index)) return;
+    aot_lv_set(dst, aot_index_get(slot_to_value(target), make_int(index)));
+}
+/* A numeric index in generated C is either a proven integer or a double;
+ * the slow path reports the original kind and digits in its diagnostic. */
+#define aot_lv_index_i(dst, target, index) \
+    _Generic((index), double: aot_lv_index_f64, default: aot_lv_index_int)((dst), (target), (index))
+
 static inline void aot_lv_index_v(EigsSlot *dst, EigsSlot target, Value *index) {
-    if (index && index->type == VAL_NUM &&
+    if (index && val_is_number(index) &&
         aot_lv_index_fast(dst, target, aot_num_proven(index))) {
         val_decref(index);
         return;
@@ -3115,9 +3240,9 @@ static inline void aot_lv_index_v(EigsSlot *dst, EigsSlot target, Value *index) 
 static inline void aot_lv_index_s(EigsSlot *dst, EigsSlot target, EigsSlot index) {
     double d;
     int numeric = 1;
-    if (slot_is_num(index)) d = aot_slot_num_proven(index);
+    if (slot_is_smi(index) || slot_is_f64(index)) d = aot_slot_num_proven(index);
     else if (slot_is_ptr(index) && slot_as_ptr(index) &&
-             slot_as_ptr(index)->type == VAL_NUM)
+             val_is_number(slot_as_ptr(index)))
         d = aot_num_proven(slot_as_ptr(index)); /* aot_lv_getb can box a local */
     else numeric = 0;
     if (numeric && aot_lv_index_fast(dst, target, d)) return;
@@ -3128,7 +3253,7 @@ static inline void aot_lv_index_s(EigsSlot *dst, EigsSlot target, EigsSlot index
 
 /* Call-free scalar consumers of lowered frame slots. Unlike assignment into
  * an EigsSlot, reading a heap numeric list element MUST NOT clamp it. A slot
- * immediate crosses slot_to_value/make_num and a buffer read crosses make_num;
+ * immediate crosses slot_to_value/make_float and a buffer read crosses make_float;
  * those two boundaries DO clamp. Keep the original owned Value on uncommon
  * paths so equality and index diagnostics still use the existing helpers.
  * A null `value` means `number` is available without an owned heap object.
@@ -3144,12 +3269,12 @@ static inline AotScalarRead aot_scalar_owned(Value *value) {
     return result;
 }
 static inline AotScalarRead aot_scalar_slot(EigsSlot slot) {
-    if (slot_is_num(slot)) return aot_scalar_number(num_guard(aot_slot_num_proven(slot)));
+    if (slot_is_f64(slot)) return aot_scalar_number(aot_slot_num_proven(slot));
     if (slot_is_ptr(slot)) {
         Value *value = slot_as_ptr(slot);
         /* Structural equality first checks pointer identity: the same heap
          * NaN equals itself there even though NaN == NaN is false. */
-        if (value && value->type == VAL_NUM && !isnan(aot_num_proven(value)))
+        if (value && value->type == VAL_FLOAT && !isnan(aot_num_proven(value)))
             return aot_scalar_number(aot_num_proven(value));
     }
     return aot_scalar_owned(slot_to_value(slot));
@@ -3171,7 +3296,7 @@ static inline AotScalarRead aot_scalar_add_slots(EigsSlot left, EigsSlot right) 
 static inline AotScalarRead aot_scalar_index(EigsSlot target, AotScalarRead index) {
     double number = index.number;
     int numeric = !index.value;
-    if (index.value && index.value->type == VAL_NUM) {
+    if (index.value && val_is_number(index.value)) {
         number = aot_num_proven(index.value);
         numeric = 1;
     }
@@ -3180,7 +3305,7 @@ static inline AotScalarRead aot_scalar_index(EigsSlot target, AotScalarRead inde
         if (container && container->type == VAL_LIST && number >= 0 &&
             number < container->data.list.count && (double)(int)number == number) {
             double result;
-            if (list_get_num(container, (int)number, &result) && !isnan(result)) {
+            if (list_get_f64(container, (int)number, &result) && !isnan(result)) {
                 val_decref(index.value);
                 return aot_scalar_number(result);
             }
@@ -3262,7 +3387,7 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
-        aot_buf_store_val(target, d, val);
+        aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -3272,9 +3397,10 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
 }
 
 static void aot_index_set(Value *target, Value *idx, Value *val) {
-    if (target && target->type == VAL_LIST && idx && idx->type == VAL_NUM) {
+    if (target && target->type == VAL_LIST && idx && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
@@ -3284,11 +3410,11 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
             list_set_owned(target, i, val); val = NULL;
             slot_decref(old);
         } else
-            aot_raise_index_range("index", aot_num_proven(idx), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target && target->type == VAL_DICT && idx && idx->type == VAL_STR) {
         dict_set_owned(target, idx->data.str, val); val = NULL;
-    } else if (target && target->type == VAL_BUFFER && idx && idx->type == VAL_NUM) {
-        aot_buf_store_val(target, aot_num_proven(idx), val);
+    } else if (target && target->type == VAL_BUFFER && idx && val_is_number(idx)) {
+        aot_buf_store_val(target, aot_subscript_number(idx), val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -3455,18 +3581,17 @@ static __attribute__((noinline)) double aot_dot_num_tb_slow(Value *target, const
 
 static __attribute__((noinline)) void aot_dot_set_num_tb_slow(Value *target, const char *key, double d,
                                                              int *ic, const char **ick) {
-    d = num_guard(d);
     if (target && target->type == VAL_DICT) {
         if (target->module_ns) {
-            dict_set_owned(target, key, make_num(d));
+            dict_set_owned(target, key, make_float(d));
             return;
         }
         int i = aot_ic_slot(target, key, ic, ick);
         if (i >= 0) {
             /* An immediate store over any occupant (released after). */
-            dict_value_set_num(target, i, d);
+            dict_value_set_f64(target, i, d);
         } else {
-            dict_set_owned(target, key, make_num(d));
+            dict_set_owned(target, key, make_float(d));
         }
     } else if (target && target->type != VAL_NULL) {
         rt_error(EK_TYPE, g_trace_current_line, "cannot set field '%s' on %s",
@@ -3516,9 +3641,9 @@ static Value *aot_dot_get_ic(Value *target, const char *key,
 }
 
 /* IC'd NUMERIC field write. The rhs arrives as a C double, so the common
- * case — the slot already holds a sole-owned VAL_NUM — allocates nothing and
+ * case — the slot already holds a sole-owned VAL_FLOAT — allocates nothing and
  * frees nothing: the existing box is reused. That is the point. `ctx.pc is
- * ctx.pc + 1` in DMG's dispatch was a make_num plus a free_value per write
+ * ctx.pc + 1` in DMG's dispatch was a make_float plus a free_value per write
  * (8.5% + 7.1% of runtime between them) on top of the lookup.
  *
  * Reuse is gated on refcount == 1, so no other holder can observe the box
@@ -3528,20 +3653,18 @@ static Value *aot_dot_get_ic(Value *target, const char *key,
  * back to semantics identical to aot_dot_set. */
 static void aot_dot_set_num_ic(Value *target, const char *key, double d,
                                int *ic, const char **ick, int assign_error) {
-    d = num_guard(d);   /* make_num guards; this path must not depend on its
-                         * caller having done so (emit_num does, today). */
     if (target && target->type == VAL_DICT) {
         if (target->module_ns) {
-            dict_set_owned(target, key, make_num(d));
+            dict_set_owned(target, key, make_float(d));
             val_decref(target);
             return;
         }
         int i = aot_ic_slot(target, key, ic, ick);
         if (i >= 0) {
             /* An immediate store over any occupant (released after). */
-            dict_value_set_num(target, i, d);
+            dict_value_set_f64(target, i, d);
         } else {
-            dict_set_owned(target, key, make_num(d));
+            dict_set_owned(target, key, make_float(d));
         }
     } else if (target && target->type != VAL_NULL) {
         rt_error(EK_TYPE, g_trace_current_line,
@@ -3613,10 +3736,47 @@ static long aot_iter_len(Value *v) {
 }
 static Value *aot_iter_get(Value *v, long k) {   /* owned element k */
     if (v->type == VAL_LIST)   return list_get_owned(v, (int)k);
-    if (v->type == VAL_BUFFER) return make_num(aot_buffer_read_num(v, k));
+    if (v->type == VAL_BUFFER) return make_float(aot_buffer_read_num(v, k));
     rt_error(EK_TYPE, g_trace_current_line,
              "'for' requires a list or buffer, got %s", val_type_name(v->type));
     return make_null(); /* unreachable */
+}
+
+/* Comprehensions retain one lexical slot across iterations. Register the
+ * accumulator, source and current element before executing user expressions,
+ * so a caught error drops the partially constructed result. */
+typedef struct {
+    Value *source, *out;
+    EigsSlot item;
+    long index, limit;
+    AotForOwned owned_out, owned_source, owned_item;
+} AotComprehension;
+
+static void aot_comp_begin(AotComprehension *c) {
+    c->out = make_list(0);
+    aot_for_owned_begin(&c->owned_out, NULL, c->out);
+}
+static void aot_comp_source(AotComprehension *c, Value *source) {
+    c->source = source;
+    aot_for_owned_begin(&c->owned_source, NULL, source);
+    c->limit = aot_iter_len(source);
+    c->index = 0;
+    c->item = slot_null();
+    aot_for_owned_begin(&c->owned_item, &c->item, NULL);
+}
+static int aot_comp_next(AotComprehension *c, const char *trace_name) {
+    if (c->index >= c->limit || c->index >= aot_iter_len(c->source)) return 0;
+    Value *element = aot_iter_get(c->source, c->index++);
+    if (trace_name) aot_trace_assign_val(trace_name, element);
+    aot_lv_set(&c->item, element);
+    return 1;
+}
+static Value *aot_comp_end(AotComprehension *c) {
+    aot_for_owned_end(&c->owned_item);
+    aot_for_owned_end(&c->owned_source);
+    c->owned_out.saved = NULL;
+    aot_for_owned_end(&c->owned_out);
+    return c->out;
 }
 
 /* Same as aot_call_name with the callee resolution cached per site. The AOT
@@ -3628,7 +3788,7 @@ static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *
 /* `dispatch of [table, key, ctx]` without heap-allocating the argument vector
  * (#130). Measured on DMG: builtin_dispatch is 27.7% of total runtime with
  * children, and every emulated instruction paid a make_list(3) plus a
- * make_num for the key before any emulation happened.
+ * make_float for the key before any emulation happened.
  *
  * builtin_dispatch reads items[0..2] through borrowed views, validates, and
  * calls the handler with items[2] ALONE — the vector never escapes it and
@@ -3665,15 +3825,16 @@ static Value *aot_dispatch_v(Value *table, Value *keyv, Value *ctx) {
  * builtin's path, byte-for-byte. ctx is passed BORROWED, as compiled code
  * passes every Value* argument to a compiled callee. */
 /* (round 169) the shadow dispatch in a NUMERIC context: the direct call's
- * double is returned unboxed (no make_num per emulated instruction); the
+ * double is returned unboxed (no make_float per emulated instruction); the
  * builtin's path is unboxed with the checked unbox, which is loud where
  * the VM would carry a null into the next operation (ouroboros#202). */
 static Value *aot_dispatch_v(Value *table, Value *keyv, Value *ctx);
 static inline double aot_dispatch_sh_num(Value *table, Value *keyv, Value *ctx,
                                          double (**sh)(Value*), int shn, const char *site) {
-    if (shn >= 0 && keyv && keyv->type == VAL_NUM && table && table->type == VAL_LIST) {
-        double d = aot_num_proven(keyv); int k = (int)d;
-        if ((double)k == d && k >= 0 && k < shn && k < table->data.list.count && sh[k]) {
+    if (shn >= 0 && keyv && val_is_number(keyv) && table && table->type == VAL_LIST) {
+        double d = aot_num_proven(keyv);
+        int k;
+        if (aot_idx_is_int(d, &k) && k >= 0 && k < shn && k < table->data.list.count && sh[k]) {
             double r = AOT_FOREIGN(sh[k](ctx));
             val_decref(keyv); val_decref(table); val_decref(ctx);
             return r;
@@ -3685,7 +3846,7 @@ static inline double aot_dispatch_sh_num(Value *table, Value *keyv, Value *ctx,
      * consuming operator and raise that operator's own message; the kind
      * (type_mismatch) agrees, the text names this site instead (#202). */
     Value *r = aot_dispatch_v(table, keyv, ctx);
-    if (r && r->type == VAL_NUM) { double d = aot_num_proven(r); val_decref(r); return d; }
+    if (r && val_is_number(r)) { double d = aot_num_proven(r); val_decref(r); return d; }
     rt_error(EK_TYPE, g_trace_current_line, "%s: dispatch answered %s where a number was needed",
              site, r ? val_type_name(r->type) : "null");
     if (r) val_decref(r);
@@ -3693,46 +3854,49 @@ static inline double aot_dispatch_sh_num(Value *table, Value *keyv, Value *ctx,
 }
 /* (round 174) BORROWED, UNBOXED shadow dispatch: the table and the context
  * arrive borrowed and the key as a C double, so the hit path is a bounds
- * check and an indirect call -- no make_num, no incref/decref triple. DMG's
+ * check and an indirect call -- no make_float, no incref/decref triple. DMG's
  * headless loop paid two incref'd name reads and a heap box per emulated
  * instruction for this call alone. A miss re-enters the consuming path with
  * the operands owned as it expects. */
 static inline double aot_dispatch_sh_num_b(Value *table, double d, Value *ctx,
                                            double (**sh)(Value*), int shn, const char *site) {
     if (shn >= 0 && table && table->type == VAL_LIST) {
-        int k = (int)d;
-        if ((double)k == d && k >= 0 && k < shn && k < table->data.list.count && sh[k])
+        int k;
+        if (aot_idx_is_int(d, &k) && k >= 0 && k < shn && k < table->data.list.count && sh[k])
             return AOT_FOREIGN(sh[k](ctx));
     }
     val_incref(table); if (ctx) val_incref(ctx);
-    return aot_dispatch_sh_num(table, make_num(d), ctx, sh, shn, site);
+    return aot_dispatch_sh_num(table, make_float(d), ctx, sh, shn, site);
 }
-/* (round 175) `sign_extend of [val, bits]` with both operands provably
- * numeric: the VM's builtin_sign_extend body verbatim (builtins.c), minus
- * the list packing, the two boxes and the dispatch. DMG's JR family and
- * ADD SP,r8 / LD HL,SP+r8 call it once per relative-jump instruction. */
+/* Called for a proven unboxed result. General sign_extend calls retain their
+ * integer representation through the normal builtin path. */
 static inline double aot_sign_extend(double val, double bitsd) {
-    int bits = (int)bitsd;
-    if (bits <= 0 || bits > 32) return num_guard(val);
-    int64_t mask = 1LL << (bits - 1);
-    if ((int64_t)val & mask)
-        return num_guard((double)((int64_t)val - (1LL << bits)));
-    return num_guard(val);
+    int64_t value, bits;
+    if (!num_to_i64_exact(val, &value))
+        rt_error(EK_VALUE, g_trace_current_line, EIGS_NO_INT_REP_FMT, "sign_extend", val);
+    if (!num_to_i64_exact(bitsd, &bits))
+        rt_error(EK_VALUE, g_trace_current_line, EIGS_NO_INT_REP_FMT, "sign_extend", bitsd);
+    if (bits <= 0 || bits >= 64) return (double)value;
+    uint64_t mask = (UINT64_C(1) << bits) - 1;
+    uint64_t sign = UINT64_C(1) << (bits - 1);
+    uint64_t extended = (((uint64_t)value & mask) ^ sign) - sign;
+    return (double)(extended <= INT64_MAX ? (int64_t)extended : -1 - (int64_t)(UINT64_MAX - extended));
 }
 static inline Value *aot_dispatch_sh(Value *table, Value *keyv, Value *ctx,
                                      double (**sh)(Value*), int shn) {
-    if (shn >= 0 && keyv && keyv->type == VAL_NUM && table && table->type == VAL_LIST) {
-        double d = aot_num_proven(keyv); int k = (int)d;
-        if ((double)k == d && k >= 0 && k < shn && k < table->data.list.count && sh[k]) {
+    if (shn >= 0 && keyv && val_is_number(keyv) && table && table->type == VAL_LIST) {
+        double d = aot_num_proven(keyv);
+        int k;
+        if (aot_idx_is_int(d, &k) && k >= 0 && k < shn && k < table->data.list.count && sh[k]) {
             double r = AOT_FOREIGN(sh[k](ctx));
             val_decref(keyv); val_decref(table); val_decref(ctx);
-            return make_num(r);
+            return make_float(r);
         }
     }
     return aot_dispatch_v(table, keyv, ctx);
 }
 static Value *aot_dispatch(Value *table, double key, Value *ctx) {
-    EigsSlot items[3] = { eigs_container_slot(table), slot_from_num(num_guard(key)),
+    EigsSlot items[3] = { eigs_container_slot(table), slot_from_f64(key),
                           eigs_container_slot(ctx) };
     Value lst;
     memset(&lst, 0, sizeof lst);
@@ -3756,6 +3920,26 @@ static Value *aot_dispatch(Value *table, double key, Value *ctx) {
     return res ? res : make_null();
 }
 
+/* The caller owns arg and may own the callee. A builtin can return arg
+ * itself or a borrowed child. Settle the references before propagating a
+ * pending error so a native catch cannot skip either operand's release. */
+static Value *aot_finish_call(Value *owned_fn, Value *arg, Value *result) {
+    if (g_exit_requested) exit(g_exit_code);
+    if (arg != result) {
+        if (arg && arg->type == VAL_LIST && result) {
+            for (int i = 0; i < arg->data.list.count; i++) {
+                if (list_get_ref(arg, i) == result) { val_incref(result); break; }
+            }
+        }
+        val_decref(arg);
+    }
+    val_decref(owned_fn);
+    if (g_has_error) {
+        val_decref(result);
+        aot_error_exit();
+    }
+    return result ? result : make_null();
+}
 static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     Value *fn = env_get(g, name);
     if (!fn) { rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name); aot_error_exit(); return NULL; }
@@ -3770,29 +3954,7 @@ static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    /* `exit of N` unwinds via g_has_error TOO (builtin_exit sets both flags);
-     * it is a clean requested exit, not an error — honor the code, print
-     * nothing (the VM's main clears g_has_error when g_exit_requested). */
-    if (g_exit_requested) exit(g_exit_code);
-    /* A raising builtin recorded its error via rt_error/builtin_throw (silent
-     * under the elevated g_try_depth) and RETURNED; running on from here is
-     * the run-past-error class (#103's sibling — the old code continued with
-     * a null result). Uncaught == fatal in the AOT: print the recorded
-     * diagnostic and die with the VM's uncaught exit code. */
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); return make_null(); }
-    /* A builtin may return the arg itself, or one of its elements BORROWED
-     * (e.g. append -> target = arg[0]). Mirror vm.c's direct-borrow heuristic:
-     * keep arg's ref if res IS arg; incref a borrowed arg-element before the arg
-     * is torn down. Owned returns aren't arg elements, so they're untouched. */
-    if (res == arg) return res;
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    return res;
+    return aot_finish_call(NULL, arg, res);
 }
 
 /* One `match` case comparison (#140 follow-on). The VM compiles match as
@@ -3852,7 +4014,7 @@ static inline Value *aot_arg_at(Value *a, int k) {
 static inline double aot_arg_num_at(Value *a, int k, const char *site) {
     double d;
     if (a && a->type == VAL_LIST && k >= 0 && k < a->data.list.count
-        && list_get_num(a, k, &d)) return d;
+        && aot_slot_num_if(list_slot(a, k), &d)) return d;
     return aot_num_ck_bat(aot_arg_at(a, k), site);
 }
 
@@ -3866,25 +4028,15 @@ static inline double aot_arg_num_at(Value *a, int k, const char *site) {
  * non-callable raises the VM's own message rather than being coerced. */
 static Value *aot_call_value(Value *fn, Value *arg) {
     if (!fn || (fn->type != VAL_BUILTIN && fn->type != VAL_FN)) {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s",
-                 fn ? val_type_name(fn->type) : "null");
+        const char *type = fn ? val_type_name(fn->type) : "null";
+        val_decref(arg);
+        val_decref(fn);
+        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", type);
     }
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    if (g_exit_requested) exit(g_exit_code);
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); val_decref(fn); return make_null(); }
-    /* aot_call_name's direct-borrow compensation, verbatim. */
-    if (res == arg) { val_decref(fn); return res; }
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    val_decref(fn);
-    return res;
+    return aot_finish_call(fn, arg, res);
 }
 
 /* (round 95) CALLEE-BEFORE-ARGUMENT. The VM resolves the callee first: an
@@ -3929,15 +4081,22 @@ Value *builtin_eval(Value *arg);
  * one-entry line table holding the call line -- is pushed around the call so
  * vm_print_stack_trace prints the same last line. It is popped before any
  * error handling, so a longjmp to an AOT handler never leaves it behind. */
-static const char *aot_host_fn = "<module>";
-static EigsChunk aot_host_chunk;
-static uint8_t aot_host_code[2];
-static int aot_host_lines[1];
+static _Thread_local const char *aot_host_fn = "<module>";
+static _Thread_local EigsChunk aot_host_chunk;
+static _Thread_local uint8_t aot_host_code[2];
+static _Thread_local int aot_host_lines[1];
 static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
     Env *saved_closure = aot_active_closure;
     Env *called_closure = aot_closure_for(fn);
     if (called_closure) aot_active_closure = called_closure;
     if (fn->data.builtin == builtin_sandbox_run || fn->data.builtin == builtin_vm_run_bytecode || fn->data.builtin == builtin_eval) {
+        Env *saved_call_env = g_builtin_call_env;
+        Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
+        Env *caller_env = module ? module : g_global_env;
+        /* A compiled callback may be inside a VM builtin's synthetic catch
+         * frame. In that case the VM defers all reporting to the native
+         * boundary, even when the native program has no catch. */
+        int native_reports = vm_error_has_handler();
         int pushed = 0;
         /* The per-state VM is created by the first vm_execute (vm_init); a
          * program whose FIRST VM entry is this call has eigs_current->vm ==
@@ -3968,8 +4127,8 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
             aot_host_lines[0] = g_trace_current_line;
             hf->chunk = &aot_host_chunk;
             hf->ip = aot_host_code + 1;
-            hf->env = g_global_env;
-            hf->fn_env = g_global_env;
+            hf->env = caller_env;
+            hf->fn_env = caller_env;
             hf->bp = g_vm.sp;
             /* The runtime now decides whether a user throw is caught by
              * inspecting frame try_count (not the aggregate g_try_depth).
@@ -3986,7 +4145,9 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
          * (g_vm.current_line, kept fresh by the host's OP_LINE); the AOT's
          * stamp is that line, so hand it to the VM before the run */
         if (eigs_current && eigs_current->vm) g_vm.current_line = g_trace_current_line;
+        g_builtin_call_env = caller_env;
         Value *res = AOT_FOREIGN(AOT_GATED_VM(fn->data.builtin, arg));
+        g_builtin_call_env = saved_call_env;
         if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &aot_host_chunk) {
             g_vm.frame_count--;
             srcbuf_decref(aot_host_chunk.src);
@@ -4000,7 +4161,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
              * `try` catches it, rc 0); uncaught it prints and exits 1. The
              * report was already printed by the child's dispatch loop when
              * no handler was active (g_try_depth mirrored aot_try_n). */
-            if (aot_try_n > 0) { if (res) val_decref(res); aot_error_exit(); }
+            if (aot_try_n > 0 || native_reports || aot_pending_frame_n) { if (res) val_decref(res); aot_error_exit(); }
             if (g_error_print_pending) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
             exit(1);
         }
@@ -4012,24 +4173,31 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
-    if (fn->type != VAL_BUILTIN && fn->type != VAL_FN)
-        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", val_type_name(fn->type));
-    Value *res;
-    if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
-    else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    if (g_exit_requested) exit(g_exit_code);
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); val_decref(fn); return make_null(); }
-    if (res == arg) { val_decref(fn); return res; }
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    val_decref(fn);
-    return res;
+    return aot_call_value(fn, arg);
 }
+/* A buffer slice passed immediately to a reduction is read-only. Its view
+ * lives for this synchronous builtin call only. The VM implementation owns
+ * the finite-read checks, result kind, reduction order and error contract. */
+extern Value *builtin_tensor_sum(Value *arg);
+extern Value *builtin_tensor_norm(Value *arg);
+static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) {
+    if (target->type == VAL_BUFFER && fn->type == VAL_BUILTIN &&
+        (fn->data.builtin == builtin_tensor_sum || fn->data.builtin == builtin_tensor_norm)) {
+        Value view = {.type = VAL_BUFFER};
+        view.data.buffer.count = bounds.end - bounds.start;
+        view.data.buffer.data = target->data.buffer.data;
+        if (bounds.start) view.data.buffer.data += bounds.start;
+        Value *out = AOT_FOREIGN(AOT_GATED(fn->data.builtin, &view));
+        val_decref(target);
+        val_decref(fn);
+        if (g_has_error) { val_decref(out); aot_error_exit(); }
+        return out;
+    }
+    Value *arg = aot_copy_slice(target, bounds.start, bounds.end);
+    val_decref(target);
+    return aot_call_dispatch(fn, arg);
+}
+
 static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *c) {
     EigsSlot *sp = aot_name_slot(g, name, c);
     Value *fn = sp ? aot_slot_value(sp) : NULL;
@@ -4041,28 +4209,6 @@ static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    /* `exit of N` unwinds via g_has_error TOO (builtin_exit sets both flags);
-     * it is a clean requested exit, not an error — honor the code, print
-     * nothing (the VM's main clears g_has_error when g_exit_requested). */
-    if (g_exit_requested) exit(g_exit_code);
-    /* A raising builtin recorded its error via rt_error/builtin_throw (silent
-     * under the elevated g_try_depth) and RETURNED; running on from here is
-     * the run-past-error class (#103's sibling — the old code continued with
-     * a null result). Uncaught == fatal in the AOT: print the recorded
-     * diagnostic and die with the VM's uncaught exit code. */
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); return make_null(); }
-    /* A builtin may return the arg itself, or one of its elements BORROWED
-     * (e.g. append -> target = arg[0]). Mirror vm.c's direct-borrow heuristic:
-     * keep arg's ref if res IS arg; incref a borrowed arg-element before the arg
-     * is torn down. Owned returns aren't arg elements, so they're untouched. */
-    if (res == arg) return res;
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    return res;
+    return aot_finish_call(NULL, arg, res);
 }
 #endif /* AOT_RT_H */

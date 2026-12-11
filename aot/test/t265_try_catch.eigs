@@ -6,14 +6,14 @@
 # Value for `throw`). Functions whose body contains a try compile at -O0 so
 # their C locals survive the jump; `return` inside a try body evaluates its
 # value UNDER the handler and then pops back to the entry depth (the first
-# cut popped first, and `return a / b` with b == 0 escaped its own catch).
+# cut popped first, and `return a // b` with b == 0 escaped its own catch).
 # Also covered: nested try + rethrow, error inside a called function caught
 # by the caller's handler, a try inside a `for` body, a thrown dict, and the
 # arithmetic/index error sites of aot_rt.h that were bare exit(1)s and are
 # now catchable with the VM's kind and text.
 try:
     print of "in try"
-    x is 1 / 0
+    x is 1 // 0
     print of "not reached"
 catch e:
     print of e.kind
@@ -25,7 +25,7 @@ catch err:
     print of err
 define safe_div(a, b) as:
     try:
-        return a / b
+        return a // b
     catch e2:
         return 0 - 1
 print of (safe_div of [6, 3])

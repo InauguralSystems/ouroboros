@@ -1,0 +1,3 @@
+# sort_by invokes its callback through the VM. Preserve its source frame.
+for n in [0]:
+    print of (sort_by of [[2, 1], (x) => x // n])

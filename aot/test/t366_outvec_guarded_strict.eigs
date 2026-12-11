@@ -1,25 +1,6 @@
-# (#1361) Standalone guarded output-axis loop, not the matmul recognizer.
-# X remains finite. Ordinary matmul_at/buf_copy places raw NaN at W[7], read
-# only at column3/d1; strict1 retains columns0..2 then raises at that read.
-# Strict0 normalizes it and finishes. Keep o/d/s and all four output values.
-# Raw-infinity extraction separately witnesses finite scalar clamping.
-raw_inf_buf is buffer of 4
-raw_inf_buf[0] is 1e300
-raw_inf_buf[1] is 1e300
-raw_inf_buf[2] is 1e300
-raw_inf_buf[3] is 1e300
-raw_inf_mat is reshape of [raw_inf_buf, 2, 2]
-raw_inf is matmul of [raw_inf_mat, raw_inf_mat]
-print of (raw_inf[0] > 1e308)
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+# (#1361) A NaN at W[7] is first read at column 3, d=1. The standalone
+# output-axis loop must preserve columns 0 through 2 and its counters.
+load_file of "data/strict_nan_seed.eigs"
 define ov(out, X, W, Din, Dout) as:
     o is 0
     s is 0
@@ -29,7 +10,7 @@ define ov(out, X, W, Din, Dout) as:
             s is 0
             d is 0
             loop while d < Din:
-                s is s + X[d] * W[d * Dout + o]
+                s is s + X[d] * W[d * Dout + o]  # strict-site: aot_index_get aot_mul
                 d is d + 1
             out[o] is s
             o is o + 1

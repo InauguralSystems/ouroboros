@@ -1,0 +1,31 @@
+# Evaluate the source once in its enclosing scope. Inner filters run before
+# the element expression and exact slot kinds survive nesting and shadowing.
+x is 9007199254740993
+print of [x for x in [x, 1.5, null]]
+print of x
+print of [[x + y for y in [x, 10]] for x in [1, 2]]
+print of [[x for x in [x + 3]] for x in [1, 2]]
+calls is []
+define note(v) as:
+    append of [calls, v]
+    return v
+print of [note of item for item in (note of [0, 1, 2]) if note of item]
+print of calls
+define local_shadow(x) as:
+    vals is [x for x in [2, 5]]
+    return [x, vals]
+print of (local_shadow of "outer")
+try:
+    print of [10 // x for x in [2, 0, 1]]
+catch e:
+    print of e.kind
+print of x
+# Shortening the source stops iteration at its live length.
+source is [1, 2, 3]
+define shorten(v) as:
+    list_remove_at of [source, 0]
+    return v
+print of [shorten of v for v in source]
+# The lambda does not capture x when its own comprehension binds that name.
+fns is [() => [x for x in [7]] for x in [1, 2]]
+print of (fns[0] of null)

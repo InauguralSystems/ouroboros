@@ -1,0 +1,5 @@
+_private_value is 3
+own_value is 5
+from_initializer is eval of "own_value + 1"
+define from_function(expression) as:
+    return eval of expression

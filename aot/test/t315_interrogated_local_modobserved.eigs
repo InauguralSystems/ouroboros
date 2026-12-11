@@ -1,9 +1,4 @@
-# (#218) In a MODULE-observed program (the observer reads `z` at module
-# scope; the function itself observes nothing) the module numeric has no C
-# static -- reads go through the env -- and the pair's fallback read is
-# that env read. Measured on the pin: the function's call-local writes do
-# not observe the module slot (report/stable answer exactly as in the
-# control program without the writes), and the module value stays 1.
+# (#387) Writes update the observed module binding. The caller sees 0.5 and its report reflects the two writes in each call.
 z is 1.0
 define u() as:
     z is 0.25
