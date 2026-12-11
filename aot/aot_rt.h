@@ -105,9 +105,11 @@ static inline double aot_slot_num_proven(EigsSlot s) {
 enum { AOT_TRY_MAX = 64 };
 enum { AOT_FRAMES_MAX = 4096 };
 typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
-static AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
-static int aot_error_frame_n = 0;
-static const char *aot_current_file = "<embed>";
+/* Native call frames, catch targets and cleanup records point into the
+ * running worker's C stack. Each spawned worker owns its unwind state. */
+static _Thread_local AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
+static _Thread_local int aot_error_frame_n = 0;
+static _Thread_local const char *aot_current_file = "<embed>";
 static void aot_enter_scope(const char *name, Env *module) {
     if (aot_error_frame_n < AOT_FRAMES_MAX)
         aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
@@ -149,13 +151,13 @@ typedef struct AotErrorSilence {
     int current_line;
 } AotErrorSilence;
 static __thread AotErrorSilence *aot_silence_top;
-static AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
+static _Thread_local AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
 static void aot_error_silence_end(const AotErrorSilence *s);
-static jmp_buf *aot_try_bufs[AOT_TRY_MAX];
-static int aot_try_frame_n[AOT_TRY_MAX];
-static Env *aot_try_call_env[AOT_TRY_MAX];
-static int aot_try_unobs_depth[AOT_TRY_MAX];
-static int aot_try_n = 0;
+static _Thread_local jmp_buf *aot_try_bufs[AOT_TRY_MAX];
+static _Thread_local int aot_try_frame_n[AOT_TRY_MAX];
+static _Thread_local Env *aot_try_call_env[AOT_TRY_MAX];
+static _Thread_local int aot_try_unobs_depth[AOT_TRY_MAX];
+static _Thread_local int aot_try_n = 0;
 /* Only loop-created boxed storage and saved binder references are registered.
  * Ordinary expression temporaries keep their existing exception contract.
  * Dispose before longjmp, while the registered stack slots are still live;
@@ -166,7 +168,7 @@ typedef struct AotForOwned {
     EigsSlot *slot;
     Value *saved;
 } AotForOwned;
-static AotForOwned *aot_for_owned_top = NULL;
+static _Thread_local AotForOwned *aot_for_owned_top = NULL;
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
     aot_for_owned_top = r;
@@ -287,7 +289,7 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
 #define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
-static int aot_depth = 0;
+static _Thread_local int aot_depth = 0;
 static void aot_print_frames(void) {
     for (int i = aot_error_frame_n - 1; i >= 0; i--)
         fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
@@ -3972,10 +3974,10 @@ Value *builtin_eval(Value *arg);
  * one-entry line table holding the call line -- is pushed around the call so
  * vm_print_stack_trace prints the same last line. It is popped before any
  * error handling, so a longjmp to an AOT handler never leaves it behind. */
-static const char *aot_host_fn = "<module>";
-static EigsChunk aot_host_chunk;
-static uint8_t aot_host_code[2];
-static int aot_host_lines[1];
+static _Thread_local const char *aot_host_fn = "<module>";
+static _Thread_local EigsChunk aot_host_chunk;
+static _Thread_local uint8_t aot_host_code[2];
+static _Thread_local int aot_host_lines[1];
 static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
     Env *saved_closure = aot_active_closure;
     Env *called_closure = aot_closure_for(fn);
