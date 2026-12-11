@@ -2421,6 +2421,17 @@ define c_int_literal(v) as:
         return "INT64_MIN"
     return "INT64_C(" + (str of v) + ")"
 
+# Source exponents may overflow to infinity before C emission.
+define c_float_literal(v) as:
+    local spelling is str of v
+    if spelling == "inf":
+        return "INFINITY"
+    if spelling == "-inf":
+        return "(-INFINITY)"
+    if spelling == "nan":
+        return "NAN"
+    return spelling
+
 # An all-int subtree can stay in native C registers. Stage both operands:
 # either may overflow, and the VM evaluates the left operand first.
 define emit_native_int(node) as:
@@ -2506,7 +2517,7 @@ define emit_num(node, nm, bt, raw) as:
     if t == "_line":
         return emit_num of [node[2], nm, bt, raw]
     if t == "num":
-        return str of node[1]
+        return c_float_literal of node[1]
     if t == "ident":
         if (module_public of node[1]) == 1:
             return env_read_num of [node[1], (name_site of (module_key of node[1]))]
