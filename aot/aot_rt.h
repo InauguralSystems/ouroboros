@@ -361,15 +361,15 @@ static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
 
 /* The runtime reports arithmetic flags and applies the per-state IEEE trap.
  * A pending exception must immediately enter the generated catch handler. */
-static inline double aot_num_guard_inl(double x) {
+static inline double aot_result_named(double x, const char *who) {
     if (__builtin_expect(isfinite(x), 1)) return x;
     AotErrorSilence silence = aot_error_silence_begin();
-    double result = eigs_math_result(x);
+    double result = eigs_math_result_named(x, who);
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
     return result;
 }
-#define num_guard(x) aot_num_guard_inl(x)
+#define num_guard(x) aot_result_named((x), NULL)
 
 static inline double aot_buffer_read_num(const Value *buffer, int64_t index) {
     double cell = buffer->data.buffer.data[index];
@@ -2606,18 +2606,10 @@ static AotTensor aot_tensor_matmul(AotTensor a, AotTensor b) {
             for (long j = 0; j < bc; j++) orow[j] += aik * brow[j];
         }
     }
-    /* #1361: inf - inf leaves a raw NaN, and the VM's builtin_tensor_matmul
-     * scans its result for one (both the buffer and the list path): strict
-     * raises "matmul: result is not a number", naming matmul. The soft half
-     * (the buffer's null sentinel, the list's 0) is left exactly as it was --
-     * the buffer NaN read is an open upstream decision (ROADMAP). */
+    /* The linked matmul scans the completed output in row order to set
+     * sticky flags and attribute the first strict arithmetic trap. */
     for (long i = 0, n = o.rows * bc; i < n; i++)
-        if (__builtin_expect(o.data[i] != o.data[i], 0)) { if (g_strict_arithmetic) {
-                AotErrorSilence silence = aot_error_silence_begin();
-                eigs_strict_nan_raise("matmul");
-                aot_error_silence_end(&silence);
-                aot_error_exit();
-            } break; }
+        o.data[i] = aot_result_named(o.data[i], "matmul");
     return o;
 }
 
