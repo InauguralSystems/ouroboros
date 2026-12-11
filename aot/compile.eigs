@@ -4335,7 +4335,12 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local rexpr is unwrap of node[1]
         if rexpr[0] == "ident":
             if bt[rexpr[1]] == 1:
-                return emit_return of ["Value*", (cn of rexpr[1]), ind, ""]
+                # A fresh local transfers its reference. Parameters borrow the
+                # caller's reference, and the module owns its buffer binding.
+                local name is rexpr[1]
+                if (g_cur_params[name] == 1) or ((g_module_names[name] == 1) and (g_cur_localmarked[name] != 1)):
+                    return emit_return of ["Value*", (emit_val of [rexpr, nm, bt]), ind, ""]
+                return emit_return of ["Value*", (cn of name), ind, ""]
             # Keep an owned result when the tensor frame exits.
             if g_tensor[rexpr[1]] == 1:
                 return emit_return of ["Value*", "aot_tensor_to_value(" + (cn of rexpr[1]) + ")", ind, ""]

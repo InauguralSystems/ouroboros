@@ -1386,6 +1386,13 @@ static void aot_raise_slice_range(double start, double end, long length) {
 static inline int aot_idx_is_int(double d, int *out) {
     return vm_index_is_int(d, out);
 }
+/* A subscript's integrality check owns its diagnostic, including NaN and
+ * infinity. The general numeric-argument accessor rejects those earlier. */
+static inline EigsNum aot_subscript_number(const Value *v) {
+    EigsNum index = {0};
+    eigs_number_read(v, &index, "index");
+    return index;
+}
 static inline int aot_index_number(EigsNum n, int *out) {
     if (!n.is_int) return aot_idx_is_int(n.value.f64, out);
     *out = n.value.i64 < INT_MIN ? INT_MIN : n.value.i64 > INT_MAX ? INT_MAX : (int)n.value.i64;
@@ -2971,33 +2978,36 @@ static Value *aot_index_get_i(Value *target, double d) {
 static Value *aot_index_get(Value *target, Value *idx) {
     Value *result = NULL;
     if (target->type == VAL_LIST && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
-            aot_raise_typed_index_range("index", eigs_number_arg(idx, "index"), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target->type == VAL_DICT && idx->type == VAL_STR) {
         int found;
         EigsSlot v = dict_get_slot(target, idx->data.str, &found);
         if (found) result = slot_to_value(v);
     } else if (target->type == VAL_STR && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
             char b[2] = { target->data.str[i], 0 }; result = make_str(b);
         } else
-            aot_raise_typed_index_range("string index", eigs_number_arg(idx, "index"), "length", (int)strlen(target->data.str));
+            aot_raise_typed_index_range("string index", index, "length", (int)strlen(target->data.str));
     } else if (target->type == VAL_BUFFER && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.buffer.count))
             result = make_float(aot_buffer_read_num(target, i));
         else
-            aot_raise_typed_index_range("buffer index", eigs_number_arg(idx, "index"), "length", target->data.buffer.count);
+            aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     } else {
         /* The oracle's final else (vm.c ~2018). Missing here, an unindexable
          * target — `null["k"]` above all, the index-side twin of the #898 dot
@@ -3236,8 +3246,9 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
 
 static void aot_index_set(Value *target, Value *idx, Value *val) {
     if (target && target->type == VAL_LIST && idx && val_is_number(idx)) {
+        EigsNum index = aot_subscript_number(idx);
         int i;
-        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
+        if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
@@ -3247,11 +3258,11 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
             list_set_owned(target, i, val); val = NULL;
             slot_decref(old);
         } else
-            aot_raise_typed_index_range("index", eigs_number_arg(idx, "index"), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target && target->type == VAL_DICT && idx && idx->type == VAL_STR) {
         dict_set_owned(target, idx->data.str, val); val = NULL;
     } else if (target && target->type == VAL_BUFFER && idx && val_is_number(idx)) {
-        aot_buf_store_val(target, eigs_number_arg(idx, "index"), val);
+        aot_buf_store_val(target, aot_subscript_number(idx), val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
