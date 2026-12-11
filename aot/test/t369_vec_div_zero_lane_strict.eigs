@@ -11,7 +11,7 @@ define f(a, z, o, n) as:
     i is 0
     try:
         loop while i < n:
-            o[i] is a[i] / z[i]
+            o[i] is a[i] / z[i]  # strict-site: aot_index_get aot_div
             i is i + 1
     catch e:
         print of e.message

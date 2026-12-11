@@ -8,7 +8,7 @@ define rm(out, x, g, S, D) as:
         loop while i < S:
             d is 0
             loop while d < D:
-                out[i * D + d] is x[i * D + d] * g[d]
+                out[i * D + d] is x[i * D + d] * g[d]  # strict-site: aot_index_get aot_mul
                 d is d + 1
             i is i + 1
     catch e:

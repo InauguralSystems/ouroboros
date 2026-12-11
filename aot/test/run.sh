@@ -33,25 +33,10 @@ if ! EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/slot_scalar_emission.py;
   echo 'FAIL: slot scalar emission coverage' >&2
   exit 1
 fi
-# (#1361) The AOT-owned strict sites, DERIVED from aot_rt.h, never listed: each
-# definition whose body reads g_strict_arithmetic, closed over the header definitions that
-# call one (a macro-built function through its macro). Comments are stripped
-# first. A `_strict` fixture's generated C must call at least one of them
-# (these include num_guard and aot_add, so any float arithmetic satisfies it).
-rt_src=$(awk '{ line = $0
-  if (inc) { if (!sub(/.*\*\//, "", line)) next; inc = 0 }
-  gsub(/\/\*([^*]|\*+[^*\/])*\*+\//, "", line); sub(/\/\/.*/, "", line); if (sub(/\/\*.*/, "", line)) inc = 1
-  print line }' aot_rt.h)
-strict_sites=$(printf '%s\n' "$rt_src" | awk '{ line = $0 }
-line ~ /^(static |#define [A-Za-z_0-9]+\(|[A-Z_]+\([a-z_0-9]+,)/ {
-  h = line; gsub(/__attribute__\(\([^)]*\)\)/, "", h); sub(/^#define /, "", h)
-  if (h ~ /^[A-Z_]+\([a-z_0-9]+,/) { nm = h; sub(/^[A-Z_]+\(/, "", nm); sub(/,.*/, "", nm); m = h; sub(/\(.*/, "", m); body[nm] = body[nm] " " m "("; nm = ""; next }
-  sub(/\(.*/, "", h); n = split(h, w, /[^A-Za-z_0-9]+/); nm = w[n] }
-nm != "" { body[nm] = body[nm] " " line }
-END { for (d in body) if (body[d] ~ /[^A-Za-z_0-9]g_strict_arithmetic[^A-Za-z_0-9]/) set[d] = 1
-  do { grew = 0; for (d in body) if (!(d in set)) for (s in set) if (index(body[d], s "(")) { set[d] = 1; grew = 1; break } } while (grew)
-  for (s in set) print s }' | paste -sd'|' -)
-[ -n "$strict_sites" ] || { echo 'FAIL: derived ZERO strict sites from aot_rt.h (no definition reads g_strict_arithmetic)'; exit 1; }
+if ! python3 test/strict_emission.py --selftest; then
+  echo 'FAIL: strict operation emission selftests' >&2
+  exit 1
+fi
 # (#1361) No call made from compiled code changes g_trace_current_line
 # (aot_rt.h, above AOT_FOREIGN). Direct compiled calls restore through the
 # AOT_RESTAMP macro compile.eigs emits beside every prototype. Every other
@@ -265,13 +250,14 @@ PY
       if [ "$match" -eq 1 ] && [ "$s_vm1" = "$s_ref" ]; then
         match=0; why="_strict fixture prints the same on the VM under EIGS_STRICT=1 and unset -- it reaches no strict site"
       fi
-      # The VM moving proves A strict site ran, not an AOT one: a runtime
-      # builtin's own raise moves it too. Tested: the generated C calls an AOT
-      # strict-decision helper. It cannot tell whose raise fired.
+      # Check the actual operation at each marked file and line. Setup and
+      # unrelated output in the fixture can also change with the runtime mode.
       if [ "$match" -eq 1 ]; then
-        s_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" 2>&1); s_trc=$?
-        if [ "$s_trc" -ne 0 ] || ! printf '%s\n' "$s_gen" | grep -qE "(^|[^A-Za-z_0-9])($strict_sites)\("; then
-          match=0; why="_strict fixture's generated C (transpile rc $s_trc) calls no AOT strict-decision helper"
+        s_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}"); s_trc=$?
+        if [ "$s_trc" -ne 0 ]; then
+          match=0; why="strict emission transpile failed (rc $s_trc)"
+        elif ! s_error=$(python3 test/strict_emission.py "$prog" <<< "$s_gen" 2>&1); then
+          match=0; why="$s_error"
         fi
       fi ;;
     esac

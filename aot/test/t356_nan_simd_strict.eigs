@@ -4,7 +4,7 @@ define vmap(a, c, o1, o2, n) as:
     i is 0
     loop while i < n:
         o1[i] is a[i] + 1
-        o2[i] is c[i] - c[i]
+        o2[i] is c[i] - c[i]  # strict-site: aot_index_get aot_sub
         i is i + 1
     return 0
 define vmap1(a, o1, n) as:
@@ -44,7 +44,7 @@ print of "preparation-complete"
 zb is buffer of 8
 zb[1] is 2
 try:
-    print of (dot of [xb, zb])
+    print of (dot of [xb, zb])  # strict-site: dot
 catch e:
     print of e.message
     print of e.line

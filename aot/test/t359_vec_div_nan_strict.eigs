@@ -3,7 +3,7 @@
 define qmap(a, b, o, n) as:
     i is 0
     loop while i < n:
-        o[i] is (a[i] - a[i]) / b[i]
+        o[i] is (a[i] - a[i]) / b[i]  # strict-site: aot_index_get aot_div
         i is i + 1
     return 0
 load_file of "data/strict_nan_seed.eigs"

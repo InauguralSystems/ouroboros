@@ -34,13 +34,13 @@ define side(t) as:
     print of t
     return 1
 define f_sqrt(n) as:
-    return (side of "s") + (sqrt of (n - 5))
+    return (side of "s") + (sqrt of (n - 5))  # strict-site: sqrt
 define f_div(n) as:
     return (side of "d") + (1 / (n - 1))
 define f_nan(b) as:
     return (side of "n") + (b[0] - b[1])
 define f_dot(xb, zb) as:
-    return (side of "r") + (dot of [xb, zb])
+    return (side of "r") + (dot of [xb, zb])  # strict-site: dot
 define f_val(fn, n) as:
     return (fn of "v") + (sqrt of (n - 5))
 define f_deep(n) as:

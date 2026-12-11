@@ -4,14 +4,14 @@ load_file of "data/strict_nan_seed.eigs"
 define h(a, z, o1, o2, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]
+        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
         o2[i] is a[i] / z[i]
         i is i + 1
     return 0
 define k1(a, z, o1, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]
+        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
         i is i + 1
     return 0
 a is buffer of 8

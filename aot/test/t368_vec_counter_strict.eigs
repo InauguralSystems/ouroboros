@@ -5,7 +5,7 @@ define f(c, o, n) as:
     i is 0
     try:
         loop while i < n:
-            o[i] is (c[i] - c[i]) + 1
+            o[i] is (c[i] - c[i]) + 1  # strict-site: aot_index_get aot_sub
             i is i + 1
     catch e:
         print of e.message

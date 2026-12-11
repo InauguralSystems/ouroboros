@@ -6,7 +6,7 @@ negative is f64_from_bits of 0xfff0000000000000
 print of (positive > 1e308)
 print of (negative < -1e308)
 try:
-    d is positive - positive
+    d is positive - positive  # strict-site: aot_sub
     print of d
 catch e:
     print of e.kind
@@ -20,7 +20,7 @@ for i in range of 4:
 positive_matrix is reshape of [np, 2, 2]
 negative_matrix is reshape of [nq, 2, 2]
 try:
-    s is add of [positive_matrix, negative_matrix]
+    s is add of [positive_matrix, negative_matrix]  # strict-site: aot_tensor_add
     print of s[0]
 catch e:
     print of e.message

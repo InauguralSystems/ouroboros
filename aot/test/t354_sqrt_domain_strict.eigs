@@ -5,7 +5,7 @@
 # named "arithmetic" there. The _strict class runs this under EIGS_STRICT
 # unset, =1 and =0 and diffs each against the VM.
 define f(x) as:
-    return sqrt of (x - 5)
+    return sqrt of (x - 5)  # strict-site: sqrt
 define g(x) as:
     return sqrt of (x * (0 - 1))
 print of (f of 9)

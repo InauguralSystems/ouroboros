@@ -10,7 +10,7 @@ define ov(out, X, W, Din, Dout) as:
             s is 0
             d is 0
             loop while d < Din:
-                s is s + X[d] * W[d * Dout + o]
+                s is s + X[d] * W[d * Dout + o]  # strict-site: aot_index_get aot_mul
                 d is d + 1
             out[o] is s
             o is o + 1
