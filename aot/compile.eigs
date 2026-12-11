@@ -524,6 +524,7 @@ g_interrogated_names is {}
 # interrogating function and nowhere else. Rebuilt per function in
 # emit_function.
 g_cur_interrogated is {}
+g_cur_ordinals is {}
 
 define collect_interrogated(node, out) as:
     if (type of node) != "list":
@@ -2735,8 +2736,11 @@ define emit_val(node, nm, bt) as:
                 # The VM seeds a parameter slot's assignment count to one at
                 # call binding. A C parameter is not in the AOT Env, so read
                 # the per-activation mirror emitted by emit_function.
-                if (ik == 2) and ((g_cur_params[ie[1]] == 1) or (((G_CUR_FN[0]) != "<module>") and (g_module_names[ie[1]] != 1) and (nm[ie[1]] == 1))):
-                    return "make_int(" + (cn of ie[1]) + "__when)"
+                if (ik == 2) and (g_cur_ordinals[ie[1]] == 1):
+                    local count is (cn of ie[1]) + "__when"
+                    if g_cur_params[ie[1]] == 1:
+                        return "make_int(" + count + ")"
+                    return "(" + count + " ? make_int(" + count + ") : aot_undefined_name(\"" + (c_escape of ie[1]) + "\"))"
                 return "aot_interrogate_named(__eigs_g, \"" + (c_escape of ie[1]) + "\", " + (str of ik) + ", " + (emit_val of [node[2], nm, bt]) + ")"
             # The grammar admits expression operands.  Only `what` has a
             # value projection useful to the AOT; the other kinds receive the
@@ -3730,7 +3734,7 @@ define emit_stmt(node, ind, nm, bt, minits, gf) as:
         # created. The VM keeps that counter on the parameter's frame slot;
         # the AOT's C parameter has no Env assign_counts entry, so mirror it
         # beside the C value. Increment only after the completed store.
-        if (g_cur_interrogated[node[1]] == 1) and ((g_cur_params[node[1]] == 1) or (((G_CUR_FN[0]) != "<module>") and (g_module_names[node[1]] != 1) and (nm[node[1]] == 1))):
+        if g_cur_ordinals[node[1]] == 1:
             emitted is emitted + ind + (cn of node[1]) + "__when += 1;\n"
     return emitted + (assigned_bound_bit of [node, ind])
 
@@ -4713,7 +4717,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # A for binding is a user-visible assignment on every iteration.
         # Reuse the one #362 counter; the internal post-loop restoration below
         # deliberately does not advance it, matching SET_LOCAL_INTERNAL.
-        if (g_cur_interrogated[fvar] == 1) and ((g_cur_params[fvar] == 1) or ((lscope == 0) and ((G_CUR_FN[0]) != "<module>") and (g_module_names[fvar] != 1) and (nm[fvar] == 1))):
+        if (g_cur_ordinals[fvar] == 1) and ((g_cur_params[fvar] == 1) or (lscope == 0)):
             fo is fo + ind + "    " + (cn of fvar) + "__when += 1;\n"
         if g_cur_fresh_for[fvar] == 1:
             fo is fo + ind + "    " + (cn of fvar) + "_b = 1;\n"
@@ -10658,10 +10662,12 @@ define emit_function(fn, finfo, gnm, gbt) as:
         decls is decls + "    double " + (cn of (_sbdk[_sbdi])) + "__loc = 0; int " + (cn of (_sbdk[_sbdi])) + "__isloc = 0;   /* call-local shadow of a conditionally-bound module name (round 151, #197) */\n"
     # Parameter slots start at one; a local starts at zero until its first
     # completed assignment. Mirror both beside queried function C values.
+    g_cur_ordinals is {}
     local _wkeys is keys of g_cur_interrogated
     for _wpi in range of (len of _wkeys):
         local _wpn is _wkeys[_wpi]
-        if (g_cur_params[_wpn] == 1) or ((g_module_names[_wpn] != 1) and (ba[_wpn] != null) and (fnm[_wpn] == 1)):
+        if (g_cur_params[_wpn] == 1) or ((g_module_names[_wpn] != 1) and (ba[_wpn] != null)):
+            g_cur_ordinals[_wpn] is 1
             local _wseed is 0
             if g_cur_params[_wpn] == 1:
                 _wseed is 1
@@ -13420,6 +13426,7 @@ define emit_program(ast) as:
     # `lbd_activity_key` for a failure that was in main).
     G_CUR_FN[0] is "<module>"
     g_cur_params is {}
+    g_cur_ordinals is {}
     # restore the MODULE body's own interrogated set (each emit_function call
     # above replaced it with that function's per-scope set)
     g_interrogated_names is {}
