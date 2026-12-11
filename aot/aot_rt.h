@@ -4097,7 +4097,7 @@ static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) 
         view.data.buffer.data = target->data.buffer.data;
         if (bounds.start) view.data.buffer.data += bounds.start;
         AotErrorSilence silence; aot_error_silence_begin(&silence);
-        Value *out = fn->data.builtin(&view);
+        Value *out = AOT_FOREIGN(fn->data.builtin(&view));
         aot_error_silence_end(&silence);
         val_decref(target);
         val_decref(fn);
