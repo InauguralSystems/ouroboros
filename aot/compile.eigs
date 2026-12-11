@@ -13514,7 +13514,7 @@ define emit_program(ast) as:
             # temporary pool (a list slot has no Value to lend), so the call
             # is bracketed by a mark and a drain back to it. The callee keeps
             # what it keeps with its own reference.
-            local wpre is "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; int __wtm = aot_tmp_mark(); "
+            local wpre is "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; int __wtm = aot_tmp_mark(); "
             if (wi["ret"]) == "double":
                 wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_float(__wr); }\n"
             elif (wi["ret"]) == "Value*":
@@ -13539,11 +13539,11 @@ define emit_program(ast) as:
         local wcall is (cn of wn) + "(" + warg + ")"
         wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
         if (wi["ret"]) == "double":
-            wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; return make_float(" + wcall + "); }\n"
+            wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; return make_float(" + wcall + "); }\n"
         elif (wi["ret"]) == "Value*":
-            wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; return " + wcall + "; }\n"
+            wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; return " + wcall + "; }\n"
         else:
-            wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; " + wcall + "; return make_null(); }\n"
+            wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; " + wcall + "; return make_null(); }\n"
     local hdr is "#include \"aot_rt.h\"\n\nstatic Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(); (void)__eigs_g;\n    aot_args(argc, argv);\n    aot_no_loop_rebinds(__eigs_g);\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
     local ftr is "    aot_shutdown(__eigs_g);\n    return 0;\n}\n"
     return hdr + body + ftr

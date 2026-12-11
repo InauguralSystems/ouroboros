@@ -197,6 +197,18 @@ static inline void aot_for_owned_unwind(int handler_depth) {
         aot_for_owned_drop();
 }
 
+/* Runtime builtins own cleanup between a callback return and propagation of
+ * its pending error. A callback must return across that ABI before a native
+ * catch in the builtin's caller can take control. */
+typedef struct AotCallback {
+    struct AotCallback *prev;
+    jmp_buf handler;
+    int try_depth;
+    AotForOwned *loop_mark;
+    AotErrorSilence *silence_mark;
+} AotCallback;
+static _Thread_local AotCallback *aot_callback_top;
+
 /* EigenScript b8c610ea/9e6d1541: each while loop owns its counter.  The
  * exported runtime step still uses the publication global, so bracket it with
  * the loop's native counter; nested/called loops can no longer contaminate it. */
@@ -276,9 +288,21 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
 static int aot_depth = 0;
+static void aot_print_frames(void) {
+    for (int i = aot_error_frame_n - 1; i >= 0; i--)
+        fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
+                aot_error_frames[i].file, aot_error_frames[i].line);
+}
 static void aot_error_exit(void) {
     if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0)
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
+    AotCallback *cb = aot_callback_top;
+    if (cb && aot_try_n == cb->try_depth) {
+        aot_for_owned_drain_to(cb->loop_mark);
+        while (aot_silence_top != cb->silence_mark)
+            aot_error_silence_end(aot_silence_top);
+        longjmp(cb->handler, 1);
+    }
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
         /* A native callback can jump across its caller's temporary VM frame.
@@ -295,9 +319,7 @@ static void aot_error_exit(void) {
     if (g_error_value) fprintf(stderr, "%s\n", g_error_msg);
     else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file,
                  g_error_line, g_error_raw);
-    for (int i = aot_error_frame_n - 1; i >= 0; i--)
-        fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
-                aot_error_frames[i].file, aot_error_frames[i].line);
+    aot_print_frames();
     exit(1);
 }
 static __thread VM aot_silence_vm;
@@ -348,7 +370,20 @@ static void aot_error_silence_end(const AotErrorSilence *s) {
  * used for native runtime raises; without it a caught throw was deferred and
  * printed by the interpreted function before control reached the AOT catch. */
 static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
-    if (aot_try_n <= 0) return AOT_FOREIGN(call_eigs_fn(fn, arg));
+    if (!aot_try_n && !aot_callback_top && !vm_error_has_handler() && !g_sandbox_active) {
+        Value *result = AOT_FOREIGN(call_eigs_fn(fn, arg));
+        if (g_has_error) {
+            /* The unhandled VM call reports its own message and frames.
+             * Complete that report with the compiled callers exactly once. */
+            if (g_error_print_pending) {
+                g_error_print_pending = 0;
+                fprintf(stderr, "%s\n", g_error_msg);
+            }
+            aot_print_frames();
+            exit(1);
+        }
+        return result;
+    }
     AotErrorSilence s; aot_error_silence_begin(&s);
     Value *res = AOT_FOREIGN(call_eigs_fn(fn, arg));
     aot_error_silence_end(&s);
@@ -2849,6 +2884,39 @@ static __attribute__((noinline)) void aot_tmp_drain_slow(int m) {
 static inline __attribute__((always_inline)) void aot_tmp_drain_to(int m) {
     if (__builtin_expect(aot_tmp_n > m, 0)) aot_tmp_drain_slow(m);
 }
+static Value *aot_run_callback(BuiltinFn fn, Value *arg) {
+    AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
+                      .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
+    int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
+    long tensor_mark = aot_tframe_enter();
+    int runtime_try_depth = g_try_depth;
+    Env *call_env = g_builtin_call_env, *closure = aot_active_closure;
+    int unobs = g_unobserved_depth, line = g_trace_current_line;
+    const char *file = aot_current_file;
+    aot_callback_top = &cb;
+    Value *result;
+    if (setjmp(cb.handler) == 0) {
+        result = AOT_FOREIGN(fn(arg));
+    } else {
+        aot_error_frame_n = frame_n;
+        aot_depth = depth;
+        g_try_depth = runtime_try_depth;
+        g_builtin_call_env = call_env;
+        aot_active_closure = closure;
+        g_unobserved_depth = unobs;
+        aot_tmp_drain_to(tmp);
+        aot_tframe_leave(&tensor_mark);
+        aot_set_location(file, line);
+        result = make_null();
+    }
+    aot_callback_top = cb.prev;
+    return result;
+}
+#define AOT_CALLBACK(name) \
+    static Value *name##_body(Value *); \
+    static Value *name(Value *arg) { return aot_run_callback(name##_body, arg); } \
+    static Value *name##_body(Value *__a)
+
 /* A BORROWED Value* for a container slot (#1665 arm D). A reference slot is
  * its own Value (or the null/bool singleton). A numeric slot is an immediate
  * with no Value to lend, so it is boxed once into this statement's temporary

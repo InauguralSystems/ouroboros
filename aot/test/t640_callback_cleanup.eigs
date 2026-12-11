@@ -1,0 +1,15 @@
+# numerical_grad perturbs the parameter while it calls the supplied function.
+# A native callback that raises must return pending error control to the builtin
+# so it can restore the original integer before the outer catch observes it.
+parameters is [9007199254740993]
+calls is 0
+define loss(_) as:
+    calls is calls + 1
+    if calls == 2:
+        throw of "second sample"
+    return 1.0
+try:
+    numerical_grad of [loss, parameters, 0.001]
+catch err:
+    print of err
+print of [calls, parameters, num_type of parameters[0]]
