@@ -1,0 +1,10 @@
+# A string loop binder shadows the function's local. Check both the local
+# value after the loop and the previous value reported for its name.
+define f(q) as:
+    local r is "z"
+    for r in ["a", "b"]:
+        print of r
+    print of r
+    print of (prev of r)
+    return 0
+f of 1
