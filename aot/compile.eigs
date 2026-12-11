@@ -3188,6 +3188,13 @@ define emit_val(node, nm, bt) as:
         return (binfn of bop) + "(" + (emit_val of [node[2], nm, bt]) + ", " + (emit_val of [node[3], nm, bt]) + ")"
     if t == "call":
         local callee is unwrap of node[1]
+        if (callee[0] == "ident") and (g_cur_for_slot[callee[1]] != null):
+            # The active lexical binder can hold a closure and shadows any
+            # module callable with the same name. Resolve it before the argument.
+            local arg is unwrap of node[2]
+            if (arg[0] == "list") and ((len of arg) == 2) and ((len of arg[1]) == 1):
+                arg is (arg[1])[0]
+            return "({ Value* _fn = " + (env_read of callee[1]) + "; Value* _arg = " + (emit_val of [arg, nm, bt]) + "; aot_call_dispatch(_fn, _arg); })"
         if (callee[0] == "ident") and ((module_public of callee[1]) == 1):
             return emit_module_call of [node, nm, bt]
         # `<predicate> of <name>` parses as a CALL whose callee is the
