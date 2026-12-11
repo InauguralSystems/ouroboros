@@ -10059,8 +10059,7 @@ define def_before_reads_c(body, name, cache) as:
     cache[name] is v
     return v
 
-# (round 162) is `name` written in this body by a plain assignment or as a
-# `for` binder (nested defines excluded -- their own scope)?
+# Does a store or loop rebind this parameter in its own function frame?
 define genp_rebound_in(node, name) as:
     if (type of node) != "list":
         return 0
@@ -10070,6 +10069,10 @@ define genp_rebound_in(node, name) as:
         return 0
     if (node[0] == "assign") and (node[1] == name):
         return 1
+    if node[0] == "destructure":
+        for target in node[1]:
+            if target == name:
+                return 1
     if (node[0] == "for") and (node[1] == name):
         return 1
     for k in range of (len of node):
