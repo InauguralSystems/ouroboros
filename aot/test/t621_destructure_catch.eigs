@@ -1,0 +1,15 @@
+# A failed destructure raises before either target changes. The catch runs
+# in compiled code and the next statement still sees the old bindings.
+left is 17
+right is 29
+try:
+    [left, right] is [1, 2, 3]
+catch err:
+    print of err.kind
+print of [left, right]
+
+[first, second] is [100, 200]
+define update() as:
+    first is 999
+update of []
+print of [first, second]

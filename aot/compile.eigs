@@ -1643,6 +1643,13 @@ define collect_assigns_stmt(node, acc) as:
     if t == "_line":
         collect_assigns_stmt of [node[2], acc]
         return null
+    if t == "destructure":
+        # Each target receives an element of the checked list, in source
+        # order. Counting these writes also gives nested functions the
+        # correct enclosing binding after a module-level destructure.
+        for di in range of (len of node[1]):
+            collect_assigns_stmt of [["assign", (node[1])[di], ["index", node[2], ["num", di]]], acc]
+        return null
     if t == "assign":
         local name is node[1]
         if acc[name] == null:

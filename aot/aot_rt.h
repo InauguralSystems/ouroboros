@@ -45,19 +45,6 @@ static inline void aot_num_put(Value *v, double d) {
     aot_unproven_number("a float store target", v ? (int)v->type : -1);
 }
 
-/* Validate a list-pattern RHS before any target is written.  The bytecode VM's
- * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
- * to the ordinary assignment opcodes; the emitter follows the same ordering. */
-static inline void aot_destructure_check(Value *v, int n) {
-    if (!v || v->type != VAL_LIST)
-        rt_error(EK_TYPE, g_trace_current_line,
-                 "destructuring requires a list, got %s",
-                 v ? val_type_name(v->type) : "null");
-    if (v->data.list.count != n)
-        rt_error(EK_VALUE, g_trace_current_line,
-                 "destructuring expected list of length %d, got %d",
-                 n, v->data.list.count);
-}
 static inline void aot_num_init(Value *v, double d) { v->type = VAL_FLOAT; VAL_F64_RAW(v) = d; }
 static inline int aot_slot_num_if(EigsSlot s, double *out) {
     if (slot_f64_value(s, out)) return 1;
@@ -344,6 +331,21 @@ static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
 /* Painting the name blue: the macro's inner rt_error is the real function;
  * every call site in this header and in generated C dies cleanly after it. */
 #define rt_error(...) do { AotErrorSilence __es = aot_error_silence_begin(); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
+
+/* Validate a list-pattern RHS before any target is written.  The bytecode VM's
+ * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
+ * to the ordinary assignment opcodes; the emitter follows the same ordering. */
+static inline void aot_destructure_check(Value *v, int n) {
+    if (!v || v->type != VAL_LIST)
+        rt_error(EK_TYPE, g_trace_current_line,
+                 "destructuring requires a list, got %s",
+                 v ? val_type_name(v->type) : "null");
+    if (v->data.list.count != n)
+        rt_error(EK_VALUE, g_trace_current_line,
+                 "destructuring expected list of length %d, got %d",
+                 n, v->data.list.count);
+}
+
 /* (round 154) below the macro on purpose: the first cut sat above it, so
  * its rt_error was the plain VM function -- the error went PENDING and the
  * program ran on (`down of 100000` printed 100000, then the message at
