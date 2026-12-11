@@ -1,26 +1,6 @@
-# (#1361) Preserve partial state and avoid double replay in a two-store map.
-# First run is finite. In the second, element5's SECOND statement reads a raw
-# NaN; strict1 raises after its read-modify-write first output was stored.
-# Strict0 normalizes the read and reaches element6's first-store zero divisor.
-# Eight elements retain later-chunk positions at widths2/4, complete output
-# rows and dependent second-store values. Raw infinity separately clamps.
-raw_inf_buf is buffer of 4
-raw_inf_buf[0] is 1e300
-raw_inf_buf[1] is 1e300
-raw_inf_buf[2] is 1e300
-raw_inf_buf[3] is 1e300
-raw_inf_mat is reshape of [raw_inf_buf, 2, 2]
-raw_inf is matmul of [raw_inf_mat, raw_inf_mat]
-print of (raw_inf[0] > 1e308)
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+# (#1361) After a finite control, lane 5's second statement reads NaN. The
+# first read-modify-write at that lane must commit exactly once.
+load_file of "data/strict_nan_seed.eigs"
 define g(a, z, c, o1, o2, n) as:
     i is 0
     loop while i < n:

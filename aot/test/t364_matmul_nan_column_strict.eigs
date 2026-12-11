@@ -1,8 +1,5 @@
-# (#1361) Unguarded matmul-shaped column-prefix control with raw NaN W[1].
-# Ordinary matmul_at/buf_copy prepares W; finite lanes W[0]=2,W[2]=3,W[3]=4
-# are preserved. Strict1 reads NaN at row0/column1 after column0 was stored;
-# strict0 normalizes that operand and continues. Keep the actual matmul loop,
-# caught source line and output-prefix/tail row; no serialized buffer setup.
+# (#1361) A NaN at W[1] tests column order in the matmul-shaped loop. Column
+# zero's finite result must already have been stored at the failing read.
 define mm(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:
@@ -17,15 +14,7 @@ define mm(out, X, W, S, Din, Dout) as:
             o is o + 1
         i is i + 1
     return 0
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+load_file of "data/strict_nan_seed.eigs"
 W is buffer of 32
 w is 0
 loop while w < 32:

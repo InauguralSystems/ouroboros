@@ -1,13 +1,5 @@
-# (#1361) Ordinary matmul_at creates a raw NaN, copied into xb[5]
-# without a scalar read. Scalar buffer reads raise under strict1 and normalize
-# NaN to0 under strict0. The separate overflowing matmul scalar read is finite
-# clamp coverage, not the strict discriminator. Keep dot/ranged-dot, two-store
-# vector map, one-store map, matmul-shaped outvec and rowmap target calls.
-# vmap's first input is finite; only its second statement reads xb's NaN,
-# so element5's first store precedes its strict failure. Print the prefix/state
-# after the catch. A nonzero second-output sentinel distinguishes untouched
-# failure/later lanes from completed zero stores; shared-X matmul/rowmap
-# fail at their first NaN operand read.
+# (#1361) Dot, ranged dot, vector maps, matmul and rowmap consume a raw NaN.
+# vmap's finite first store at lane 5 must survive the failing second read.
 define vmap(a, c, o1, o2, n) as:
     i is 0
     loop while i < n:
@@ -44,23 +36,7 @@ define rows(out, x, g, S, D) as:
             d is d + 1
         i is i + 1
     return 0
-raw_inf_buf is buffer of 4
-raw_inf_buf[0] is 1e300
-raw_inf_buf[1] is 1e300
-raw_inf_buf[2] is 1e300
-raw_inf_buf[3] is 1e300
-raw_inf_mat is reshape of [raw_inf_buf, 2, 2]
-raw_inf is matmul of [raw_inf_mat, raw_inf_mat]
-print of (raw_inf[0] > 1e308)
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+load_file of "data/strict_nan_seed.eigs"
 xb is buffer of 8
 xb[1] is 3
 buf_copy of [seed_nan, 0, xb, 5, 1]

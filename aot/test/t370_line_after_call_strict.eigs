@@ -114,19 +114,13 @@ tbl is []
 append of [tbl, h_side]
 etbl is []
 append of [etbl, ev]
-nb is buffer of 4
-nb[0] is 1e300
-nb[1] is 1e300
-nb[2] is 1e300
-nb[3] is 1e300
-nm is reshape of [nb, 2, 2]
-np is matmul of [nm, nm]
+# Use raw cells to reach the post-call buffer read and dot in every mode.
 ib is buffer of 2
-ib[0] is np[0]
-ib[1] is np[1]
+buf_set_bits of [ib, 0, 0x7ff0000000000000]
+buf_set_bits of [ib, 1, 0x7ff0000000000000]
 xb is buffer of 8
 xb[1] is 3
-xb[5] is np[0]
+buf_copy of [ib, 0, xb, 5, 1]
 zb is buffer of 8
 zb[1] is 2
 try:

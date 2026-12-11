@@ -1,8 +1,4 @@
-# (#1361) Prepare one raw NaN by actual matmul_at plus buf_copy to b[0].
-# Finite lanes b[1..7] retain values1..7; no serialized buffer construction.
-# Keep sum, norm and the actual matmul-shaped loop, catches and after marker.
-# Strict1 rejects NaN at the target read/reduction; strict0 normalizes it.
-# b[0] remains the first lane so the reduction's finite suffix is observable.
+# (#1361) Sum, norm and a matmul-shaped loop consume a NaN at b[0] with a finite suffix.
 define mm(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:
@@ -17,15 +13,7 @@ define mm(out, X, W, S, Din, Dout) as:
             o is o + 1
         i is i + 1
     return 0
-seed_a is buffer of 2
-seed_a[0] is 1e300
-seed_a[1] is 1e300
-seed_b is buffer of 2
-seed_b[0] is 1e300
-seed_b[1] is 0 - 1e300
-seed_am is reshape of [seed_a, 2, 1]
-seed_bm is reshape of [seed_b, 2, 1]
-seed_nan is matmul_at of [seed_am, seed_bm]
+load_file of "data/strict_nan_seed.eigs"
 b is buffer of 8
 b[1] is 1
 b[2] is 2
