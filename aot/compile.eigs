@@ -3015,7 +3015,7 @@ define emit_val(node, nm, bt) as:
                     # still diverges -- runtime-resolve is blocked by the
                     # Part 2a leak, unfixable without an env-removal API.
                     return "aot_undefined_name(\"" + ie[1] + "\")"
-                if ((G_CUR_FN[0]) != "<module>") and (g_module_names[ie[1]] != 1) and (g_cur_bound_nb[(ie[1])] != 1) and (nm[(ie[1])] != 1):
+                if ((G_CUR_FN[0]) != "<module>") and (g_module_names[ie[1]] != 1) and (g_cur_bound_nb[(ie[1])] != 1) and (g_cur_active_for[ie[1]] != 1):
                     # (round 65) BINDER-ONLY name, interrogated OUTSIDE its
                     # loop. The VM loop-scopes the binder, so `prev of` after
                     # the loop raises "undefined variable" even though the
