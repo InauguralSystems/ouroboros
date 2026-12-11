@@ -671,7 +671,7 @@ define _tokenize_at(source, original, offset) as:
 #   ["break"]
 #   ["continue"]
 #   ["import", name]
-#   ["listcomp", expr, var, iter_expr, filter_expr_or_null]
+#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line]
 #   ["unobserved", body_stmts]
 #   ["interrogate", kind, expr]
 #   ["predicate", kind]
@@ -1725,6 +1725,7 @@ define _p_parse_primary(p) as:
         return expr
 
     if tt == "lbracket":
+        local bracket_line is (_p_cur of p)[2]
         _p_advance of p
         # Empty list
         if (_p_peek_type of p) == "rbracket":
@@ -1744,7 +1745,7 @@ define _p_parse_primary(p) as:
                         _p_advance of p
                         filter_expr is _p_parse_expr of p
                 _p_expect of [p, "rbracket"]
-                return ["listcomp", first, var_tok[1], iter_expr, filter_expr]
+                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, bracket_line]
         elems is [first]
         loop while (_p_peek_type of p) == "comma":
             _p_advance of p

@@ -5,4 +5,3 @@ lab.eigs REFUSE class:global-builtin-clobber ouroboros#342
 numerics.eigs REFUSE class:global-builtin-clobber ouroboros#342
 supervise.eigs REFUSE class:native-task-scheduler ouroboros#345
 test_runner.eigs REFUSE class:outward-write-order ouroboros#356
-ui_w_dialog.eigs REFUSE class:unsupported-ast ouroboros#354

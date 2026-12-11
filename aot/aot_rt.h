@@ -3671,6 +3671,43 @@ static Value *aot_iter_get(Value *v, long k) {   /* owned element k */
     return make_null(); /* unreachable */
 }
 
+/* Comprehensions retain one lexical slot across iterations. Register the
+ * accumulator, source and current element before executing user expressions,
+ * so a caught error drops the partially constructed result. */
+typedef struct {
+    Value *source, *out;
+    EigsSlot item;
+    long index, limit;
+    AotForOwned owned_out, owned_source, owned_item;
+} AotComprehension;
+
+static void aot_comp_begin(AotComprehension *c) {
+    c->out = make_list(0);
+    aot_for_owned_begin(&c->owned_out, NULL, c->out);
+}
+static void aot_comp_source(AotComprehension *c, Value *source) {
+    c->source = source;
+    aot_for_owned_begin(&c->owned_source, NULL, source);
+    c->limit = aot_iter_len(source);
+    c->index = 0;
+    c->item = slot_null();
+    aot_for_owned_begin(&c->owned_item, &c->item, NULL);
+}
+static int aot_comp_next(AotComprehension *c, const char *trace_name) {
+    if (c->index >= c->limit || c->index >= aot_iter_len(c->source)) return 0;
+    Value *element = aot_iter_get(c->source, c->index++);
+    if (trace_name) aot_trace_assign_val(trace_name, element);
+    aot_lv_set(&c->item, element);
+    return 1;
+}
+static Value *aot_comp_end(AotComprehension *c) {
+    aot_for_owned_end(&c->owned_item);
+    aot_for_owned_end(&c->owned_source);
+    c->owned_out.saved = NULL;
+    aot_for_owned_end(&c->owned_out);
+    return c->out;
+}
+
 /* Same as aot_call_name with the callee resolution cached per site. The AOT
  * already refuses fn-body writes to builtin names (F-OURO-31/32), and the
  * version guard covers rebinding of user functions, so the cached callee

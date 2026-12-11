@@ -1911,9 +1911,14 @@ define uses_ident_skip_forbind(node, name) as:
         return 0
     if t == "func":
         return 0
-    if t == "for":
-        if node[1] == name:
-            return uses_ident_skip_forbind of [node[2], name]
+    if (t == "for") and (node[1] == name):
+        return uses_ident_skip_forbind of [node[2], name]
+    if (t == "listcomp") and (node[2] == name):
+        return uses_ident_skip_forbind of [node[3], name]
+    if t == "lambda":
+        for param in node[1]:
+            if param == name:
+                return 0
     for k in range of (len of node):
         if (uses_ident_skip_forbind of [node[k], name]) == 1:
             return 1
@@ -1930,7 +1935,7 @@ define has_call_node(node) as:
         return 0
     if (len of node) == 0:
         return 0
-    if node[0] == "call":
+    if (node[0] == "call") or (node[0] == "listcomp"):
         return 1
     for k in range of (len of node):
         if (has_call_node of [node[k]]) == 1:
@@ -2606,7 +2611,7 @@ define emit_num(node, nm, bt, raw) as:
     # here with an AST kind (the old `emit_num ... str` assertion) exposed an
     # emitter implementation detail and incorrectly rejected valid programs
     # whose bad operation was reachable only at run time (#259).
-    if (t == "str") or (t == "list") or (t == "dict") or (t == "null"):
+    if (t == "str") or (t == "list") or (t == "listcomp") or (t == "dict") or (t == "null"):
         return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": numeric operand\"") + ")"
     throw of ("AOT: emit_num on non-numeric node " + t)
 
@@ -2809,6 +2814,24 @@ define emit_val(node, nm, bt) as:
         if dcv != "":
             return "({ " + ic[0] + "aot_dot_get_tb_ic(" + dcv + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + "); })"
         return "({ " + ic[0] + "aot_dot_get_ic(" + (emit_val of [node[1], nm, bt]) + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + "); })"
+    if t == "listcomp":
+        local source is emit_val of [node[3], nm, bt]
+        local state is "_aot_comp_" + (str of node[7])
+        g_cur_for_slot[node[2]] is state + ".item"
+        local guard is ""
+        if node[4] != null:
+            guard is "if (" + (emit_cond of [node[4], nm, bt]) + ") "
+        local expr is emit_val of [node[1], nm, bt]
+        g_cur_for_slot[node[2]] is null
+        local binder_name is "NULL"
+        if g_traced == 1:
+            binder_name is "\"" + (c_escape of node[6]) + "\""
+        local stamp is "aot_set_location(aot_current_file, __aot_ln = " + (str of node[5]) + "); "
+        local code is "({ AotComprehension " + state + "; aot_comp_begin(&" + state + "); "
+        code is code + "aot_comp_source(&" + state + ", " + source + "); for (;;) { "
+        code is code + stamp + "if (!aot_comp_next(&" + state + ", " + binder_name + ")) break; "
+        code is code + guard + "list_append_owned(" + state + ".out, " + expr + "); } "
+        return code + "aot_comp_end(&" + state + "); })"
     if t == "list":
         # nested-list literal -> owned Value built inline (GCC statement-expr).
         local le is node[1]
@@ -10784,8 +10807,11 @@ define lift_lambdas(node, enclosing, out_funcs) as:
             for pi in range of (len of lparams):
                 if lparams[pi] == en:
                     isparam is 1
-            if (isparam == 0) and ((uses_ident of [lbody, en]) == 1):
-                throw of ("AOT: lambda capturing enclosing function binding '" + en + "' requires the VM's live closure environment (capture by reference); the AOT named-function closure is a value snapshot, so this construct is not supported")
+            if (isparam == 0) and ((uses_ident_skip_forbind of [lbody, en]) == 1):
+                local owner is enclosing[en]
+                if owner == 1:
+                    owner is "enclosing function binding"
+                throw of ("AOT: lambda capturing " + owner + " '" + en + "' requires the VM's live closure environment (capture by reference) (ouroboros#337)")
         lift_lambdas of [lbody, enclosing, out_funcs]
         local lname is "__aot_lambda_" + (str of (G_LAMBDA_N[0]))
         G_LAMBDA_N[0] is G_LAMBDA_N[0] + 1
@@ -10801,6 +10827,41 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         append of [out_funcs, ["func", lname, lparams, [["return", lbody]]]]
         node[0] is "ident"
         node[1] is lname
+        return 0
+    if node[0] == "for":
+        lift_lambdas of [node[2], enclosing, out_funcs]
+        local loop_scope is copy_map of enclosing
+        loop_scope[node[1]] is "for-loop binding"
+        lift_lambdas of [node[3], loop_scope, out_funcs]
+        return 0
+    if node[0] == "listcomp":
+        if (len of node) > 6:
+            return 0
+        # The iterable can read the enclosing binding. Only the filter and
+        # element see this lexical name and can capture it in a lambda.
+        lift_lambdas of [node[3], enclosing, out_funcs]
+        local binder is node[2]
+        local scope is copy_map of enclosing
+        scope[binder] is "comprehension binding"
+        lift_lambdas of [node[4], scope, out_funcs]
+        lift_lambdas of [node[1], scope, out_funcs]
+        local iteration is [node[1], node[4]]
+        if ((uses_ident of [iteration, "eval"]) == 1) or ((uses_ident of [iteration, "vm_run_bytecode"]) == 1):
+            throw of ("AOT: evaluating code inside a comprehension requires its lexical environment")
+        local queries is {}
+        collect_interrogated of [iteration, queries]
+        if (queries[binder] == 1) or ((observes_name of [iteration, binder]) == 1):
+            throw of ("AOT: observing the comprehension binder '" + binder + "' requires a lexical observer environment")
+        # Give the slot a compiler-private name before storage inference, so
+        # an outer C number, function or buffer cannot claim the shadow.
+        local id is G_COMP_N[0]
+        G_COMP_N[0] is id + 1
+        local hidden is "__aot_comp_" + (str of id) + "__"
+        rename_binder_uses of [node[4], binder, hidden]
+        rename_binder_uses of [node[1], binder, hidden]
+        node[2] is hidden
+        append of [node, binder]
+        append of [node, id]
         return 0
     if node[0] == "func":
         local fb is {}
@@ -10832,6 +10893,9 @@ define rename_binder_uses(node, old, new) as:
             node[1] is new
         return 0
     if node[0] == "func":
+        return 0
+    if (node[0] == "listcomp") and (node[2] == old):
+        rename_binder_uses of [node[3], old, new]
         return 0
     if (node[0] == "for") and (node[1] == old):
         rename_binder_uses of [node[2], old, new]
@@ -10870,6 +10934,7 @@ define observes_name(node, name) as:
     return 0
 
 G_FORREN is [0]
+G_COMP_N is [0]
 
 # Lift every nested func in `node` (a stmt list or block), given the
 # ENCLOSING function's bound-name dict. Appends lifted fns to out_funcs
@@ -14503,7 +14568,7 @@ define rename_ast(node, ren, shadow) as:
         if (type of node[2]) == "str":
             lv is (G_MODPFX[0]) + "bnd__" + node[2]
             sh6[node[2]] is lv
-        return ["listcomp", (rename_ast of [node[1], ren, sh6]), lv, (rename_ast of [node[3], ren, shadow]), (rename_ast of [node[4], ren, sh6])]
+        return ["listcomp", (rename_ast of [node[1], ren, sh6]), lv, (rename_ast of [node[3], ren, shadow]), (rename_ast of [node[4], ren, sh6]), node[5]]
     local out is []
     for k in range of (len of node):
         append of [out, (rename_ast of [node[k], ren, shadow])]
