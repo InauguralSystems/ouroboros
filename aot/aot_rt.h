@@ -4003,6 +4003,31 @@ static Value *aot_call_dispatch(Value *fn, Value *arg) {
     val_decref(fn);
     return res;
 }
+/* A buffer slice passed immediately to a reduction is read-only. Its view
+ * lives for this synchronous builtin call only. The VM implementation owns
+ * the finite-read checks, result kind, reduction order and error contract. */
+extern Value *builtin_tensor_sum(Value *arg);
+extern Value *builtin_tensor_norm(Value *arg);
+static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) {
+    if (target->type == VAL_BUFFER && fn->type == VAL_BUILTIN &&
+        (fn->data.builtin == builtin_tensor_sum || fn->data.builtin == builtin_tensor_norm)) {
+        Value view = {.type = VAL_BUFFER};
+        view.data.buffer.count = bounds.end - bounds.start;
+        view.data.buffer.data = target->data.buffer.data;
+        if (bounds.start) view.data.buffer.data += bounds.start;
+        AotErrorSilence silence; aot_error_silence_begin(&silence);
+        Value *out = fn->data.builtin(&view);
+        aot_error_silence_end(&silence);
+        val_decref(target);
+        val_decref(fn);
+        if (g_has_error) { val_decref(out); aot_error_exit(); }
+        return out;
+    }
+    Value *arg = aot_copy_slice(target, bounds.start, bounds.end);
+    val_decref(target);
+    return aot_call_dispatch(fn, arg);
+}
+
 static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *c) {
     EigsSlot *sp = aot_name_slot(g, name, c);
     Value *fn = sp ? aot_slot_value(sp) : NULL;

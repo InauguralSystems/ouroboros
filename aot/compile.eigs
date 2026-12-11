@@ -2231,10 +2231,6 @@ define loop_gf(loopnode, minits) as:
     return gf
 
 # ---- emission ----
-# A reduction argument is either a buffer ident (whole buffer) or a slice
-# `buf[lo:hi]`. Returns [buf_value_name, lo_C, hi_C] where lo/hi are raw bound
-# expressions (null start -> 0, null end -> aot_buf_len); the runtime helpers
-# resolve negatives + bounds-check exactly like the VM's OP_SLICE_GET.
 # (round 91) Sequence a multi-operand C call in SOURCE order when any
 # operand can CALL: C argument order is unspecified and the VM evaluates
 # left-to-right (the round-88/89/90 family, five sites further). Each
@@ -2292,79 +2288,25 @@ define seq_buftgt_i(fn, tgtc, idx, val) as:
 
 # Emit a retained target and its checked bounds in the VM's operand order.
 # Buffer reductions can then walk the selected range without copying it.
-define emit_range_argument(arg, tag, nm, bt) as:
+define emit_range_reduction(callee, arg, nm, bt) as:
     local node is unwrap of arg
-    local target is arg
     local lo is "NULL"
     local hi is "NULL"
-    if node[0] == "slice":
-        target is node[1]
-        if node[2] != null:
-            lo is emit_val of [node[2], nm, bt]
-        if node[3] != null:
-            hi is emit_val of [node[3], nm, bt]
-    return "Value* _target" + tag + " = " + (emit_val of [target, nm, bt]) + "; Value* _lo" + tag + " = " + lo + "; Value* _hi" + tag + " = " + hi + "; AotSliceBounds _bounds" + tag + " = aot_slice_bounds(_target" + tag + ", _lo" + tag + ", _hi" + tag + "); "
+    if node[2] != null:
+        lo is emit_val of [node[2], nm, bt]
+    if node[3] != null:
+        hi is emit_val of [node[3], nm, bt]
+    local ic is ic_cache of 0
+    local resolve is "aot_call_resolve(" + (callee_env of callee) + ", \"" + callee[1] + "\", " + ic[1] + ")"
+    return "({ " + ic[0] + "Value* _fn = " + resolve + "; Value* _target = " + (emit_val of [node[1], nm, bt]) + "; Value* _lo = " + lo + "; Value* _hi = " + hi + "; AotSliceBounds _bounds = aot_slice_bounds(_target, _lo, _hi); aot_reduce_slice(_fn, _target, _bounds); })"
 
-define emit_range_reduction(op, arg, nm, bt, site) as:
-    local setup is emit_range_argument of [arg, "", nm, bt]
-    return "({ " + setup + "double _out = aot_" + op + "_range_v(__eigs_g, _target, _bounds.start, _bounds.end, " + site + "); val_decref(_target); _out; })"
-
-# #1637: the site string a checked unbox reports. Inside an operator whose
-# OTHER operand's type is known (op_site), it is an OPERAND site -- "\001" op
-# "\001" side "\001" other -- and aot_nonnum_raise words the failure as the
-# VM's operator does ("cannot apply '+' to bool and num", "cannot negate
-# bool"). Set only around one operand's emission and cleared before any
-# nested emission, so an inner read never borrows an outer operator's text.
-G_NUM_SITE is [null]
 define name_site(key) as:
-    if G_NUM_SITE[0] != null:
-        return G_NUM_SITE[0]
     return "\"" + (c_escape of (G_CUR_FN[0])) + ": name " + (c_escape of key) + "\""
 
-define site_or(osite, default) as:
-    if osite != null:
-        return osite
-    return default
-
-# The VM's type name of an operand known at build time, or "" when unknown.
-define static_type_name(node, nm, bt) as:
-    if (is_num_expr of [node, nm, bt]) == 1:
-        return "num"
-    if (is_bool_expr of node) == 1:
-        return "bool"
-    return ""
-
-# #1637: an index or a stored value the C-buffer fast paths may unbox -- a
-# proven number that is not a bool. Anything else takes the boxed path, which
-# checks in the VM's order (OP_INDEX_GET / OP_INDEX_SET).
 define num_store_ok(node, nm, bt) as:
     if (is_bool_expr of node) == 1:
         return 0
     return is_num_expr of [node, nm, bt]
-
-# The operand site for `side` ("L"/"R" of a binary op, "U" for `~`, "N" for
-# unary minus).
-define op_site(op, side, other) as:
-    return "\"\\001" + op + "\\001" + side + "\\001" + other + "\""
-
-# Emit one operand through emit_num with its operand site, when the operand is
-# a checked read (a boxed name or a certain bool) and the other side's type is
-# known: an operand of a numbers-only/`+` operator (L/R), of `~` (U) or unary
-# minus (N), a slice bound (B) or a buffer element store (S).
-define emit_num_operand(node, nm, bt, raw, op, side, other) as:
-    local u is unwrap of node
-    local applies is 0
-    if (is_bool_expr of u) == 1:
-        applies is 1
-    elif (is_num_expr of [u, nm, bt]) == 0:
-        applies is 1
-    if (applies == 0) or (other == ""):
-        return emit_num of [node, nm, bt, raw]
-    local _saved is G_NUM_SITE[0]
-    G_NUM_SITE[0] is op_site of [op, side, other]
-    local r is emit_num of [node, nm, bt, raw]
-    G_NUM_SITE[0] is _saved
-    return r
 
 # Whether evaluating a numeric expression can perform a checked read from a
 # boxed Value/slot.  C does not sequence operator operands or call arguments;
@@ -2403,17 +2345,6 @@ define has_checked_num_read(node, nm, bt) as:
             return 1
         return has_checked_num_read of [n[3], nm, bt]
     return 0
-
-# A checked operand may be staged as a Value only if emit_num would not reject
-# its storage class outright.  Function/buffer/dict/tensor C names are never
-# numbers; preserving those compile-time refusals keeps dead bad code loud.
-define checked_num_can_box(node, bt) as:
-    local n is unwrap of node
-    if n[0] != "ident":
-        return 1
-    if (g_func_names[n[1]] == 1) or (bt[n[1]] == 1) or (g_dict[n[1]] == 1) or (g_tensor[n[1]] == 1):
-        return 0
-    return 1
 
 # The magnitude of INT64_MIN is not a signed C decimal literal.
 define c_int_literal(v) as:
@@ -2457,6 +2388,43 @@ define emit_native_int(node) as:
                     return "({ int64_t _ia = " + a + "; int64_t _ib = " + b + "; " + helper[op] + "(_ia, _ib); })"
     return ""
 
+# Native binary64 arithmetic has the same ordered operand evaluation, result
+# writer and sticky underflow flags as eigs_op_binary. Mixed operations
+# convert an exact int64 operand only at the arithmetic boundary.
+define emit_native_float(node, nm, bt) as:
+    local n is unwrap of node
+    if n[0] == "num" and (num_type of n[1]) == "float":
+        return c_float_literal of n[1]
+    if n[0] == "ident" and (is_num_expr of [n, nm, bt]) == 1:
+        return emit_num of [n, nm, bt, 0]
+    if n[0] == "unary" and n[1] == "-":
+        local neg is emit_native_float of [n[2], nm, bt]
+        if neg != "":
+            return "num_guard(-(" + neg + "))"
+    if n[0] != "binop":
+        return ""
+    local op is n[1]
+    if op != "+" and op != "-" and op != "*" and op != "/":
+        return ""
+    if (len of n) >= 6 and (n[4] != n[5] or n[5] != g_emit_stmt_line[0]):
+        return ""
+    local a is emit_native_float of [n[2], nm, bt]
+    local b is emit_native_float of [n[3], nm, bt]
+    if a == "" and b == "" and op != "/":
+        return ""
+    if a == "":
+        a is emit_native_int of n[2]
+    if b == "":
+        b is emit_native_int of n[3]
+    if a == "" or b == "":
+        return ""
+    local expr is "num_guard(_fa " + op + " _fb)"
+    if op == "*":
+        expr is "aot_mul_uf(_fa, _fb)"
+    elif op == "/":
+        expr is "aot_ddiv_uf(_fa, _fb)"
+    return "({ double _fa = " + a + "; double _fb = " + b + "; " + expr + "; })"
+
 # Admit integer induction variables initialized by an unconditional literal
 # store and updated exclusively by an integer step. Exclude other binding
 # forms and cross-function or observed names, whose storage is shared.
@@ -2485,28 +2453,14 @@ define emit_num(node, nm, bt, raw) as:
     # operand the caller unboxes) is not a number on any execution. Box it
     # and unbox CHECKED: loud where the VM raises, never a silent 0/1.
     if (is_bool_expr of node) == 1:
-        # Keep the ambient site distinct from the fallback used for this
-        # check.  In particular, a null ambient site must be restored as
-        # null: restoring the fallback would mis-site the next checked read
-        # emitted in this function (#279).
-        local _saved_site is G_NUM_SITE[0]
-        local bsite is _saved_site
-        G_NUM_SITE[0] is null
-        if bsite == null:
-            bsite is "\"" + (c_escape of (G_CUR_FN[0])) + ": bool\""
-        local bexpr is emit_val of [node, nm, bt]
-        G_NUM_SITE[0] is _saved_site
-        return "aot_num_ck_at(" + bexpr + ", " + bsite + ")"
-    # An operand site set by emit_num_operand belongs to THIS node's own
-    # checked read. A name reads it through name_site; every other kind takes
-    # it here and clears it, so the reads nested inside (a target, an index,
-    # call arguments) keep their own wording.
-    local osite is G_NUM_SITE[0]
-    if (t != "ident") and (t != "_line"):
-        G_NUM_SITE[0] is null
+        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", \"" + (c_escape of (G_CUR_FN[0])) + ": bool\")"
     local native is emit_native_int of node
     if native != "":
         return "((double)(" + native + "))"
+    if t == "binop" or t == "unary":
+        local fp is emit_native_float of [node, nm, bt]
+        if fp != "":
+            return fp
     if t == "binop" or t == "unary" or t == "call":
         return "aot_num_ck(" + (emit_val of [node, nm, bt]) + ")"
     if t == "ident":
@@ -2585,19 +2539,6 @@ define emit_num(node, nm, bt, raw) as:
         # arithmetic context; aot_num's silent 0.0 was the worst-outcome
         # class.
         return env_read_num of [node[1], (name_site of node[1])]
-    if t == "unary":
-        local uop is node[1]
-        local uside is "N"
-        if uop == "~":
-            uside is "U"
-        local uv is emit_num_operand of [node[2], nm, bt, raw, uop, uside, "-"]
-        if uop == "-":
-            return "(-(" + uv + "))"
-        if uop == "~":
-            # OP_BNOT: int64 complement of the numeric value (#73 — this used
-            # to fall into the `not` arm below, a silent wrong number).
-            return "((double)(~(int64_t)(" + uv + ")))"
-        throw of ("AOT: emit_num unexpected unary '" + uop + "'")
     if t == "dot":
         # numeric read of a dict field (#86): box-read then checked unbox.
         # aot_num_ck consumes the owned aot_dot_get result (same idiom as
@@ -2614,11 +2555,11 @@ define emit_num(node, nm, bt, raw) as:
             # goes too.
             local sfi is static_field_index of [node[1], node[2]]
             if sfi != null:
-                return "aot_dot_num_tb_si(" + ncv + ", \"" + (c_escape of node[2]) + "\", " + (str of sfi) + ", " + (site_or of [osite, (ic_site of node[2])]) + ")"
+                return "aot_dot_num_tb_si(" + ncv + ", \"" + (c_escape of node[2]) + "\", " + (str of sfi) + ", " + (ic_site of node[2]) + ")"
         local ic is ic_new of node[2]
         if ncv != "":
-            return "({ " + ic[0] + "aot_dot_num_tb_ic(" + ncv + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + ", " + (site_or of [osite, ic[2]]) + "); })"
-        return "({ " + ic[0] + "aot_dot_num_ic(" + (emit_val of [node[1], nm, bt]) + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + ", " + (site_or of [osite, ic[2]]) + "); })"
+            return "({ " + ic[0] + "aot_dot_num_tb_ic(" + ncv + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + ", " + ic[2] + "); })"
+        return "({ " + ic[0] + "aot_dot_num_ic(" + (emit_val of [node[1], nm, bt]) + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + ", " + ic[2] + "); })"
     if t == "index":
         local tgt is unwrap of node[1]
         if (tgt[0] == "ident") and (g_tensor_buf[tgt[1]] == 1) and (g_cur_params[tgt[1]] != 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
@@ -2638,9 +2579,9 @@ define emit_num(node, nm, bt, raw) as:
             if (num_store_ok of [node[2], nm, bt]) == 1:
                 local nib is emit_val_borrow of [node[1], nm, bt, node[2]]
                 if nib != "":
-                    return "aot_index_num_ib(" + nib + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": index read\""]) + ")"
-                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_num of [node[2], nm, bt, 0]), (has_call_node of node[2])]], ["Value*", "double"]]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": index read\""]) + ")"
-            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_val of [node[2], nm, bt]), (has_call_node of node[2])]], ["Value*", "Value*"]]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": index read\""]) + ")"
+                    return "aot_index_num_ib(" + nib + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_num of [node[2], nm, bt, 0]), (has_call_node of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_val of [node[2], nm, bt]), (has_call_node of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
         if (is_int_expr of node[2]) == 1:
             if (has_call_node of node[2]) == 1:
                 return seq_buftgt_i of ["aot_buf_get_i", (cn of tgt[1]), (emit_int of node[2]), ""]
@@ -2648,258 +2589,6 @@ define emit_num(node, nm, bt, raw) as:
         if (has_call_node of node[2]) == 1:
             return seq_buftgt of ["aot_buf_get", (cn of tgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]
         return "aot_buf_get(" + (cn of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
-    if t == "call":
-        local callee is unwrap of node[1]
-        if (callee[0] == "ident") and ((module_public of callee[1]) == 1):
-            return "aot_num_ck_at(" + (emit_module_call of [node, nm, bt]) + ", \"public function result\")"
-        # predicate-of in a NUMERIC context (`d is diverging of u`, a condition,
-        # an arithmetic operand): the verdict is a 0/1 double, same as the bare
-        # form five lines up. Without this the node falls through to the boxed
-        # fallback and emit_val, which is where #119's refusal fired.
-        if callee[0] == "predicate":
-            local pna is unwrap of node[2]
-            if pna[0] == "ident":
-                if (module_public of pna[1]) == 1:
-                    return "((double)aot_predicate_of(" + (module_env of pna[1]) + ", \"" + (module_key of pna[1]) + "\", " + (str of callee[1]) + ", 0))"
-                local pnfn is 0
-                if g_funcs[pna[1]] != null:
-                    pnfn is 1
-                # (round 87) C-emitted value classes take the band too;
-                # see the emit_val arm.
-                # (round 110) an ASSIGNED buffer is env-stored in observed
-                # scopes now (see the bt assign arm); only a buffer PARAM
-                # keeps the band.
-                if (nm[pna[1]] != 1) and ((((bt[pna[1]] == 1) or (g_btmap[pna[1]] == 1)) and (g_cur_params[pna[1]] == 1)) or (g_dict[pna[1]] == 1) or (g_tensor[pna[1]] == 1)):
-                    pnfn is 1
-                return "((double)aot_predicate_of(" + (observed_env of pna[1]) + ", \"" + pna[1] + "\", " + (str of callee[1]) + ", " + (str of pnfn) + "))"
-            throw of "AOT: a predicate operand must be a name"
-        if callee[0] == "ident":
-            if (callee[1] == "len") and (g_funcs["len"] == null):
-                # buffer fast path only for a C buffer var; a boxed list/str
-                # falls through to the generic boxed-call fallback below.
-                local a is unwrap of node[2]
-                if (a[0] == "ident") and (bt[a[1]] == 1):
-                    return "aot_buf_len(" + (cn of a[1]) + ")"
-            if (callee[1] == "dot") and (g_funcs["dot"] == null):
-                # dot of [a, b] -> reassociated SIMD reduction (association-
-                # unspecified by spec). Args are buffer idents or slices; a
-                # slice arg lowers to the zero-copy ranged dot.
-                local delems is (unwrap of node[2])[1]
-                local da is unwrap of delems[0]
-                local db is unwrap of delems[1]
-                if (da[0] == "ident") and (db[0] == "ident"):
-                    if (bt[da[1]] == 1) and (bt[db[1]] == 1):
-                        return "aot_dot_v(__eigs_g, " + (cn of da[1]) + ", " + (cn of db[1]) + ", " + (site_or of [osite, "\"dot result\""]) + ")"
-                if (da[0] == "slice") or (db[0] == "slice"):
-                    # A call in the second operand can mutate the first operand's
-                    # elements after the VM has copied its slice. Materialize
-                    # the argument list in that case, as an ordinary call does.
-                    if (has_call_node of delems[1]) == 1:
-                        return "aot_num_ck_at(aot_call_name(__eigs_g, \"dot\", " + (emit_val of [node[2], nm, bt]) + "), " + (site_or of [osite, "\"dot result\""]) + ")"
-                    local setup is (emit_range_argument of [delems[0], "a", nm, bt]) + (emit_range_argument of [delems[1], "b", nm, bt])
-                    return "({ " + setup + "double _out = aot_dot_range_v(__eigs_g, _targeta, _boundsa.start, _boundsa.end, _targetb, _boundsb.start, _boundsb.end, " + (site_or of [osite, "\"dot result\""]) + "); val_decref(_targeta); val_decref(_targetb); _out; })"
-            if (callee[1] == "sum") and (g_funcs["sum"] == null):
-                local sa is unwrap of node[2]
-                if (sa[0] == "ident") and (bt[sa[1]] == 1):
-                    return "aot_sum_v(__eigs_g, " + (cn of sa[1]) + ", " + (site_or of [osite, "\"sum result\""]) + ")"
-                if sa[0] == "slice":
-                    return emit_range_reduction of ["sum", node[2], nm, bt, (site_or of [osite, "\"sum result\""])]
-            if (callee[1] == "norm") and (g_funcs["norm"] == null):
-                local na is unwrap of node[2]
-                if (na[0] == "ident") and (bt[na[1]] == 1):
-                    return "aot_norm_v(__eigs_g, " + (cn of na[1]) + ", " + (site_or of [osite, "\"norm result\""]) + ")"
-                if na[0] == "slice":
-                    return emit_range_reduction of ["norm", node[2], nm, bt, (site_or of [osite, "\"norm result\""])]
-            if (callee[1] == "exp") and (g_funcs["exp"] == null) and ((is_num_expr of [node[2], nm, bt]) == 1):
-                # VM exp guards the result (exp of 1000 -> 1e308), so match.
-                return "num_guard(exp(" + (emit_num of [node[2], nm, bt, 0]) + "))"
-            if (callee[1] == "sqrt") and (g_funcs["sqrt"] == null) and ((is_num_expr of [node[2], nm, bt]) == 1):
-                # (round 137, #183) the intrinsic only for a provably numeric
-                # argument; a boxed one takes the builtin call below, which is
-                # elementwise over a list as the VM is.
-                # VM sqrt of a negative: 0 + invalid, or the strict raise
-                # (#1361) -- aot_sqrt mirrors both halves.
-                return "aot_sqrt(" + (emit_num of [node[2], nm, bt, 0]) + ")"
-            # (round 172) floor/ceil/round/abs on a PROVABLY numeric argument
-            # are the libm call the VM's builtin makes (builtins.c:
-            # `make_float(floor(x))` on a number argument, and siblings; make_num guards,
-            # so num_guard here matches). Before this, `floor of (addr / 0x4000)`
-            # on DMG's every memory read was aot_call_resolve + make_num +
-            # aot_call_dispatch + unbox. A boxed argument still takes the
-            # builtin call below (its ARG_GUARD error text is the VM's).
-            if ((callee[1] == "floor") or (callee[1] == "ceil") or (callee[1] == "round")) and (g_funcs[(callee[1])] == null) and ((is_num_expr of [node[2], nm, bt]) == 1):
-                return "num_guard(" + callee[1] + "(" + (emit_num of [node[2], nm, bt, 0]) + "))"
-            if (callee[1] == "abs") and (g_funcs["abs"] == null) and ((is_num_expr of [node[2], nm, bt]) == 1):
-                return "num_guard(fabs(" + (emit_num of [node[2], nm, bt, 0]) + "))"
-            if (callee[1] == "sign_extend") and (g_funcs["sign_extend"] == null):
-                local sea is unwrap of node[2]
-                if (sea[0] == "list") and ((len of sea) == 2) and ((len of (sea[1])) == 2):
-                    if ((is_num_expr of [(sea[1])[0], nm, bt]) == 1) and ((is_num_expr of [(sea[1])[1], nm, bt]) == 1):
-                        # (round 175) operands in source order, no list, no box.
-                        return "({ double _sev = " + (emit_num of [(sea[1])[0], nm, bt, 0]) + "; double _seb = " + (emit_num of [(sea[1])[1], nm, bt, 0]) + "; aot_sign_extend(_sev, _seb); })"
-            if (g_funcs[callee[1]] != null) and (g_cur_params[callee[1]] != 1):
-                if g_func_void[callee[1]] == 1:
-                    # Every other arm of emit_num refuses loudly on a
-                    # non-numeric node; this one emitted a raw C call, so a
-                    # void callee produced `invalid use of void expression`
-                    # from gcc -- a build failure with no `AOT:` diagnostic
-                    # naming the construct, which is worse than a wrong answer
-                    # because nothing points at the source. Four sites now
-                    # agree that a void call yields null; this is the backstop
-                    # for a FIFTH that has not been found yet, converting any
-                    # remaining hole from invalid C into a refusal.
-                    throw of ("AOT: '" + callee[1] + "' has no return statement, so it yields null (the VM's fall-off-the-end rule), and this position requires a number")
-                if ((g_funcs[callee[1]])["ret"]) == "Value*":
-                    # (round 113) a Value*-returning user call in a numeric
-                    # context emitted the RAW typed call into a double --
-                    # `double _sqbl = eig_sfn(...)` -- uncompilable C with no
-                    # AOT: line, on programs the VM runs (the call in a dead
-                    # branch). Route through the checked unbox instead: a
-                    # numeric value passes, a non-numeric one dies loudly at
-                    # the call's REACHABILITY, exactly like every other boxed
-                    # read in numeric position (the message is the #148/#158
-                    # family's, the VM's is "cannot apply ..." -- honest
-                    # reason, ledgered divergence in wording only).
-                    return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": call " + (c_escape of callee[1]) + "\""]) + ")"
-                return emit_call_num of [node, nm, bt]
-            # builtin call in a numeric context (#65 inc. 2): emit the boxed
-            # call (emit_val mirrors the VM's arg packing, incl. the one call
-            # rule) and REQUIRE a numeric result — the VM raises here
-            # otherwise. The fast paths above intercept every call shape
-            # is_num_expr claims, so this can't recurse through emit_val's
-            # is_num_expr head.
-            if callee[1] == "dispatch":
-                local edarg is unwrap of node[2]
-                if (edarg[0] == "list") and ((len of edarg) == 2) and ((len of (edarg[1])) == 3):
-                    local edt is unwrap of (edarg[1])[0]
-                    if (edt[0] == "ident") and (g_shadow_tbl[(edt[1])] == 1):
-                        # (round 174) borrowed table and context, unboxed key:
-                        # no operand has a call, so the borrowed pointers are
-                        # stable across the three reads and the dispatch.
-                        local edk is (edarg[1])[1]
-                        local edc is (edarg[1])[2]
-                        if ((is_num_expr of [edk, nm, bt]) == 1) and ((has_call_node of edk) == 0) and ((has_call_node of edc) == 0):
-                            local edtb is borrowable_cvar of [(edarg[1])[0], nm, bt]
-                            local edcb is borrowable_cvar_v of [edc, nm, bt]
-                            if (edtb != "") and (edcb != ""):
-                                return "aot_dispatch_sh_num_b_" + (cn of edt[1]) + "(" + edtb + ", " + (emit_num of [edk, nm, bt, 0]) + ", " + edcb + ", \"" + (c_escape of (G_CUR_FN[0])) + ": dispatch\")"
-                        # (round 169) unboxed shadow dispatch: the three
-                        # operands are evaluated in source order into temps.
-                        return "({ Value* _dt = " + (emit_val of [(edarg[1])[0], nm, bt]) + "; Value* _dk = " + (emit_val of [(edarg[1])[1], nm, bt]) + "; Value* _dc = " + (emit_val of [(edarg[1])[2], nm, bt]) + "; aot_dispatch_sh_num_" + (cn of edt[1]) + "(_dt, _dk, _dc, \"" + (c_escape of (G_CUR_FN[0])) + ": dispatch\"); })"
-            return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": builtin " + (c_escape of callee[1]) + "\""]) + ")"
-        # A callee that is an EXPRESSION, in a NUMERIC context (#121/#140):
-        # `complex.mag of a` inside arithmetic. emit_val handles the boxed
-        # form; here the result is REQUIRED numeric, exactly as the builtin
-        # arm above requires it — the VM raises otherwise.
-        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": value-callee call\""]) + ")"
-    if t == "binop":
-        # whole expression proven integer -> native long arithmetic, no guard.
-        # (round 74) the result is CAST to double at this boundary: emit_num's
-        # consumers are double contexts, and a long-typed C subexpression
-        # re-creates integral arithmetic in its PARENT op -- `(i*i)+(i*i)`
-        # had in-budget long products whose long SUM wrapped inside the
-        # demoted double arm. The cast is EXACT: the composition budget
-        # caps int-expr values at 2^53, where every long is an exact
-        # double. Direct emit_int consumers (index positions) are
-        # unaffected.
-        if (is_int_expr of node) == 1:
-            if (len of node) <= 5:
-                return "((double)" + (emit_int of node) + ")"
-            if node[4] == node[5]:
-                return "((double)" + (emit_int of node) + ")"
-        local op is node[1]
-        local binline is 0
-        if len of node > 4:
-            if (len of node) > 5:
-                if (node[4] != node[5]) or (node[5] != g_emit_stmt_line[0]):
-                    binline is node[4]
-        # #280: a checked unbox is itself observable when it raises.  Keep
-        # both operands boxed until both have been evaluated in VM order, then
-        # let the Value-level operator validate their types together.  Besides
-        # imposing sequence points, this preserves the VM's diagnostic with
-        # both dynamic type names (rather than whichever checked read C chose
-        # to evaluate first).  Proven all-numeric expressions stay on the
-        # unchanged double path below.
-        if (op != "and") and (op != "or"):
-            if (((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1)) and ((checked_num_can_box of [node[2], bt]) == 1) and ((checked_num_can_box of [node[3], bt]) == 1):
-                local bop is (binfn of op) + "(_sqvl, _sqvr)"
-                if binline != 0:
-                    bop is "AOT_BINARY_LINE(" + (str of binline) + ", " + (str of node[5]) + ", " + bop + ")"
-                return "num_guard(aot_num_ck(({ Value* _sqvl = " + (emit_val of [node[2], nm, bt]) + "; Value* _sqvr = " + (emit_val of [node[3], nm, bt]) + "; " + bop + "; })))"
-        local l is ""
-        local r is ""
-        if (op == "+") or (NUMONLY_OPS[op] == 1):
-            l is emit_num_operand of [node[2], nm, bt, raw, op, "L", (static_type_name of [node[3], nm, bt])]
-            # The right operand is read only once the left one has unboxed,
-            # so when the right one fails the left WAS a number.
-            r is emit_num_operand of [node[3], nm, bt, raw, op, "R", "num"]
-        else:
-            l is emit_num of [node[2], nm, bt, raw]
-            r is emit_num of [node[3], nm, bt, raw]
-        # (round 89/#280) sequence when either operand can CALL or performs a
-        # checked boxed read: bare C operator operands evaluate in unspecified
-        # order while the VM is left-then-right. Both
-        # operands hoist into temps in VM order inside one statement
-        # expression; every return in the arm carries the pre/post pair.
-        # The and/or ternary forms keep seqpre empty on purpose: their l
-        # is already evaluated first and pre-hoisting r would break
-        # short-circuit side effects.
-        local seqpre is ""
-        local seqpost is ""
-        if (op != "and") and (op != "or"):
-            if (binline != 0) or ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
-                seqpre is "({ double _sqbl = " + l + "; double _sqbr = " + r + "; "
-                seqpost is "; })"
-                l is "_sqbl"
-                r is "_sqbr"
-                if binline != 0:
-                    local _brhs is unwrap of node[3]
-                    if (_brhs[0] != "binop") and (_brhs[0] != "call"):
-                        seqpre is seqpre + "aot_set_location(aot_current_file, " + (str of node[5]) + "); __aot_ln = " + (str of node[5]) + "; "
-                    seqpre is seqpre + "AOT_BINARY_LINE(" + (str of binline) + ", " + (str of node[5]) + ", "
-                    seqpost is ")" + seqpost
-        # bitwise: the VM's INT_BINOP — int64 two's-complement, shift counts
-        # masked to 0..63 (defined for any count, matching hardware). The
-        # final (double) cast is the VM's own last step (always finite), so
-        # no num_guard — byte-exact by construction.
-        if op == "&":
-            return seqpre + ("((double)((int64_t)(" + l + ") & (int64_t)(" + r + ")))") + seqpost
-        if op == "|":
-            return seqpre + ("((double)((int64_t)(" + l + ") | (int64_t)(" + r + ")))") + seqpost
-        if op == "^":
-            return seqpre + ("((double)((int64_t)(" + l + ") ^ (int64_t)(" + r + ")))") + seqpost
-        if op == "<<":
-            return seqpre + ("((double)((int64_t)(" + l + ") << ((int64_t)(" + r + ") & 63)))") + seqpost
-        if op == ">>":
-            return seqpre + ("((double)((int64_t)(" + l + ") >> ((int64_t)(" + r + ") & 63)))") + seqpost
-        if op == "+":
-            if raw == 1:
-                return seqpre + ("(" + l + " + " + r + ")") + seqpost
-            return seqpre + ("num_guard(" + l + " + " + r + ")") + seqpost
-        if op == "-":
-            if raw == 1:
-                return seqpre + ("(" + l + " - " + r + ")") + seqpost
-            return seqpre + ("num_guard(" + l + " - " + r + ")") + seqpost
-        if op == "*":
-            if g_uf_gate == 1:
-                return seqpre + ("aot_mul_uf(" + l + ", " + r + ")") + seqpost
-            return seqpre + ("num_guard(" + l + " * " + r + ")") + seqpost
-        if op == "/":
-            if g_uf_gate == 1:
-                return seqpre + ("aot_ddiv_uf(" + l + ", " + r + ")") + seqpost
-            return seqpre + ("aot_ddiv(" + l + ", " + r + ")") + seqpost
-        if op == "%":
-            return seqpre + ("aot_dmod(" + l + ", " + r + ")") + seqpost
-        # numeric and/or (#65 inc. 2, both operands proven numeric): return
-        # the OPERAND like the VM (1 and 2 -> 2, 0 or 3 -> 3). The C ternary
-        # evaluates only the taken arm, preserving short-circuit; -0.0 == 0.0
-        # is falsy on both sides, and returning _l keeps its sign bit exact.
-        if op == "and":
-            return "({ double _sc = " + l + "; _sc == 0.0 ? AOT_RESTORE_LINE(" + (str of node[4]) + ", _sc) : AOT_RESTORE_LINE(" + (str of node[5]) + ", (" + r + ")); })"
-        if op == "or":
-            return "({ double _sc = " + l + "; _sc != 0.0 ? AOT_RESTORE_LINE(" + (str of node[4]) + ", _sc) : AOT_RESTORE_LINE(" + (str of node[5]) + ", (" + r + ")); })"
-        # #1637: a comparison is a bool -- is_bool_expr routed it away above.
-        throw of ("AOT: emit_num unexpected binop '" + op + "'")
     if t == "interrogate":
         # (round 194, #139) an interrogative in a NUMERIC context (dynamics:
         # `x is x * 0.9 + (prev of x) * 0.1`). Its value is polymorphic (a
@@ -2909,7 +2598,7 @@ define emit_num(node, nm, bt, raw) as:
         # a non-number dies "non-numeric value in a numeric context" exactly
         # where the VM raises on the arithmetic. The three dynamics programs
         # refused "emit_num on non-numeric node interrogate" for this.
-        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": interrogative\""]) + ")"
+        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": interrogative\"") + ")"
     # A numbers-only operator is numeric-or-raise even when one operand is a
     # certain boxed value.  Preserve that value until run time and let the
     # operator-site checked unbox reproduce the VM's type error.  Refusing
@@ -2917,7 +2606,7 @@ define emit_num(node, nm, bt, raw) as:
     # emitter implementation detail and incorrectly rejected valid programs
     # whose bad operation was reachable only at run time (#259).
     if (t == "str") or (t == "list") or (t == "dict") or (t == "null"):
-        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + (site_or of [osite, "\"" + (c_escape of (G_CUR_FN[0])) + ": numeric operand\""]) + ")"
+        return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": numeric operand\"") + ")"
     throw of ("AOT: emit_num on non-numeric node " + t)
 
 define emit_val(node, nm, bt) as:
@@ -2952,6 +2641,10 @@ define emit_val(node, nm, bt) as:
     local native is emit_native_int of node
     if native != "":
         return "make_int(" + native + ")"
+    if _vn[0] == "binop" or _vn[0] == "unary":
+        local fp is emit_native_float of [node, nm, bt]
+        if fp != "":
+            return "make_float(" + fp + ")"
     if (is_num_expr of [node, nm, bt]) == 1:
         return "make_float(" + (emit_num of [node, nm, bt, 0]) + ")"
     local t is node[0]
@@ -3340,6 +3033,9 @@ define emit_val(node, nm, bt) as:
         # back into a list for builtins). A paren-marked list (3-slot node,
         # #355) is itself the single argument.
         local barg is unwrap of node[2]
+        if (callee[1] == "sum" or callee[1] == "norm") and (barg[0] == "slice"):
+            if (g_genp[callee[1]] != 1) and (g_envloc[callee[1]] != 1) and (nm[callee[1]] != 1):
+                return emit_range_reduction of [callee, barg, nm, bt]
         # `dispatch of [table, key, ctx]` with a bare 3-element literal list:
         # emit the stack-vector form, which avoids a make_list plus a boxed
         # key on a path DMG executes once per emulated instruction (#130).
@@ -7057,23 +6753,7 @@ define fn_rebinds_census(funcs) as:
     g_fn_rebinds is acc
     return 0
 g_cur_ret_body is null
-define func_ret_type(fn, fbt, fgen, fdict) as:
-    # (round 181) one memo of final ident verdicts per classification of a
-    # function (same maps, same body for every return), cleared on exit so
-    # no other caller of return_node_is_num sees it.
-    G_RNN_MEMO[0] is {}
-    G_DBR_RET[0] is {}
-    local _frt is func_ret_type_inner of [fn, fbt, fgen, fdict]
-    G_RNN_MEMO[0] is null
-    return _frt
-
-define func_ret_type_inner(fn, fbt, fgen, fdict) as:
-    g_cur_params_rt is {}
-    g_cur_ret_body is fn[3]
-    G_DBR_RET[0] is def_before_reads_all of [fn[3], (keys of (collect_assigns of [fn[3], {}]))]
-    g_ret_fmap is fmap_for_fn of fn
-    for pi in range of (len of fn[2]):
-        g_cur_params_rt[((fn[2])[pi])] is 1
+define func_ret_type(fn) as:
     local rets is []
     collect_return_nodes of [fn[3], rets]
     if (len of rets) == 0:
@@ -13157,7 +12837,7 @@ define emit_program(ast) as:
         local deadp is []
         for dp in range of (len of fn[2]):
             deadp is (append of [deadp, (param_unread of [fn[3], (fn[2])[dp]])])
-        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of [fn, ffbt, ffgen, ffdict]), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "observed": (func_observed of fn), "nullok": nullok, "deadp": deadp, "pnames": fn[2], "defaults": (fn_defaults of fn)}
+        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of fn), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "observed": (func_observed of fn), "nullok": nullok, "deadp": deadp, "pnames": fn[2], "defaults": (fn_defaults of fn)}
     # Fixpoint rounds (#86): the pass-through signal (find_gen_param_use)
     # reads CALLEES' ptypes, which are definition-order
     # dependent on the first pass. Re-derive ptypes until stable (chains are
@@ -13384,15 +13064,9 @@ define emit_program(ast) as:
             local rfn is funcs[k]
             local rpt is (g_funcs[rfn[1]])["ptypes"]
             local rbt is {}
-            local rgen is {}
-            local rdict is {}
             for p in range of (len of rfn[2]):
                 if (rpt[p]) == "buf":
                     rbt[((rfn[2])[p])] is 1
-                if (rpt[p]) == "gen":
-                    rgen[((rfn[2])[p])] is 1
-                if (rpt[p]) == "dict":
-                    rdict[((rfn[2])[p])] is 1
             # local buffers count too — the original build merges
             # `infer_buffers of body` into ffbt, and omitting it here made a
             # buffer-returning function re-derive as `double` while the
@@ -13420,11 +13094,10 @@ define emit_program(ast) as:
                     if rshadow == 0:
                         rbt[(rmgn[j])] is 1
             local rentry is g_funcs[rfn[1]]
-            local newret is func_ret_type of [rfn, rbt, rgen, rdict]
-            if newret != rentry["ret"]:
+            local retbuf is func_ret_buf of [rfn, rbt]
+            if retbuf != rentry["retbuf"]:
                 rchanged is 1
-                rentry["ret"] is newret
-            rentry["retbuf"] is func_ret_buf of [rfn, rbt]
+                rentry["retbuf"] is retbuf
         # (#1637, round 3) the parameter proof runs here, where returns
         # settle last (the loop above reads the build-time ffgen maps; this
         # one rebuilds them from the widened ptypes, so `relay`'s Value*

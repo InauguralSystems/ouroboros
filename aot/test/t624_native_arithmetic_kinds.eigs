@@ -1,0 +1,19 @@
+# Keep integer induction exact across a boxed call and mixed float promotion.
+define inspect(n) as:
+    return [num_type of n, n]
+define steps() as:
+    local i is 1
+    i is i + 2
+    return [inspect of i, inspect of (9007199254740992 + i), i + 0.5]
+print of (steps of null)
+
+try:
+    print of (9223372036854775807 + 1)
+catch e:
+    print of [e.kind, e.message]
+print of (num_type of (1 / 2))
+print of (1e-300 * 1e-300)
+print of (math_flags of null)
+bs is buffer of 3
+bs[1] is 5
+print of [sum of bs[1:2], sum of [1, 2][0:2]]
