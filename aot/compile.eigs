@@ -5276,15 +5276,16 @@ define vec_loop(loopnode, nm, bt) as:
             return null
     return {"ctr": ctr, "bound": bound, "assigns": assigns, "bufs": keys of bufs}
 
-# (#1361) a packed expression in its NaN-propagating form (aot_rt.h's
-# aot_vguardp/aot_vdivn: same clamp, a NaN -- or a zero divisor -- reaches
-# the result as a NaN). Every packed emitter (emit_vectorized, emit_outvec,
-# emit_rowmap) computes a chunk in this form, tests it once, and stores it
-# only if it is clean; a failing chunk breaks, unstored, to the emitter's
-# scalar loop, which runs it in the VM's element order. No emitter raises a
-# chunk in place: that left the chunk's earlier elements unwritten.
+# Speculative packed loops mark each nonfinite read or intermediate result
+# with NaN. It propagates through the remaining arithmetic, even if an
+# infinite operand would have produced a finite quotient. Reject the chunk
+# before storing it and let the scalar loop reproduce the VM's store order,
+# arithmetic flags and first diagnostic.
 define vec_prop(e) as:
-    return str_replace of [(str_replace of [e, "aot_vguard(", "aot_vguardp("]), "aot_vdiv(", "aot_vdivn("]
+    local marked is str_replace of [e, "aot_vload(", "aot_vload_probe("]
+    marked is str_replace of [marked, "aot_vset(", "aot_vset_probe("]
+    marked is str_replace of [marked, "aot_vguard(", "aot_vprobe("]
+    return str_replace of [marked, "aot_vdiv(", "aot_vdiv_probe("]
 
 # fwd: buffer name -> the C vector an EARLIER statement of the same chunk
 # computed for it (emit_vectorized's deferred stores); a same-element read
@@ -5318,34 +5319,6 @@ define emit_vec(node, ctr, raw, fwd) as:
     if raw == 1:
         return inner
     return "aot_vguard(" + inner + ")"
-
-define emit_vscalar(node, ctr, raw) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "num":
-        return str of n[1]
-    if t == "index":
-        local tgt is unwrap of n[1]
-        return "_p_" + (cn of tgt[1]) + "[_vi" + (off_suffix of [n[2], ctr]) + "]"
-    if t == "ident":
-        if n[1] == ctr:
-            return "(double)_vi"
-        return cn of n[1]
-    local op is n[1]
-    local a is emit_vscalar of [n[2], ctr, raw]
-    local b is emit_vscalar of [n[3], ctr, raw]
-    if op == "/":
-        return "aot_ddiv(" + a + ", " + b + ")"
-    local inner is ""
-    if op == "+":
-        inner is a + " + " + b
-    elif op == "-":
-        inner is a + " - " + b
-    else:
-        inner is a + " * " + b
-    if raw == 1:
-        return "(" + inner + ")"
-    return "num_guard(" + inner + ")"
 
 # Checked boundary value: buffer reads go through aot_buf_get (integer/negative-
 # resolve/bounds, exactly like the VM) using _vi + offset; the counter is _vi.
@@ -5470,8 +5443,7 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
     # with _vi at the chunk's first element, which runs the chunk and the
     # rest of the interior element by element, statement by statement, as
     # the VM does: the raise names the first failing (element, statement) in
-    # VM order and the elements before it are written; under EIGS_STRICT=0
-    # the NaNs become 0 exactly as in the scalar loop. Testing per store, as
+    # VM order and the elements before it are written. Testing per store, as
     # the first cut did, raised the first failing STATEMENT of the chunk
     # (critic round 1: VM line 12, AOT line 11) and left earlier lanes
     # unwritten. Deferring the stores is sound because admission (vec_loop)
@@ -5508,13 +5480,12 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
         for a in range of (len of assigns):
             s is s + i4 + "aot_vstore(_p_" + (cn of (assigns[a])["buf"]) + " + _vi, _vs" + (str of a) + ");\n"
         s is s + i3 + "}\n"
-    # interior scalar remainder: raw (still in-bounds); also the element-order
-    # re-run of a failing chunk (above)
+    # A replayed chunk may contain a nonfinite read or store, even though all
+    # its indices are in bounds. Use the same checked cells as the boundaries.
     s is s + i3 + "for (; _vi < _hi; _vi++) {\n"
     s is s + i4 + vctr
     for a in range of (len of assigns):
-        local rw2 is map_elidable of (assigns[a])["val"]
-        s is s + i4 + vstamp[str of a] + "_p_" + (cn of (assigns[a])["buf"]) + "[_vi] = " + (emit_vscalar of [(assigns[a])["val"], ctr, rw2]) + ";\n"
+        s is s + i4 + vstamp[str of a] + "aot_buf_set_i(" + (cn of (assigns[a])["buf"]) + ", _vi, " + (emit_vcheck of [(assigns[a])["val"], ctr]) + ");\n"
     s is s + i3 + "}\n"
     # tail boundary: checked
     s is s + i3 + "for (; _vi < _n; _vi++) {\n"
@@ -6033,8 +6004,7 @@ define emit_outvec(d, ind, nm, bt, guard, minits) as:
     # unstored to the scalar tail below, which runs it and the rest of the
     # row column by column with num_guard, as the VM does: a strict raise
     # names the VM's first failing (column, term) with the earlier columns
-    # stored and ACC/D at their VM values; under EIGS_STRICT=0 the tail's
-    # soft guard gives the VM's numbers. The guarded arm used to raise the
+    # stored and ACC/D at their VM values. The guarded arm used to raise the
     # chunk in place (aot_vnan), leaving its earlier columns unwritten.
     s is s + i3 + "if (__builtin_expect(aot_vnanany(_acc), 0)) break;\n"
     s is s + i3 + "aot_vstore(_pv_" + cRES + " + " + SBASE + " + " + cO + ", _acc);\n"
@@ -6306,8 +6276,7 @@ define emit_rowmap(d, ind, nm, bt, minits) as:
     # chunk BREAKS, unstored, to the scalar loop below, which runs it and the
     # rest of the row element by element with num_guard, as the VM does: a
     # strict raise leaves the chunk's earlier elements written and D at the
-    # failing element; under EIGS_STRICT=0 the soft guard gives the VM's
-    # numbers. Raising the chunk in place (vec_nancheck's aot_vnan, rounds
+    # failing element. Raising the chunk in place (vec_nancheck's aot_vnan, rounds
     # 1-2) left its earlier elements unwritten.
     s is s + i2 + "for (; " + cD + " + AOT_VW <= " + OB + "; " + cD + " += AOT_VW) {\n"
     local rme is emit_term_ov of [d["VEXPR"], D, nm, bt, 1]

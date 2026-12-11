@@ -487,13 +487,19 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
+/* Speculative loop chunks carry a NaN marker into later operations. Only
+ * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+static inline aot_vec aot_vprobe(aot_vec x) {
+    aot_vec absx = _mm256_andnot_pd(_mm256_set1_pd(-0.0), x);
+    return _mm256_or_pd(x, _mm256_cmp_pd(absx, _mm256_set1_pd(INFINITY), _CMP_NLT_UQ));
+}
 #define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm256_movemask_pd(_mm256_cmp_pd(x, x, _CMP_UNORD_Q)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm256_add_pd(_mm256_set1_pd((double)base), _mm256_set_pd(3.0,2.0,1.0,0.0)); }
 static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
     return aot_vguard(_mm256_div_pd(a, b));
 }
-#define aot_vdivn(a, b) aot_vdiv((a), (b))
+#define aot_vdiv_probe(a, b) aot_vprobe(_mm256_div_pd((a), (b)))
 static inline double aot_vhsum(aot_vec x){
     __m128d lo = _mm256_castpd256_pd128(x), hi = _mm256_extractf128_pd(x, 1);
     __m128d s = _mm_add_pd(lo, hi);
@@ -518,13 +524,19 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
+/* Speculative loop chunks carry a NaN marker into later operations. Only
+ * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+static inline aot_vec aot_vprobe(aot_vec x) {
+    aot_vec absx = _mm_andnot_pd(_mm_set1_pd(-0.0), x);
+    return _mm_or_pd(x, _mm_cmpnlt_pd(absx, _mm_set1_pd(INFINITY)));
+}
 #define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm_movemask_pd(_mm_cmpunord_pd(x, x)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm_add_pd(_mm_set1_pd((double)base), _mm_set_pd(1.0,0.0)); }
 static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
     return aot_vguard(_mm_div_pd(a, b));
 }
-#define aot_vdivn(a, b) aot_vdiv((a), (b))
+#define aot_vdiv_probe(a, b) aot_vprobe(_mm_div_pd((a), (b)))
 static inline double aot_vhsum(aot_vec x){ return _mm_cvtsd_f64(_mm_add_pd(x, _mm_unpackhi_pd(x, x))); }
 #else
 typedef double aot_vec;
@@ -539,15 +551,14 @@ static inline aot_vec aot_vguard(aot_vec x){ return num_guard(x); }
 static inline aot_vec aot_viota(long base){ return (double)base; }
 static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){ return num_guard(a / b); }
 static inline double aot_vhsum(aot_vec x){ return x; }
-/* One lane: num_guard already raises (strict) or zeroes (soft) per element,
- * exactly the VM's order, so the propagating forms ARE the soft ones. The
- * element-wise map skips its packed loop at this width (emit_vectorized's
- * `AOT_VW > 1`), so aot_vdivn is never executed here. aot_vnanany is a real
- * test: emit_outvec's unguarded arm accumulates raw and needs it. */
+static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
 #define aot_vguardp(x)   aot_vguard(x)
-#define aot_vdivn(a, b)  aot_vdiv((a), (b))
+#define aot_vdiv_probe(a, b) aot_vprobe((a) / (b))
 #define aot_vnanany(x)   ((x) != (x))
 #endif
+
+#define aot_vload_probe(p) aot_vprobe(aot_vload(p))
+#define aot_vset_probe(x) aot_vprobe(aot_vset(x))
 
 /* ---- lifecycle ---- */
 static Env *aot_boot(void) {

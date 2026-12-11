@@ -11,7 +11,7 @@ define h(a, z, o1, o2, n) as:
 define k1(a, z, o1, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
+        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul aot_vprobe aot_vstore
         i is i + 1
     return 0
 a is buffer of 8
@@ -41,3 +41,15 @@ catch e:
     print of e.message
     print of e.line
 print of f"{o3[0]} {o3[1]} {o3[2]} {o3[3]}"
+
+# A finite multiplication can overflow at lane one. The VM rejects the
+# resulting infinite buffer store after committing lane zero in either mode.
+a[1] is 1e300
+z[1] is 1e300
+o4 is buffer of 8
+try:
+    k1 of [a, z, o4, 8]
+catch e:
+    print of e.message
+    print of e.line
+print of f"{o4[0]} {o4[1]} {o4[2]} {o4[3]}"
