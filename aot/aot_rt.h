@@ -540,7 +540,19 @@ static Env *aot_boot(void) {
 }
 static void aot_closure_cleanup(void);
 static Env *aot_capture_env(Env *, const char *);
-static void aot_shutdown(Env *g) { (void)g; aot_closure_cleanup(); }
+static void aot_close_runtime(void) {
+    aot_closure_cleanup();
+    eigs_close(eigs_current->state);
+}
+static void aot_shutdown(Env *g) {
+    (void)g;
+    /* Top-level returns may still unwind native block cleanup attributes.
+     * Finish those with the state attached, then drain the embed runtime. */
+    if (atexit(aot_close_runtime) != 0) {
+        fputs("AOT: could not register runtime shutdown\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
 
 /* ---- variable access ----
  * Two tiers, mirroring the VM's two read opcodes:
@@ -1003,11 +1015,24 @@ static Value *aot_dict_lit_dyn(int n, Value **ks, Value **vs) {
     return d;
 }
 
+/* Compiled language functions use the native builtin calling convention.
+ * Numeric and ordered operators only inspect a function's kind to report
+ * an operand error. Give those operators its language kind; equality still
+ * receives the actual objects so identity is preserved. */
+static inline EigsSlot aot_operator_operand(Value *v) {
+    static Value fn_kind = {.type = VAL_FN};
+    if (v && v->type == VAL_BUILTIN && eigs_native_fn_name(v->data.builtin))
+        return slot_from_heap(&fn_kind);
+    return eigs_container_slot(v);
+}
+
 /* Generated operators adopt their arguments. The runtime borrows operands
  * and produces an owned slot; release all three even on a caught error. */
 static inline Value *aot_binary(EigsOperator op, Value *a, Value *b) {
     AotErrorSilence silence = aot_error_silence_begin();
-    EigsSlot result = eigs_op_binary(op, eigs_container_slot(a), eigs_container_slot(b));
+    int equality = op == EIGS_OP_EQ || op == EIGS_OP_NE;
+    EigsSlot result = eigs_op_binary(op, equality ? eigs_container_slot(a) : aot_operator_operand(a),
+                                         equality ? eigs_container_slot(b) : aot_operator_operand(b));
     aot_error_silence_end(&silence);
     val_decref(a);
     val_decref(b);
@@ -1284,12 +1309,20 @@ static void aot_buf_expect(Value *b) { aot_buf_expect_at(b, "?"); }
  * as `print of` spells numbers (eigs_num_text) -- not the clamped C int and
  * not the negative-resolved one. vm.c's raise_index_range/raise_slice_range,
  * mirrored; callers pass the original double. */
-static void aot_raise_index_range(const char *kind, double index,
-                                  const char *length_kind, long length) {
+static void aot_number_text(char *buf, size_t size, EigsNum n) {
+    if (n.is_int) eigs_int_text(buf, size, n.value.i64);
+    else eigs_num_text(buf, size, n.value.f64);
+}
+static void aot_raise_typed_index_range(const char *kind, EigsNum index,
+                                        const char *length_kind, long length) {
     char text[32];
-    eigs_num_text(text, sizeof(text), index);
+    aot_number_text(text, sizeof(text), index);
     rt_error(EK_INDEX, g_trace_current_line, "%s %s out of range (%s %ld)",
              kind, text, length_kind, length);
+}
+static void aot_raise_index_range(const char *kind, double d,
+                                  const char *length_kind, long length) {
+    aot_raise_typed_index_range(kind, (EigsNum){.value.f64 = d}, length_kind, length);
 }
 static void aot_raise_slice_range(double start, double end, long length) {
     char start_text[32], end_text[32];
@@ -1298,17 +1331,13 @@ static void aot_raise_slice_range(double start, double end, long length) {
     rt_error(EK_INDEX, g_trace_current_line, "slice %s:%s out of range (length %ld)",
              start_text, end_text, length);
 }
-/* EigenScript af8f5194 (#2032): integral finite values outside int range are
- * accepted and clamped, so callers produce their normal range diagnostic. */
+/* The VM checks exact int64 representability before clamping for its C index. */
 static inline int aot_idx_is_int(double d, int *out) {
-    if (!isfinite(d) || trunc(d) != d) return 0;
-    if (d < (double)INT_MIN || d > (double)INT_MAX) {
-        *out = d < 0.0 ? INT_MIN : INT_MAX;
-        return 1;
-    }
-    int i = (int)d;
-    if ((double)i != d) return 0;
-    *out = i;
+    return vm_index_is_int(d, out);
+}
+static inline int aot_index_number(EigsNum n, int *out) {
+    if (!n.is_int) return aot_idx_is_int(n.value.f64, out);
+    *out = n.value.i64 < INT_MIN ? INT_MIN : n.value.i64 > INT_MAX ? INT_MAX : (int)n.value.i64;
     return 1;
 }
 static long aot_idx_k(double d, int count, int is_list) {
@@ -1370,8 +1399,8 @@ static long aot_idx_ik(long i, int count, int is_list) {
     if (i < 0) i += count;
     if (i < 0 || i >= count) {
         /* (round 97) name the container kind -- see aot_idx_k. */
-        if (is_list) aot_raise_index_range("index", (double)orig, "list length", count);
-        else         aot_raise_index_range("buffer index", (double)orig, "length", count);
+        if (is_list) aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = orig}, "list length", count);
+        else         aot_raise_typed_index_range("buffer index", (EigsNum){.is_int = 1, .value.i64 = orig}, "length", count);
     }
     return i;
 }
@@ -1640,6 +1669,77 @@ static double aot_slice_bound(Value *v, Value *target, int upper) {
     val_decref(v);
     return d;
 }
+static Value *aot_copy_slice(Value *A, int start, int end) {
+    int n = end - start;
+    if (A->type == VAL_LIST) {
+        Value *r = make_list(n > 0 ? n : 1);
+        for (int i = 0; i < n; i++)
+            list_append_slot(r, list_slot(A, start + i));   /* borrows: the new list's own ref */
+        return r;
+    }
+    if (A->type == VAL_STR) {
+        char *buf = (char *)xmalloc((size_t)n + 1);
+        if (n > 0) memcpy(buf, A->data.str + start, (size_t)n);
+        buf[n] = '\0';
+        return make_str_owned(buf);
+    }
+    return aot_make_buffer(n, 0, 0, A->data.buffer.data + start);
+}
+
+/* Keep the source kind through validation so an exact integer is never
+ * rounded for a range message. A null bound gets an integer default. */
+static int aot_read_slice_index(Value *v, int fallback, EigsNum *shown) {
+    if (!v || v->type == VAL_NULL) {
+        *shown = (EigsNum){.is_int = 1, .value.i64 = fallback};
+        return fallback;
+    }
+    if (!val_is_number(v)) {
+        (rt_error)(v->type == VAL_BOOL ? EK_TYPE : EK_VALUE, g_trace_current_line,
+                   "slice bound must be an integer or null, got %s", val_type_name(v->type));
+        return 0;
+    }
+    *shown = eigs_number_arg(v, "slice");
+    if (shown->is_int) {
+        int64_t i = shown->value.i64;
+        if (i >= INT_MIN && i <= INT_MAX) return (int)i;
+        (rt_error)(EK_VALUE, g_trace_current_line, "slice bound %lld is out of range", (long long)i);
+    } else {
+        int i;
+        if (aot_sbound_is_int(shown->value.f64, &i)) return i;
+        (rt_error)(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", shown->value.f64);
+    }
+    return 0;
+}
+
+static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
+    Value *out = NULL;
+    int len = 0, start = 0, end = 0;
+    EigsNum original_lo, original_hi;
+    AotErrorSilence silence = aot_error_silence_begin();
+    if (target->type == VAL_LIST) len = target->data.list.count;
+    else if (target->type == VAL_STR) len = (int)val_str_len(target);
+    else if (target->type == VAL_BUFFER) len = target->data.buffer.count;
+    else (rt_error)(EK_TYPE, g_trace_current_line, "cannot slice %s", val_type_name(target->type));
+    if (!g_has_error) start = aot_read_slice_index(lo, 0, &original_lo);
+    if (!g_has_error) end = aot_read_slice_index(hi, len, &original_hi);
+    if (!g_has_error) {
+        if (start < 0) start += len;
+        if (end < 0) end += len;
+        if (start >= 0 && start <= end && end <= len) {
+            out = aot_copy_slice(target, start, end);
+        } else {
+            char a[32], b[32];
+            aot_number_text(a, sizeof(a), original_lo);
+            aot_number_text(b, sizeof(b), original_hi);
+            (rt_error)(EK_INDEX, g_trace_current_line, "slice %s:%s out of range (length %d)", a, b, len);
+        }
+    }
+    aot_error_silence_end(&silence);
+    val_decref(target); val_decref(lo); val_decref(hi);
+    if (g_has_error) { val_decref(out); aot_error_exit(); }
+    return out;
+}
+
 static Value *aot_slice_any(Value *A, double sa, double ea) {
     if (!A || val_is_number(A) || A->type == VAL_NULL) {
         rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
@@ -1663,20 +1763,7 @@ static Value *aot_slice_any(Value *A, double sa, double ea) {
         aot_raise_slice_range(sa, ea, len);
         return make_null();
     }
-    int n = end - start;
-    if (A->type == VAL_LIST) {
-        Value *r = make_list(n > 0 ? n : 1);
-        for (int i = 0; i < n; i++)
-            list_append_slot(r, list_slot(A, start + i));   /* borrows: the new list's own ref */
-        return r;
-    }
-    if (A->type == VAL_STR) {
-        char *buf = (char *)xmalloc((size_t)n + 1);
-        if (n > 0) memcpy(buf, A->data.str + start, (size_t)n);
-        buf[n] = '\0';
-        return make_str_owned(buf);
-    }
-    return aot_make_buffer(n, 0, 0, A->data.buffer.data + start);
+    return aot_copy_slice(A, start, end);
 }
 static inline double aot_range_poly(Env *g, const char *name, Value *A, double sa, double ea, const char *site) {
     Value *r = aot_call_name(g, name, aot_slice_any(A, sa, ea));
@@ -2419,7 +2506,7 @@ static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
  * (#100 item 5). Consumes v, returns owned. */
 static Value *aot_unary(EigsOperator op, Value *v) {
     AotErrorSilence silence = aot_error_silence_begin();
-    EigsSlot result = eigs_op_unary(op, eigs_container_slot(v));
+    EigsSlot result = eigs_op_unary(op, aot_operator_operand(v));
     aot_error_silence_end(&silence);
     val_decref(v);
     if (g_has_error) { slot_decref(result); aot_error_exit(); }
@@ -2673,12 +2760,13 @@ static int aot_idx_resolve(int *i, int len) { int r = (*i < 0) ? *i + len : *i; 
  * integer, then in range), THEN the value. A bool/str/null value raises
  * "cannot store <type> in a buffer (buffers hold numbers)", but only after
  * the index has passed (ouroboros#266 critic, p3). Borrows val. */
-static void aot_buf_store_val(Value *target, double d, Value *val) {
+static void aot_buf_store_val(Value *target, EigsNum index, Value *val) {
+    double d = index.is_int ? (double)index.value.i64 : index.value.f64;
     int i; double x;
-    if (!aot_idx_is_int(d, &i))
+    if (!aot_index_number(index, &i))
         rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
     else if (!aot_idx_resolve(&i, target->data.buffer.count))
-        aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
+        aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     else if (!aot_num_if(val, &x))
         rt_error(EK_TYPE, g_trace_current_line, "cannot store %s in a buffer (buffers hold numbers)",
                  val ? val_type_name(val->type) : "null");
@@ -2824,7 +2912,7 @@ static inline Value *aot_index_borrow_base_ib(Value *target, long k) {
                          && k >= 0 && k < (long)target->data.list.count, 1))
         return aot_slot_base(list_slot(target, (int)k));
     if (target && target->type == VAL_LIST)
-        aot_raise_index_range("index", (double)k, "list length", target->data.list.count);
+        aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
     return NULL;
@@ -2834,7 +2922,7 @@ static inline Value *aot_index_borrow_ib(Value *target, long k) {
                          && k >= 0 && k < (long)target->data.list.count, 1))
         return aot_slot_borrow(list_slot(target, (int)k));
     if (target && target->type == VAL_LIST)
-        aot_raise_index_range("index", (double)k, "list length", target->data.list.count);
+        aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
     return NULL;
@@ -2870,7 +2958,7 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
-        aot_buf_store_val(target, d, val);
+        aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -2921,32 +3009,32 @@ static Value *aot_index_get(Value *target, Value *idx) {
     Value *result = NULL;
     if (target->type == VAL_LIST && val_is_number(idx)) {
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
-            aot_raise_index_range("index", aot_num_proven(idx), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", eigs_number_arg(idx, "index"), "list length", target->data.list.count);
     } else if (target->type == VAL_DICT && idx->type == VAL_STR) {
         int found;
         EigsSlot v = dict_get_slot(target, idx->data.str, &found);
         if (found) result = slot_to_value(v);
     } else if (target->type == VAL_STR && val_is_number(idx)) {
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
             char b[2] = { target->data.str[i], 0 }; result = make_str(b);
         } else
-            aot_raise_index_range("string index", aot_num_proven(idx), "length", (int)strlen(target->data.str));
+            aot_raise_typed_index_range("string index", eigs_number_arg(idx, "index"), "length", (int)strlen(target->data.str));
     } else if (target->type == VAL_BUFFER && val_is_number(idx)) {
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.buffer.count))
             result = make_float(aot_buffer_read_num(target, i));
         else
-            aot_raise_index_range("buffer index", aot_num_proven(idx), "length", target->data.buffer.count);
+            aot_raise_typed_index_range("buffer index", eigs_number_arg(idx, "index"), "length", target->data.buffer.count);
     } else {
         /* The oracle's final else (vm.c ~2018). Missing here, an unindexable
          * target — `null["k"]` above all, the index-side twin of the #898 dot
@@ -3001,10 +3089,19 @@ static inline int aot_lv_index_fast(EigsSlot *dst, EigsSlot target, double d) {
     return 0;
 }
 
-static inline void aot_lv_index_i(EigsSlot *dst, EigsSlot target, double index) {
+static inline void aot_lv_index_f64(EigsSlot *dst, EigsSlot target, double index) {
     if (aot_lv_index_fast(dst, target, index)) return;
     aot_lv_set(dst, aot_index_get_i(slot_to_value(target), index));
 }
+
+static inline void aot_lv_index_int(EigsSlot *dst, EigsSlot target, int64_t index) {
+    if (index >= 0 && index <= INT_MAX && aot_lv_index_fast(dst, target, (double)index)) return;
+    aot_lv_set(dst, aot_index_get(slot_to_value(target), make_int(index)));
+}
+/* A numeric index in generated C is either a proven integer or a double;
+ * the slow path reports the original kind and digits in its diagnostic. */
+#define aot_lv_index_i(dst, target, index) \
+    _Generic((index), double: aot_lv_index_f64, default: aot_lv_index_int)((dst), (target), (index))
 
 static inline void aot_lv_index_v(EigsSlot *dst, EigsSlot target, Value *index) {
     if (index && val_is_number(index) &&
@@ -3165,7 +3262,7 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
-        aot_buf_store_val(target, d, val);
+        aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -3177,7 +3274,7 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
 static void aot_index_set(Value *target, Value *idx, Value *val) {
     if (target && target->type == VAL_LIST && idx && val_is_number(idx)) {
         int i;
-        if (!aot_idx_is_int(aot_num_proven(idx), &i))
+        if (!aot_index_number(eigs_number_arg(idx, "index"), &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
@@ -3187,11 +3284,11 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
             list_set_owned(target, i, val); val = NULL;
             slot_decref(old);
         } else
-            aot_raise_index_range("index", aot_num_proven(idx), "list length", target->data.list.count);
+            aot_raise_typed_index_range("index", eigs_number_arg(idx, "index"), "list length", target->data.list.count);
     } else if (target && target->type == VAL_DICT && idx && idx->type == VAL_STR) {
         dict_set_owned(target, idx->data.str, val); val = NULL;
     } else if (target && target->type == VAL_BUFFER && idx && val_is_number(idx)) {
-        aot_buf_store_val(target, aot_num_proven(idx), val);
+        aot_buf_store_val(target, eigs_number_arg(idx, "index"), val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
