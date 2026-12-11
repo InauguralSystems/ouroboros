@@ -1,0 +1,6 @@
+sample is 42
+for selector in [1, 1.0, 1.5, 1e999, -1e999, 9007199254740993, true, "1", null]:
+    try:
+        print of (what is sample at selector)
+    catch error:
+        print of [error.kind, error.message]

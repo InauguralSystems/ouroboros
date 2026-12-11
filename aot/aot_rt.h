@@ -2240,9 +2240,30 @@ static Value *aot_prev_val(const char *name) {
     }
     return make_null();
 }
-static Value *aot_query_at_val(int kind, const char *name, int line) {
+static Value *aot_query_at_val(int kind, const char *name, Value *line) {
+    EigsSlot slot = eigs_container_slot(line);
+    int64_t exact;
+    if (!slot_int_value(slot, &exact)) {
+        double fraction;
+        if (!slot_f64_value(slot, &fraction)) {
+            const char *type = line ? val_type_name(line->type) : "null";
+            val_decref(line);
+            rt_error(EK_TYPE, g_trace_current_line, "'at' line must be a number, got %s", type);
+            return make_null();
+        }
+        if (!num_to_i64_exact(fraction, &exact)) {
+            val_decref(line);
+            rt_error(EK_VALUE, g_trace_current_line, "'at' line must be a whole number, got %g", fraction);
+            return make_null();
+        }
+    }
+    val_decref(line);
+    if (exact < INT_MIN || exact > INT_MAX) {
+        rt_error(EK_VALUE, g_trace_current_line, "'at' line %lld is out of range", (long long)exact);
+        return make_null();
+    }
     EigsSlot out;
-    if (trace_query_at(kind, name, line, &out)) {
+    if (trace_query_at(kind, name, (int)exact, &out)) {
         Value *v = slot_to_value(out);
         slot_decref(out);
         return v;

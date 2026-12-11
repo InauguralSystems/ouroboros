@@ -863,7 +863,7 @@ define envc(name) as:
             return module_env of name
     if g_cond_env[name] == 1:
         return "(aot_env_bound(__eigs_l, \"" + name + "\") || !aot_env_bound(__eigs_g, \"" + name + "\") ? __eigs_l : __eigs_g)"
-    if g_envloc[name] == 1:
+    if g_envloc[name] == 1 or (g_genp[name] == 1 and (obs_name of name) == 1):
         return "__eigs_l"
     return "__eigs_g"
 define observed_env(name) as:
@@ -2986,7 +2986,7 @@ define emit_val(node, nm, bt) as:
                 if ik == 6:
                     return "(aot_env_bound(" + (module_env of ie[1]) + ", \"" + mk + "\") ? aot_prev_val(\"" + mk + "\") : aot_undefined_name(\"" + mk + "\"))"
             else:
-                return "aot_query_at_val(" + (str of ik) + ", \"" + mk + "\", (int)(" + (emit_num of [iat, nm, bt, 0]) + "))"
+                return "aot_query_at_val(" + (str of ik) + ", \"" + mk + "\", " + (emit_val of [iat, nm, bt]) + ")"
         if iat == null:
             if ik == 6:
                 if ((G_CUR_FN[0]) == "<module>") and (g_module_names[ie[1]] != 1):
@@ -3058,7 +3058,7 @@ define emit_val(node, nm, bt) as:
         # (round 117) NO bit check here: `what is z at L` on a never-bound
         # name answers null on the VM (measured: c_mod_whatis_nottaken, rc 0),
         # unlike `prev of z`, which dies.
-        return "aot_query_at_val(" + (str of ik) + ", \"" + ie[1] + "\", (int)(" + (emit_num of [iat, nm, bt, 0]) + "))"
+        return "aot_query_at_val(" + (str of ik) + ", \"" + ie[1] + "\", " + (emit_val of [iat, nm, bt]) + ")"
     if t == "ident":
         if (module_public of node[1]) == 1:
             return env_read of node[1]
