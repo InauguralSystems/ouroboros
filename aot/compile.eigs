@@ -4006,6 +4006,12 @@ define emit_slot_condition(node, nm, bt) as:
     # the explicit atom whitelist above, not merely because it is call-free.
     return "({ AotScalarRead _scl = " + left_read + "; AotScalarRead _scr = " + right_read + "; " + neg + "aot_scalar_equal(_scl, _scr, \"" + n[1] + "\"); })"
 
+# An RHS can finish on a different physical line. Mirror the VM's store
+# boundary before tracing an assignment, after all operand evaluation.
+define assignment_restamp() as:
+    local line is str of g_emit_stmt_line[0]
+    return "aot_set_location(aot_current_file, " + line + "); __aot_ln = " + line + "; "
+
 define emit_stmt(node, ind, nm, bt, minits, gf) as:
     local emitted is emit_stmt_inner of [node, ind, nm, bt, minits, gf]
     # Resolve the RHS against the old identity, then allocate the ordinary
@@ -4014,7 +4020,7 @@ define emit_stmt(node, ind, nm, bt, minits, gf) as:
         if g_cur_active_for[node[1]] != 1:
             g_cur_fresh_for[node[1]] is 0
         if (g_genp[node[1]] == 1) and ((traced_name of node[1]) == 1):
-            emitted is emitted + ind + "aot_trace_assign_val(\"" + (c_escape of node[1]) + "\", " + (cn of node[1]) + ");\n"
+            emitted is emitted + ind + (assignment_restamp of null) + "aot_trace_assign_val(\"" + (c_escape of node[1]) + "\", " + (cn of node[1]) + ");\n"
         # A parameter is already on assignment one when the call frame is
         # created. The VM keeps that counter on the parameter's frame slot;
         # the AOT's C parameter has no Env assign_counts entry, so mirror it
@@ -4067,7 +4073,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local fs_rhs is emit_val of [node[2], nm, bt]
             local fs_trace is ""
             if (traced_name of name) == 1:
-                fs_trace is "aot_trace_assign_val(\"" + name + "\", __fv); "
+                fs_trace is (assignment_restamp of null) + "aot_trace_assign_val(\"" + name + "\", __fv); "
             return ind + "{ Value* __fv = " + fs_rhs + "; " + fs_trace + "aot_lv_set(&" + g_cur_for_slot[name] + ", __fv); }\n"
         if (module_public of name) == 1:
             # RHS is complete before the single store. Both the public Env
@@ -4084,7 +4090,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (is_num_expr of [node[2], nm, bt]) == 1:
                 ms is "double __mv = " + (emit_num of [node[2], nm, bt, 0]) + "; "
                 if (traced_name of name) == 1:
-                    ms is ms + "aot_trace_assign(\"" + mk + "\", __mv); "
+                    ms is ms + (assignment_restamp of null) + "aot_trace_assign(\"" + mk + "\", __mv); "
                 if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
                     ms is ms + "aot_observe_num(" + me + ", \"" + mk + "\", __mv);"
                 else:
@@ -4092,7 +4098,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             else:
                 ms is "Value* __mv = " + (emit_val of [node[2], nm, bt]) + "; "
                 if (traced_name of name) == 1:
-                    ms is ms + "aot_trace_assign_val(\"" + mk + "\", __mv); "
+                    ms is ms + (assignment_restamp of null) + "aot_trace_assign_val(\"" + mk + "\", __mv); "
                 if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
                     ms is ms + "aot_observe_val(" + me + ", \"" + mk + "\", __mv);"
                 else:
@@ -4183,7 +4189,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # so aot_observe_num's trace_record_obs stamps THIS entry's
                 # entropy/dH for `where/why/how is x at L`.
                 if (traced_name of name) == 1:
-                    oa is oa + ind + "aot_trace_assign(\"" + name + "\", " + orhs + ");\n"
+                    return ind + "{ double __tv = " + orhs + "; " + (assignment_restamp of null) + "aot_trace_assign(\"" + name + "\", __tv); aot_observe_num(__eigs_g, \"" + name + "\", __tv); }\n"
                 oa is oa + ind + "aot_observe_num(__eigs_g, \"" + name + "\", " + orhs + ");\n"
                 return oa
             local raw is 0
@@ -4230,7 +4236,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # A scoped multi-line binary restores its parent expression
                 # line, not the statement's filing line, so mirror that
                 # separate store boundary before recording history.
-                asn is asn + ind + "aot_set_location(aot_current_file, " + (str of g_emit_stmt_line[0]) + "); __aot_ln = " + (str of g_emit_stmt_line[0]) + "; aot_trace_assign(\"" + name + "\", " + (cn of name) + ");\n"
+                asn is asn + ind + (assignment_restamp of null) + "aot_trace_assign(\"" + name + "\", " + (cn of name) + ");\n"
             return asn
         if (is_num_expr of [node[2], nm, bt]) == 1:
             if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
@@ -4242,14 +4248,14 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # window was short one entry.
                 local o3 is ""
                 if (traced_name of name) == 1:
-                    o3 is o3 + ind + "aot_trace_assign(\"" + name + "\", " + (emit_num of [node[2], nm, bt, 0]) + ");\n"
+                    return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + "aot_trace_assign(\"" + name + "\", __tv); aot_observe_num(__eigs_g, \"" + name + "\", __tv); }\n"
                 o3 is o3 + ind + "aot_observe_num(__eigs_g, \"" + name + "\", " + (emit_num of [node[2], nm, bt, 0]) + ");\n"
                 return o3
             if (traced_name of name) == 1:
                 # traced but UNOBSERVED: the numeric store to a demoted name
                 # still records on the tape (staged through a temp so the RHS
                 # is emitted once)
-                return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; aot_set_location(aot_current_file, " + (str of g_emit_stmt_line[0]) + "); __aot_ln = " + (str of g_emit_stmt_line[0]) + "; aot_trace_assign(\"" + name + "\", __tv); " + (env_write_num of [name, "__tv"]) + " }\n"
+                return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + "aot_trace_assign(\"" + name + "\", __tv); " + (env_write_num of [name, "__tv"]) + " }\n"
             return ind + (env_write_num of [name, (emit_num of [node[2], nm, bt, 0])]) + "\n"
         if (g_lowerloc == 1) and (g_envloc[name] == 1):
             # No traced arm here, ON PURPOSE. One was added and reviewed dead:
@@ -4302,7 +4308,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # walk entropy exactly as the VM does.
             local ova is ""
             if (traced_name of name) == 1:
-                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; aot_trace_assign_val(\"" + name + "\", __ov); aot_observe_val(" + (envc of name) + ", \"" + name + "\", __ov); }\n"
+                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + "aot_trace_assign_val(\"" + name + "\", __ov); aot_observe_val(" + (envc of name) + ", \"" + name + "\", __ov); }\n"
                 return ova
             return ind + "aot_observe_val(" + (envc of name) + ", \"" + name + "\", " + (emit_val of [node[2], nm, bt]) + ");\n"
         local wc is ic_cache of 0
@@ -4318,7 +4324,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # The boxed path had never traced at all; only the numeric path
             # carried aot_trace_assign. A claim that an intersection is closed
             # must name every axis it was closed along.
-            return ind + "{ " + wc[0] + "Value* __tv = " + (emit_val of [node[2], nm, bt]) + "; aot_trace_assign_val(\"" + name + "\", __tv); aot_set_ic(" + (envc of name) + ", \"" + name + "\", " + wc[1] + ", __tv); }\n"
+            return ind + "{ " + wc[0] + "Value* __tv = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + "aot_trace_assign_val(\"" + name + "\", __tv); aot_set_ic(" + (envc of name) + ", \"" + name + "\", " + wc[1] + ", __tv); }\n"
         return ind + "{ " + wc[0] + "aot_set_ic(" + (envc of name) + ", \"" + name + "\", " + wc[1] + ", " + (emit_val of [node[2], nm, bt]) + "); }\n"
     if t == "index_assign":
         if (len of node) >= 5:
