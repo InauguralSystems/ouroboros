@@ -4042,11 +4042,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local me is "__modenv_" + (cn of node[1])
         local mh is "__modcached_" + (cn of node[1])
         local mk is "__modkey_" + (cn of node[1])
-        return ind + "{ char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\"); } if (!" + mh + ") {\n"
+        return ind + "{ char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n"
     if t == "_module_pause":
         return ind + "}\n"
     if t == "_module_resume":
-        return ind + "if (!__modcached_" + (cn of node[1]) + ") {\n"
+        return ind + "if (!__modcached_" + (cn of node[1]) + ") { " + (module_init_frame of node[1]) + "\n"
     if t == "_module_end":
         local me is "__modenv_" + (cn of node[1])
         return ind + "aot_set(__eigs_g, \"__moddict_" + node[1] + "\", aot_module_publish(&" + me + ", __modkey_" + (cn of node[1]) + ")); aot_set(__eigs_g, \"__modhold_" + node[1] + "\", make_null()); } }\n"
@@ -11023,7 +11023,10 @@ define emit_function(fn, finfo, gnm, gbt) as:
             tailret is tailret + "    aot_tframe_leave(_tmark);\n    return NULL;\n"
         else:
             tailret is tailret + "    return NULL;\n"
-    local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (aot_frame_enter(\"" + (c_escape of name) + "\"), 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
+    local frame is "aot_frame_enter(\"" + (c_escape of name) + "\")"
+    if G_MODULE_OWNERS[name] != null:
+        frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
+    local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (" + frame + ", 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
     g_observed is _save_obs
     g_traced is _save_tr
     g_obs_traced is _save_otr
@@ -14141,6 +14144,7 @@ g_module_live is {}
 # Alpha-renamed params/loop/catch bindings and private names are absent.
 G_MODULE_ENVS is {}
 G_MODULE_IMPLS is {}
+G_MODULE_OWNERS is {}
 # Import handles and their top-level aliases can change type too. This is a
 # may-namespace census, never a module-identity shortcut for a syntactic dot.
 G_NAMESPACE_VALUES is {}
@@ -14162,6 +14166,9 @@ define module_namespace_aliases(stmts) as:
                         G_NAMESPACE_VALUES[names[mi]] is 1
                         changed is 1
     return 0
+define module_init_frame(name) as:
+    return "int __mf __attribute__((cleanup(aot_frame_leave))) = (aot_enter_scope(\"<module>\", __modenv_" + (cn of name) + "), 0); (void)__mf;"
+
 define module_key(name) as:
     if g_module_live[name] != null:
         return (g_module_live[name])[1]
@@ -14769,6 +14776,7 @@ define rename_ast(node, ren, shadow) as:
         # collision with the program. Alpha-renaming a bound name together with
         # its in-scope references is always semantics-preserving, and doing it
         # uniformly means no name of the module's can reach the program at all.
+        G_MODULE_OWNERS[fn2] is ren["@module"]
         local sh3 is copy_map of shadow
         local decls is {}
         module_function_locals of [node[3], decls]
@@ -14941,9 +14949,12 @@ define splice_module(mname, base, depth, out) as:
             for ri in range of (len of rk):
                 ren[(rk[ri])] is mname + "__" + (rk[ri])
             G_MODULE_ENVS[mname] is mpath
+            # Code run by eval/bytecode reads source names from the namespace,
+            # including private bindings omitted from its public projection.
+            local dynamic_scope is (mentions_ident of [mast, "eval"]) or (mentions_ident of [mast, "vm_run_bytecode"])
             for ri in range of (len of rtop):
                 local rtn is rtop[ri]
-                if (substr of [rtn, 0, 1]) != "_":
+                if dynamic_scope or ((substr of [rtn, 0, 1]) != "_"):
                     g_module_live[(ren[rtn])] is [mname, rtn]
             append of [out, ["_module_begin", mname, mpath]]
             # Mark BEFORE recursing so an import cycle terminates.
@@ -15001,6 +15012,7 @@ define splice_module(mname, base, depth, out) as:
                         local impl_name is mname + "__fnimpl__" + source_name
                         ru[1] is impl_name
                         G_MODULE_IMPLS[impl_name] is [mname, source_name]
+                        G_MODULE_OWNERS[impl_name] is mname
                         append of [out, renamed]
                         # The wrapper binding EXECUTES at the original define.
                         local bind is ["assign", public_name, ["ident", impl_name]]

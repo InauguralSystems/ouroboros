@@ -104,14 +104,15 @@ static inline double aot_slot_num_proven(EigsSlot s) {
  * standard guarantees only for volatile ones. */
 enum { AOT_TRY_MAX = 64 };
 enum { AOT_FRAMES_MAX = 4096 };
-typedef struct AotErrorFrame { const char *name; const char *file; int line; } AotErrorFrame;
+typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
 static AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
 static int aot_error_frame_n = 0;
 static const char *aot_current_file = "<embed>";
-static void aot_frame_enter(const char *name) {
+static void aot_enter_scope(const char *name, Env *module) {
     if (aot_error_frame_n < AOT_FRAMES_MAX)
-        aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line};
+        aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
 }
+static void aot_frame_enter(const char *name) { aot_enter_scope(name, NULL); }
 static void aot_frame_leave(int *unused) { (void)unused; if (aot_error_frame_n > 0) aot_error_frame_n--; }
 static void aot_set_location(const char *file, int line) {
     aot_current_file = file;
@@ -143,6 +144,7 @@ static void aot_set_location(const char *file, int line) {
 })
 static jmp_buf *aot_try_bufs[AOT_TRY_MAX];
 static int aot_try_frame_n[AOT_TRY_MAX];
+static Env *aot_try_call_env[AOT_TRY_MAX];
 static int aot_try_unobs_depth[AOT_TRY_MAX];
 static int aot_try_n = 0;
 /* Only loop-created boxed storage and saved binder references are registered.
@@ -200,6 +202,7 @@ static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
 static void aot_try_push(jmp_buf *b) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
+    aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
     aot_try_bufs[aot_try_n++] = b;
 }
@@ -269,6 +272,7 @@ static void aot_error_exit(void) {
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
         aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
+        g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
         g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
         longjmp(*aot_try_bufs[aot_try_n - 1], 1);
     }
@@ -3950,6 +3954,13 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
     Env *called_closure = aot_closure_for(fn);
     if (called_closure) aot_active_closure = called_closure;
     if (fn->data.builtin == builtin_sandbox_run || fn->data.builtin == builtin_vm_run_bytecode || fn->data.builtin == builtin_eval) {
+        Env *saved_call_env = g_builtin_call_env;
+        Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
+        Env *caller_env = module ? module : g_global_env;
+        /* A compiled callback may be inside a VM builtin's synthetic catch
+         * frame. In that case the VM defers all reporting to the native
+         * boundary, even when the native program has no catch. */
+        int native_reports = vm_error_has_handler();
         int pushed = 0;
         /* The per-state VM is created by the first vm_execute (vm_init); a
          * program whose FIRST VM entry is this call has eigs_current->vm ==
@@ -3980,8 +3991,8 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
             aot_host_lines[0] = g_trace_current_line;
             hf->chunk = &aot_host_chunk;
             hf->ip = aot_host_code + 1;
-            hf->env = g_global_env;
-            hf->fn_env = g_global_env;
+            hf->env = caller_env;
+            hf->fn_env = caller_env;
             hf->bp = g_vm.sp;
             /* The runtime now decides whether a user throw is caught by
              * inspecting frame try_count (not the aggregate g_try_depth).
@@ -3998,7 +4009,9 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
          * (g_vm.current_line, kept fresh by the host's OP_LINE); the AOT's
          * stamp is that line, so hand it to the VM before the run */
         if (eigs_current && eigs_current->vm) g_vm.current_line = g_trace_current_line;
+        g_builtin_call_env = caller_env;
         Value *res = AOT_FOREIGN(AOT_GATED_VM(fn->data.builtin, arg));
+        g_builtin_call_env = saved_call_env;
         if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &aot_host_chunk) {
             g_vm.frame_count--;
             srcbuf_decref(aot_host_chunk.src);
@@ -4012,7 +4025,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
              * `try` catches it, rc 0); uncaught it prints and exits 1. The
              * report was already printed by the child's dispatch loop when
              * no handler was active (g_try_depth mirrored aot_try_n). */
-            if (aot_try_n > 0) { if (res) val_decref(res); aot_error_exit(); }
+            if (aot_try_n > 0 || native_reports) { if (res) val_decref(res); aot_error_exit(); }
             if (g_error_print_pending) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
             exit(1);
         }

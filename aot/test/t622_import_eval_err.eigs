@@ -1,0 +1,5 @@
+importer_only is 17
+import _module_eval
+print of _module_eval.from_initializer
+print of (_module_eval.from_function of "own_value + _private_value")
+print of (_module_eval.from_function of "importer_only")
