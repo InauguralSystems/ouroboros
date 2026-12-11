@@ -2615,6 +2615,20 @@ define emit_num(node, nm, bt, raw) as:
         return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": numeric operand\"") + ")"
     throw of ("AOT: emit_num on non-numeric node " + t)
 
+# C does not order function arguments. Bind operands in source order, including
+# call-free expressions whose checked arithmetic or reads can raise. Protect an
+# owned left operand while a nonliteral RHS runs; the operator takes it after.
+define ordered_operands(left, ltype, right, rtype, owns_left, rhs, use) as:
+    local s is "({ " + ltype + " _sql = " + left + "; "
+    local kind is (unwrap of rhs)[0]
+    local protect is owns_left and kind != "num" and kind != "str" and kind != "bool" and kind != "null"
+    if protect:
+        s is s + "AotForOwned _lhs_owner; aot_for_owned_begin(&_lhs_owner, NULL, _sql); "
+    s is s + rtype + " _sqr = " + right + "; "
+    if protect:
+        s is s + "_lhs_owner.saved = NULL; aot_for_owned_end(&_lhs_owner); "
+    return s + use + "; })"
+
 define emit_val(node, nm, bt) as:
     local binding_node is unwrap of node
     if binding_node[0] == "ident":
@@ -2904,19 +2918,14 @@ define emit_val(node, nm, bt) as:
         local cn2 is emit_cmp_n of [node, nm, bt, 0]
         if cn2 != "":
             return cn2
-        # (round 89) sequence when either operand can CALL -- string
-        # concat and f-string chains evaluated right-to-left under this
-        # gcc where the VM pushes left-to-right (VM 12, AOT 21).
-        if (vbline != 0) or ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1):
-            local vop is (binfn of bop) + "(_sql, _sqr)"
-            local vpre is ""
-            if vbline != 0:
-                local _vbrhs is unwrap of node[3]
-                if (_vbrhs[0] != "binop") and (_vbrhs[0] != "call"):
-                    vpre is "aot_set_location(aot_current_file, " + (str of node[5]) + "); __aot_ln = " + (str of node[5]) + "; "
-                vop is "AOT_BINARY_LINE(" + (str of vbline) + ", " + (str of node[5]) + ", " + vop + ")"
-            return "({ Value* _sql = " + (emit_val of [node[2], nm, bt]) + "; Value* _sqr = " + (emit_val of [node[3], nm, bt]) + "; " + vpre + vop + "; })"
-        return (binfn of bop) + "(" + (emit_val of [node[2], nm, bt]) + ", " + (emit_val of [node[3], nm, bt]) + ")"
+        local vop is (binfn of bop) + "(_sql, _sqr)"
+        local vpre is ""
+        if vbline != 0:
+            local _vbrhs is unwrap of node[3]
+            if (_vbrhs[0] != "binop") and (_vbrhs[0] != "call"):
+                vpre is "aot_set_location(aot_current_file, " + (str of node[5]) + "); __aot_ln = " + (str of node[5]) + "; "
+            vop is "AOT_BINARY_LINE(" + (str of vbline) + ", " + (str of node[5]) + ", " + vop + ")"
+        return ordered_operands of [(emit_val of [node[2], nm, bt]), "Value*", (emit_val of [node[3], nm, bt]), "Value*", 1, node[3], vpre + vop]
     if t == "call":
         local callee is unwrap of node[1]
         if (callee[0] == "ident") and (g_cur_for_slot[callee[1]] != null):
@@ -3353,12 +3362,12 @@ define emit_cmp_n(node, nm, bt, want_bool) as:
         fn is CMPN_L[n[1]]
         boxed is emit_val of [n[3], nm, bt]
         num is emit_num of [n[2], nm, bt, 0]
+    local btype is "Value*"
+    local owns_box is 1
     if want_bool == 1:
-        # condition position: if the boxed side is a field of a C variable,
-        # borrow it and do no refcount work at all.
-        # (#1665 arm D) a field read borrows its SLOT: a numeric field is an
-        # immediate and compares with no box (emit_val_borrow's dot arm is
-        # emit_borrow_dot, so this is the same applicability).
+        # A borrowed field or slot can live across a call-free sibling, but
+        # evaluating that sibling may still raise. Stage its read in order.
+        fn is fn + "_t"
         local bslot is ""
         if rnum == 1:
             if (expr_has_call of n[3]) == 0:
@@ -3367,40 +3376,29 @@ define emit_cmp_n(node, nm, bt, want_bool) as:
             if (expr_has_call of n[2]) == 0:
                 bslot is emit_borrow_dot_slot of [n[3], nm, bt]
         if bslot != "":
+            btype is "EigsSlot"
+            owns_box is 0
+            boxed is bslot
             if rnum == 1:
-                return CMPNBS_R[n[1]] + "(" + bslot + ", " + num + ")"
-            return CMPNBS_L[n[1]] + "(" + bslot + ", " + num + ")"
-        local bexpr is ""
-        if rnum == 1:
-            bexpr is emit_val_borrow_v of [n[2], nm, bt, n[3]]
-        else:
-            bexpr is emit_val_borrow_v of [n[3], nm, bt, n[2]]
-        if bexpr != "":
-            local bfn is ""
-            if rnum == 1:
-                bfn is CMPNB_R[n[1]]
+                fn is CMPNBS_R[n[1]]
             else:
-                bfn is CMPNB_L[n[1]]
-            # borrow only exists when the sibling cannot call, so bare
-            # arguments are order-safe here.
-            return bfn + "(" + bexpr + ", " + num + ")"
-        # (round 90) SEQUENCE under call-hazard, in SOURCE order: this fast
-        # path's early return sat ABOVE the round-89 binop guard, so
-        # `(f of 1) == (g of 1)` with one numeric side ran g-then-f under
-        # this gcc (VM c=12, AOT c=3, both rc 0). The helper's operand
-        # slots are (boxed, num) regardless of which was LEFT in source,
-        # so the temps hoist in source order and the call uses the temps.
-        if ((has_call_node of n[2]) == 1) or ((has_call_node of n[3]) == 1) or ((has_checked_num_read of [n[2], nm, bt]) == 1) or ((has_checked_num_read of [n[3], nm, bt]) == 1):
+                fn is CMPNBS_L[n[1]]
+        else:
+            local borrowed is ""
             if rnum == 1:
-                return "({ Value* _sqcb = " + boxed + "; double _sqcn = " + num + "; " + fn + "_t(_sqcb, _sqcn); })"
-            return "({ double _sqcn = " + num + "; Value* _sqcb = " + boxed + "; " + fn + "_t(_sqcb, _sqcn); })"
-        return fn + "_t(" + boxed + ", " + num + ")"
-    # (round 90) same sequencing for the value-position form.
-    if ((has_call_node of n[2]) == 1) or ((has_call_node of n[3]) == 1) or ((has_checked_num_read of [n[2], nm, bt]) == 1) or ((has_checked_num_read of [n[3], nm, bt]) == 1):
-        if rnum == 1:
-            return "({ Value* _sqcb = " + boxed + "; double _sqcn = " + num + "; " + fn + "(_sqcb, _sqcn); })"
-        return "({ double _sqcn = " + num + "; Value* _sqcb = " + boxed + "; " + fn + "(_sqcb, _sqcn); })"
-    return fn + "(" + boxed + ", " + num + ")"
+                borrowed is emit_val_borrow_v of [n[2], nm, bt, n[3]]
+            else:
+                borrowed is emit_val_borrow_v of [n[3], nm, bt, n[2]]
+            if borrowed != "":
+                owns_box is 0
+                boxed is borrowed
+                if rnum == 1:
+                    fn is CMPNB_R[n[1]]
+                else:
+                    fn is CMPNB_L[n[1]]
+    if rnum == 1:
+        return ordered_operands of [boxed, btype, num, "double", owns_box, n[3], fn + "(_sql, _sqr)"]
+    return ordered_operands of [num, "double", boxed, btype, 0, n[3], fn + "(_sqr, _sql)"]
 
 # Does this expression contain a CALL? A borrowed container is only safe while
 # nothing can replace the slot holding it, and a call is the only thing in an
@@ -3498,11 +3496,9 @@ define emit_bool_c(node, nm, bt) as:
         local l is emit_num of [n[2], nm, bt, 0]
         local r is emit_num of [n[3], nm, bt, 0]
         if ((has_checked_num_read of [n[2], nm, bt]) == 1) or ((has_checked_num_read of [n[3], nm, bt]) == 1):
-            return "aot_truthy(({ Value* _sqvl = " + (emit_val of [n[2], nm, bt]) + "; Value* _sqvr = " + (emit_val of [n[3], nm, bt]) + "; " + (binfn of n[1]) + "(_sqvl, _sqvr); }))"
-        # (round 89/#280) VM order under a call or checked-read hazard.
-        if ((has_call_node of n[2]) == 1) or ((has_call_node of n[3]) == 1) or ((has_checked_num_read of [n[2], nm, bt]) == 1) or ((has_checked_num_read of [n[3], nm, bt]) == 1):
-            return "({ double _sqbl = " + l + "; double _sqbr = " + r + "; (_sqbl " + n[1] + " _sqbr); })"
-        return "(" + l + " " + n[1] + " " + r + ")"
+            local cmp is (binfn of n[1]) + "(_sql, _sqr)"
+            return "aot_truthy(" + (ordered_operands of [(emit_val of [n[2], nm, bt]), "Value*", (emit_val of [n[3], nm, bt]), "Value*", 1, n[3], cmp]) + ")"
+        return ordered_operands of [l, "double", r, "double", 0, n[3], "_sql " + n[1] + " _sqr"]
     return ""
 
 define emit_cond(node, nm, bt) as:

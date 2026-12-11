@@ -158,10 +158,9 @@ static _Thread_local int aot_try_frame_n[AOT_TRY_MAX];
 static _Thread_local Env *aot_try_call_env[AOT_TRY_MAX];
 static _Thread_local int aot_try_unobs_depth[AOT_TRY_MAX];
 static _Thread_local int aot_try_n = 0;
-/* Only loop-created boxed storage and saved binder references are registered.
- * Ordinary expression temporaries keep their existing exception contract.
- * Dispose before longjmp, while the registered stack slots are still live;
- * dropping a snapshot never restores its old value on a caught exit. */
+/* Stack records own boxed references that span a potentially raising step,
+ * including loop binders and the left operand of a binary operation.
+ * Dispose before longjmp, while the registered stack slots are still live. */
 typedef struct AotForOwned {
     struct AotForOwned *prev;
     int handler_depth;

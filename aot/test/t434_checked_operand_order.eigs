@@ -6,3 +6,28 @@ catch e:
     print of e.kind
     print of e.message
     print of e.line
+
+# Arithmetic guards can raise before the enclosing operation is reached.
+# Exercise both relative orders and comparison in value and branch positions.
+try:
+    print of ((7 // 0) + (9223372036854775807 + 1))
+catch e:
+    print of e.message
+try:
+    print of ((9223372036854775807 + 1) + (7 // 0))
+catch e:
+    print of e.message
+try:
+    print of ((7 // 0) < (9223372036854775807 + 1))
+catch e:
+    print of e.message
+try:
+    if (7 // 0) < (9223372036854775807 + 1):
+        print of "unreachable"
+catch e:
+    print of e.message
+# A completed container operand is released if the right side raises.
+try:
+    unused is ([1, 2, 3] + (7 // 0))
+catch e:
+    print of e.message
