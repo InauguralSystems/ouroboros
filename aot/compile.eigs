@@ -65,6 +65,8 @@ g_scalbound is {}
 # measured ~2x lever for matmul-style index-heavy loops). Set per function /
 # module body (like g_bufbound) by infer_int.
 g_int is {}
+# Names with a source-level int64 storage proof for this function or main.
+g_native_int is {}
 # (round 74) per-name reachable-value bounds for int-classified names;
 # int_expr_bound's composition budget reads it (null = assume 2^31, the
 # stated residual for index-forced params).
@@ -1300,7 +1302,7 @@ define is_num_expr(node, nm, bt) as:
             return 1
         return 0
     if n[0] == "ident":
-        if ((module_public of n[1]) != 1) and (nm[n[1]] == 1):
+        if ((module_public of n[1]) != 1) and (nm[n[1]] == 1) and g_native_int[n[1]] != 1:
             return 1
     return 0
 
@@ -1349,6 +1351,8 @@ define int_expr_bound(node) as:
             return 0 - n[1]
         return n[1]
     if t == "ident":
+        if g_native_int[n[1]] == 1:
+            return null
         if g_int[n[1]] == 1:
             local ib is g_int_bound[(n[1])]
             if ib == null:
@@ -1572,6 +1576,8 @@ define is_counter(v, rhss) as:
     # (round 74) returns the reachable-value BOUND itself (null = not a
     # counter) so int_expr_bound can budget compositions precisely --
     # 2999999999 squared fits a long where 3e9-bound squared would not.
+    if cmaxstep >= 30 or cmaxbase >= 3000000000:
+        return null
     local cbound is cmaxbase + (cmaxstep * 100000000)
     if cbound >= 3000000000:
         return null
@@ -2411,6 +2417,53 @@ define c_int_literal(v) as:
         return "INT64_MIN"
     return "INT64_C(" + (str of v) + ")"
 
+# An all-int subtree can stay in native C registers. Stage both operands:
+# either may overflow, and the VM evaluates the left operand first.
+define emit_native_int(node) as:
+    local n is unwrap of node
+    if n[0] == "num" and (num_type of n[1]) == "int":
+        return c_int_literal of n[1]
+    if n[0] == "ident" and g_native_int[n[1]] == 1:
+        return cn of n[1]
+    if n[0] == "unary" and n[1] == "-":
+        local x is emit_native_int of n[2]
+        if x != "":
+            return "aot_i64_neg(" + x + ")"
+    if n[0] == "binop":
+        if (len of n) >= 6 and (n[4] != n[5] or n[5] != g_emit_stmt_line[0]):
+            return ""
+        local op is n[1]
+        if op == "+" or op == "-" or op == "*":
+            local a is emit_native_int of n[2]
+            if a != "":
+                local b is emit_native_int of n[3]
+                if b != "":
+                    local helper is {"+": "aot_i64_add", "-": "aot_i64_sub", "*": "aot_i64_mul"}
+                    return "({ int64_t _ia = " + a + "; int64_t _ib = " + b + "; " + helper[op] + "(_ia, _ib); })"
+    return ""
+
+# Admit integer induction variables initialized by an unconditional literal
+# store and updated exclusively by an integer step. Exclude other binding
+# forms and cross-function or observed names, whose storage is shared.
+define native_counters(stmts, assigned, exclude, nm) as:
+    local native is {}
+    if g_observed == 1 or g_traced == 1 or (has_try of stmts) == 1:
+        return native
+    local binders is {}
+    collect_for_binders of [stmts, binders]
+    local seen is {}
+    for row in stmts:
+        local st is unwrap of row
+        if st[0] == "assign":
+            local v is st[1]
+            local initial is unwrap of st[2]
+            if initial[0] == "num" and (num_type of initial[1]) == "int" and seen[v] != 1 and exclude[v] != 1 and binders[v] != 1 and (module_public of v) != 1:
+                if assigned[v] != null and (is_counter of [v, assigned[v]]) != null:
+                    native[v] is 1
+                    nm[v] is 1
+        collect_idents_all of [row, seen]
+    return native
+
 define emit_num(node, nm, bt, raw) as:
     local t is node[0]
     # #1637: a certain bool in a numeric position (an index, a bound, an
@@ -2436,6 +2489,9 @@ define emit_num(node, nm, bt, raw) as:
     local osite is G_NUM_SITE[0]
     if (t != "ident") and (t != "_line"):
         G_NUM_SITE[0] is null
+    local native is emit_native_int of node
+    if native != "":
+        return "((double)(" + native + "))"
     if t == "binop" or t == "unary" or t == "call":
         return "aot_num_ck(" + (emit_val of [node, nm, bt]) + ")"
     if t == "ident":
@@ -2878,8 +2934,9 @@ define emit_val(node, nm, bt) as:
         local _bv is emit_bool_c of [node, nm, bt]
         if _bv != "":
             return "make_bool(" + _bv + ")"
-    if _vn[0] == "num" and (num_type of _vn[1]) == "int":
-        return "make_int(" + (c_int_literal of _vn[1]) + ")"
+    local native is emit_native_int of node
+    if native != "":
+        return "make_int(" + native + ")"
     if (is_num_expr of [node, nm, bt]) == 1:
         return "make_float(" + (emit_num of [node, nm, bt, 0]) + ")"
     local t is node[0]
@@ -3688,6 +3745,11 @@ define emit_bool_c(node, nm, bt) as:
     if t == "binop":
         if CMP_OPS[n[1]] != 1:
             return ""
+        local ia is emit_native_int of n[2]
+        if ia != "":
+            local ib is emit_native_int of n[3]
+            if ib != "":
+                return "({ int64_t _il = " + ia + "; int64_t _ir = " + ib + "; _il " + n[1] + " _ir; })"
         if ((is_num_expr of [n[2], nm, bt]) == 0) or ((is_num_expr of [n[3], nm, bt]) == 0):
             return ""
         local l is emit_num of [n[2], nm, bt, 0]
@@ -4119,6 +4181,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (rcallee[0] == "ident") and (g_funcs[rcallee[1]] != null):
                 return ind + (bt_rebind of [name, (emit_call_num of [node[2], nm, bt])]) + bobs
             return ind + (bt_rebind of [name, (emit_val of [node[2], nm, bt])]) + bobs
+        if g_native_int[name] == 1:
+            local nv is emit_native_int of node[2]
+            if nv == "":
+                nv is "aot_unbox_i64_owned(" + (emit_val of [node[2], nm, bt]) + ")"
+            return ind + (cn of name) + " = " + nv + ";\n"
         if nm[name] == 1:
             # #1637: a C-numeric name (a parameter whose body uses it as a
             # number) rebound to a CERTAIN bool. The VM stores the bool; a C
@@ -10004,6 +10071,7 @@ define genp_rebound_in(node, name) as:
     return 0
 
 define emit_function(fn, finfo, gnm, gbt) as:
+    g_native_int is {}
     local name is fn[1]
     G_CUR_FN[0] is module_fn_name of name
     G_DBR_EMIT[0] is {}
@@ -10409,6 +10477,12 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_btmap is fbt
     if g_observed == 0:
         g_int is infer_int of [body, params, fnm, fbt]
+    local excluded is copy_map of g_module_names
+    for p in params:
+        excluded[p] is 1
+    g_native_int is native_counters of [body, ba, excluded, fnm]
+    for v in keys of g_native_int:
+        g_int[v] is 1
     g_int is module_unclassify of g_int
     # Numeric module-shadow `local` validation (#109). Runs after inference
     # so it can consult lnm (every assignment to the shadow must stay
@@ -10854,7 +10928,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             elif fbt[v] == 1:
                 decls is decls + "    Value* " + (cn of v) + " = NULL;\n"
             elif g_int[v] == 1:
-                decls is decls + "    long " + (cn of v) + " = 0;\n"
+                decls is decls + "    int64_t " + (cn of v) + " = 0;\n"
             else:
                 decls is decls + "    double " + (cn of v) + " = 0;\n"
     # (round 154) the VM's frame cap: enter/leave bracket every compiled
@@ -12525,6 +12599,7 @@ define emit_borrow_arg(node, nm, bt, siblings) as:
     return ""
 
 define emit_program(ast) as:
+    g_native_int is {}
     module_namespace_aliases of ast[1]
     local stmts is ast
     if ast[0] == "block":
@@ -13508,6 +13583,12 @@ define emit_program(ast) as:
                     if (is_counter of [_iv, _ias[_iv]]) == null:
                         g_int[_iv] is 0
                         g_int_bound[_iv] is null
+    local excluded is copy_map of g_fn_rebinds
+    for fn in funcs:
+        collect_idents_all of [fn[3], excluded]
+    g_native_int is native_counters of [rest, collect_assigns of [rest, {}], excluded, nm]
+    for v in keys of g_native_int:
+        g_int[v] is 1
     # tensor layer for the module body (functions set their own scope above).
     g_dict is {}
     g_genp is {}
@@ -13594,7 +13675,7 @@ define emit_program(ast) as:
             # writes its C block-local, which carries its own bit = 1), so a
             # post-loop read dies "undefined variable" like the VM.
             if g_int[names[i]] == 1:
-                gdecls is gdecls + "static long " + (cn of names[i]) + " = 0;\n"
+                gdecls is gdecls + "static int64_t " + (cn of names[i]) + " = 0;\n"
             else:
                 gdecls is gdecls + "static double " + (cn of names[i]) + " = 0;\n"
             if g_bound_bit[names[i]] == 1:

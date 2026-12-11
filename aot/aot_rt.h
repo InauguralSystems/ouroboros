@@ -30,6 +30,13 @@ static void __attribute__((noinline, cold, noreturn)) aot_unproven_number(const 
     fprintf(stderr, "AOT internal error: %s read as a number holds type %d\n", what, type);
     exit(1);
 }
+static inline int64_t aot_unbox_i64_owned(Value *v) {
+    if (!v || v->type != VAL_INT)
+        aot_unproven_number("an int64 assignment", v ? (int)v->type : -1);
+    int64_t value = VAL_I64_RAW(v);
+    val_decref(v);
+    return value;
+}
 static inline int aot_num_if(const Value *v, double *out) {
     if (v && v->type == VAL_FLOAT) { *out = VAL_F64_RAW(v); return 1; }
     if (v && v->type == VAL_INT) { *out = (double)VAL_I64_RAW(v); return 1; }
@@ -1024,6 +1031,29 @@ static inline EigsSlot aot_operator_operand(Value *v) {
     if (v && v->type == VAL_BUILTIN && eigs_native_fn_name(v->data.builtin))
         return slot_from_heap(&fn_kind);
     return eigs_container_slot(v);
+}
+
+/* Native int64 locals use the VM's checked arithmetic. The fast path
+ * has no boxing or reference-count traffic. Overflow unwinds exactly like
+ * the boxed operator, including a catch in generated code. */
+#define AOT_I64_BIN(name, operation, symbol)                                 \
+    static inline int64_t name(int64_t a, int64_t b) {                       \
+        int64_t result;                                                      \
+        if (!operation(a, b, &result)) return result;                         \
+        rt_error(EK_VALUE, g_trace_current_line, "integer overflow in '" symbol "'"); \
+        return 0;                                                            \
+    }
+AOT_I64_BIN(aot_i64_add, __builtin_add_overflow, "+")
+AOT_I64_BIN(aot_i64_sub, __builtin_sub_overflow, "-")
+AOT_I64_BIN(aot_i64_mul, __builtin_mul_overflow, "*")
+#undef AOT_I64_BIN
+
+static inline int64_t aot_i64_neg(int64_t x) {
+    if (x == INT64_MIN) {
+        rt_error(EK_VALUE, g_trace_current_line, "integer overflow in unary '-'");
+        return 0;
+    }
+    return -x;
 }
 
 /* Generated operators adopt their arguments. The runtime borrows operands
