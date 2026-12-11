@@ -10678,6 +10678,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
                     dkind is "observed-env"
                 elif g_int[params[k]] == 1:
                     dkind is "long"
+            if (dpk == "gen") and ((obs_name of (params[k])) == 1):
+                dkind is "observed-env"
             dump_rec of [name, "param", params[k], dkind, dl[params[k]]]
         for k in range of (len of banames):
             local dv is banames[k]
@@ -10705,6 +10707,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
                         lkind is "observed-env"
                     elif g_int[dv] == 1:
                         lkind is "long"
+                if (lkind == "boxed-env") and (((obs_name of dv) == 1) or (g_outward_obs[dv] == 1)):
+                    lkind is "observed-env"
                 dump_rec of [name, "local", dv, lkind, dl[dv]]
         local dfvn is keys of dfv
         for k in range of (len of dfvn):
@@ -13664,6 +13668,8 @@ define emit_program(ast) as:
                     mkind is "observed-env"
                 elif g_int[mv] == 1:
                     mkind is "long"
+            if (mkind == "boxed-env") and ((obs_name of mv) == 1):
+                mkind is "observed-env"
             dump_rec of ["module", "global", mv, mkind, mdl[mv]]
         local mdfvn is keys of mdfv
         for k in range of (len of mdfvn):

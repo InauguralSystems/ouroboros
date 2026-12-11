@@ -19,13 +19,15 @@
 #                              naming it, and MUST declare `<ctype> eig_<name>`
 #                              (so a dump that says double while the emitter
 #                              writes long is red too);
+#   kind `boxed-env`        -> gen.c must use an ordinary named store and no
+#                              observer store for that binding;
 #   kind `observed-env`     -> gen.c MUST contain at least one observer storage
 #                              call naming it.
 # The observer storage class is exactly: aot_observe_num, aot_observe_val,
 # aot_obs_reset_name, and the aot_get_*named* readers.
 #
 # WHAT IT DOES NOT CHECK (residual, stated so nobody reads more into a green):
-#   - The other kinds. `boxed-env`, `boxed-shadow`, `boxed-env-for`, `buffer`,
+#   - The other kinds. `boxed-shadow`, `boxed-env-for`, `buffer`,
 #     `tensor` and `gen` records are counted and skipped: this gate is about the
 #     observed/unobserved split #126 moved, not about the whole taxonomy.
 #   - The `scope`, `role` and first-assignment `line` fields. Only `name` and
@@ -108,7 +110,7 @@ for nm, ks in kinds.items():
 def observed_calls(nm):
     return re.findall(OBS + r'\(\s*[A-Za-z_][A-Za-z0-9_]*\s*,\s*"' + re.escape(nm) + r'"', gen)
 
-n_plain = n_obs = n_skip = 0
+n_plain = n_obs = n_boxed = n_skip = 0
 for scope, role, nm, kind in rows:
     if kind in CTYPE:
         n_plain += 1
@@ -119,9 +121,17 @@ for scope, role, nm, kind in rows:
         if not re.search(r'\b' + CTYPE[kind] + r'\s+eig_' + re.escape(nm) + r'\b', gen):
             bad.append("%s %s '%s' is reported %s but gen.c declares no `%s eig_%s`"
                        % (scope, role, nm, kind, CTYPE[kind], nm))
-    elif kind == 'observed-env':
+    elif kind in ('observed-env', 'boxed-env'):
+        # Both kinds can be read by a named lookup; their stores distinguish them.
+        obs_store = re.search(r'\baot_observe_(?:num|val)\([^,]+,\s*"' + re.escape(nm) + r'"', gen)
+        if kind == 'boxed-env':
+            n_boxed += 1
+            ordinary_store = re.search(r'\baot_set_(?:num_)?ic\([^,]+,\s*"' + re.escape(nm) + r'"', gen)
+            if obs_store or not ordinary_store:
+                bad.append("%s %s '%s' lacks exclusively ordinary boxed stores" % (scope, role, nm))
+            continue
         n_obs += 1
-        if not observed_calls(nm):
+        if not obs_store:
             bad.append("%s %s '%s' is reported observed-env but gen.c has no observer "
                        "storage call naming it" % (scope, role, nm))
     else:
@@ -129,6 +139,8 @@ for scope, role, nm, kind in rows:
 
 if n_plain == 0:
     bad.append('no double/long record — the fixture no longer exercises the un-observed half')
+if n_boxed == 0:
+    bad.append('no boxed-env record — expected a tagged, unobserved binding')
 if n_obs == 0:
     bad.append('no observed-env record — the fixture no longer exercises the observed half')
 
@@ -136,8 +148,8 @@ for b in bad:
     print('  ' + b)
 if bad:
     sys.exit(1)
-print('  %d record(s): %d plain-C, %d observed-env, %d other kind(s) not checked'
-      % (len(rows), n_plain, n_obs, n_skip))
+print('  %d record(s): %d plain-C, %d boxed-env, %d observed-env, %d other kind(s) not checked'
+      % (len(rows), n_plain, n_boxed, n_obs, n_skip))
 PY
   then
     echo "PASS: dump-inference $name"
