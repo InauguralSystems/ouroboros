@@ -33,7 +33,7 @@ static void __attribute__((noinline, cold, noreturn)) aot_unproven_number(const 
 static inline int64_t aot_unbox_i64_owned(Value *v) {
     if (!v || v->type != VAL_INT)
         aot_unproven_number("an int64 assignment", v ? (int)v->type : -1);
-    int64_t value = VAL_I64_RAW(v);
+    int64_t value = eigs_number_arg(v, "int64 assignment").value.i64;
     val_decref(v);
     return value;
 }
