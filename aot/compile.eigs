@@ -2783,6 +2783,23 @@ define emit_val(node, nm, bt) as:
         # name answers null on the VM (measured: c_mod_whatis_nottaken, rc 0),
         # unlike `prev of z`, which dies.
         return "aot_query_at_val(" + (str of ik) + ", \"" + ie[1] + "\", " + (emit_val of [iat, nm, bt]) + ")"
+    if t == "_module_for_lambda":
+        g_fn_as_value[node[1]] is 1
+        local args is []
+        local used is {}
+        for param in node[3]:
+            append of [args, param]
+            used[param] is 1
+        local body_key is "__aot_apply"
+        loop while used[body_key] == 1:
+            body_key is body_key + "_"
+        local sig is "(" + (join of [args, ", "]) + ") => " + body_key + " of ["
+        local code is "({ static AotLambdaTemplate _tpl; Env* _scope = env_new(g_builtin_env); aot_set(_scope, \"" + body_key + "\", make_native_fn(__wrap_" + (cn of node[1]) + ", \"" + (c_escape of node[1]) + "\")); "
+        for cell in node[2]:
+            append of [args, cell[1]]
+            code is code + "aot_set(_scope, \"" + cell[1] + "\", aot_lv_get(&__for_cell_" + (str of cell[0]) + ")); "
+        local source is sig + (join of [args, ", "]) + "]"
+        return code + "aot_lexical_lambda(&_tpl, _scope, \"" + (c_escape of source) + "\"); })"
     if t == "ident":
         if (module_public of node[1]) == 1:
             return env_read of node[1]
@@ -4473,6 +4490,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local fo is ind + "{ Value* " + itv + " = " + itexpr + ";\n"
         if g_cur_fresh_for[fvar] == 1:
             fo is fo + ind + "  int _fsvb_" + (cn of fvar) + " = " + (cn of fvar) + "_b;\n"
+        local cell_hold is ""
+        local suffix is node[(len of node) - 1]
+        if (type of suffix) == "list" and (len of suffix) == 2 and suffix[0] == "_module_for_cell":
+            if _lsc_early != 1 or (obs_name of fvar) == 1:
+                throw of "AOT: capturing an observed for binding requires a lexical observer environment (ouroboros#337)"
+            cell_hold is "__for_cell_" + (str of suffix[1])
+            fo is fo + ind + "  EigsSlot " + cell_hold + " = slot_null();\n"
         local prior_for_slot is g_cur_for_slot[fvar]
         local slot_binder is ""
         local prior_for_bt is bt[fvar]
@@ -4480,7 +4504,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local prior_for_tensor is g_tensor[fvar]
         if _lsc_early == 1 and (obs_name of fvar) != 1:
             slot_binder is "__for_slot_" + (cn of fvar)
-            fo is fo + ind + "  EigsSlot " + slot_binder + " = slot_null();\n"
+            if cell_hold == "":
+                fo is fo + ind + "  EigsSlot " + slot_binder + " = slot_null();\n"
+            else:
+                slot_binder is "list_values_storage(slot_as_ptr(" + cell_hold + "))[0]"
             g_cur_for_slot[fvar] is slot_binder
             bt[fvar] is 0
             g_dict[fvar] is 0
@@ -4527,7 +4554,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             own_record is "_forown_" + (cn of fvar)
             local own_slot is "NULL"
             local own_saved is "NULL"
-            if slot_binder != "":
+            if cell_hold != "":
+                own_slot is "&" + cell_hold
+            elif slot_binder != "":
                 own_slot is "&" + slot_binder
             elif (fsv_kind == "lv") and (g_cur_active_for[fvar] != 1):
                 # A caught exit crosses the VM's lexical loop environment and
@@ -4588,6 +4617,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 throw of ("AOT: '" + fvar + "' is a loop-scoped for binder (module-bound or interrogated name) in an OBSERVED program; observed reads resolve through the env, which a block-scoped C variable cannot shadow (see EigenScript#1056).")
             # The slot lives for the loop and owns each successive binder.
             # AotForOwned drains it both on normal exit and on unwind.
+            if cell_hold != "":
+                fo is fo + ind + "    { Value* _cell = make_list(1); list_append_owned(_cell, make_null()); aot_lv_set(&" + cell_hold + ", _cell); }\n"
             fo is fo + ind + "    aot_lv_set(&" + slot_binder + ", aot_iter_get(" + itv + ", " + kv + "));\n"
             if g_traced == 1:
                 fo is fo + ind + "    { Value* __fv = aot_lv_get(&" + slot_binder + "); aot_trace_assign_val(\"" + fvar + "\", __fv); val_decref(__fv); }\n"
@@ -10706,7 +10737,10 @@ define emit_function(fn, finfo, gnm, gbt) as:
         tailret is tailret + "    return 0;\n"
     elif (finfo["ret"]) == "Value*":
         tailret is tailret + "    return NULL;\n"
-    local frame is "aot_frame_enter(\"" + (c_escape of name) + "\")"
+    local display_name is name
+    if G_LOOP_LAMBDA_NAMES[name] == 1:
+        display_name is "<lambda>"
+    local frame is "aot_frame_enter(\"" + (c_escape of display_name) + "\")"
     if G_MODULE_OWNERS[name] != null:
         frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
     local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (" + frame + ", 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
@@ -10772,14 +10806,62 @@ define rename_idents(node, rmap) as:
 # reference). A lambda inside a function needs a real per-instance closure
 # environment for params/locals. The named-function AOT closure is a capture
 # snapshot, so refuse that smaller shape rather than changing VM semantics.
+G_CAPTURE_LOOP_SEQ is [0]
+G_CAPTURE_LOOP_USED is {}
+G_LOOP_LAMBDA_NAMES is {}
+G_LAMBDA_RESERVED is {}
+
+# A lifted function enters the ordinary function name table. Reserve even a
+# write-only source binding here so it can never alias that implementation.
+define reserve_lambda_names(node) as:
+    if (type of node) == "str":
+        if starts_with of [node, "__aot_lambda_"]:
+            G_LAMBDA_RESERVED[node] is 1
+    elif (type of node) == "list":
+        for part in node:
+            reserve_lambda_names of part
+    return 0
+
+# A captured binder's one-element cell is unique to its iteration. Replace
+# reads in the lifted expression with reads of that cell, including calls
+# through a binder holding a function. A nested binder shadows this name.
+define rewrite_cell_reads(node, name, cell) as:
+    if (type of node) != "list" or (len of node) == 0:
+        return 0
+    if node[0] == "ident":
+        if node[1] == name:
+            node[0] is "index"
+            node[1] is ["ident", cell]
+            append of [node, ["num", 0]]
+        return 0
+    if node[0] == "listcomp" and node[2] == name:
+        rewrite_cell_reads of [node[3], name, cell]
+        return 0
+    if node[0] == "lambda":
+        throw of "AOT: a nested lambda over a captured loop cell requires a nested closure environment (ouroboros#337)"
+    for part in node:
+        rewrite_cell_reads of [part, name, cell]
+    return 0
+
 define lift_lambdas(node, enclosing, out_funcs) as:
     if (type of node) != "list":
         return 0
     if (len of node) == 0:
         return 0
+    if node[0] == "_line" and enclosing[".#module"] == 1:
+        enclosing[".#line"] is node[1]
+        enclosing[".#file"] is "<embed>"
+        if (len of node) > 3:
+            enclosing[".#file"] is node[3]
+        lift_lambdas of [node[2], enclosing, out_funcs]
+        return 0
     if node[0] == "lambda":
         local lparams is node[1]
         local lbody is node[2]
+        local cells is []
+        local param_set is {}
+        for param in lparams:
+            param_set[param] is 1
         local enames is keys of enclosing
         for ei in range of (len of enames):
             local en is enames[ei]
@@ -10789,30 +10871,55 @@ define lift_lambdas(node, enclosing, out_funcs) as:
                     isparam is 1
             if (isparam == 0) and ((uses_ident_skip_forbind of [lbody, en]) == 1):
                 local owner is enclosing[en]
+                if (type of owner) == "list":
+                    local queries is {}
+                    collect_interrogated of [lbody, queries]
+                    if queries[en] == 1 or (observes_name of [lbody, en]) == 1:
+                        throw of ("AOT: temporal access to captured loop binder '" + en + "' requires its observer environment")
+                    local ref is "__cap_loop_" + (str of owner[0])
+                    loop while param_set[ref] == 1 or (uses_ident of [lbody, ref]) == 1:
+                        ref is ref + "_"
+                    rewrite_cell_reads of [lbody, en, ref]
+                    G_CAPTURE_LOOP_USED[(str of owner[0])] is 1
+                    append of [cells, [owner[0], ref]]
+                    continue
                 if owner == 1:
                     owner is "enclosing function binding"
                 throw of ("AOT: lambda capturing " + owner + " '" + en + "' requires the VM's live closure environment (capture by reference) (ouroboros#337)")
         lift_lambdas of [lbody, enclosing, out_funcs]
         local lname is "__aot_lambda_" + (str of (G_LAMBDA_N[0]))
         G_LAMBDA_N[0] is G_LAMBDA_N[0] + 1
-        local lcollision is 1
-        loop while lcollision == 1:
-            lcollision is 0
-            for lfi in range of (len of out_funcs):
-                if ((out_funcs[lfi])[1]) == lname:
-                    lcollision is 1
-            if lcollision == 1:
-                lname is "__aot_lambda_" + (str of (G_LAMBDA_N[0]))
-                G_LAMBDA_N[0] is G_LAMBDA_N[0] + 1
-        append of [out_funcs, ["func", lname, lparams, [["return", lbody]]]]
+        loop while G_LAMBDA_RESERVED[lname] == 1:
+            lname is "__aot_lambda_" + (str of (G_LAMBDA_N[0]))
+            G_LAMBDA_N[0] is G_LAMBDA_N[0] + 1
+        local original_params is lparams[:]
+        for cell in cells:
+            append of [lparams, cell[1]]
+        local ret is ["return", lbody]
+        if (len of cells) > 0 and enclosing[".#line"] != null:
+            ret is ["_line", enclosing[".#line"], ret, enclosing[".#file"]]
+        append of [out_funcs, ["func", lname, lparams, [ret]]]
+        if (len of cells) > 0:
+            G_LOOP_LAMBDA_NAMES[lname] is 1
+            node[0] is "_module_for_lambda"
+            node[1] is lname
+            node[2] is cells
+            append of [node, original_params]
+            return 0
         node[0] is "ident"
         node[1] is lname
         return 0
     if node[0] == "for":
         lift_lambdas of [node[2], enclosing, out_funcs]
         local loop_scope is copy_map of enclosing
+        local id is G_CAPTURE_LOOP_SEQ[0]
+        G_CAPTURE_LOOP_SEQ[0] is id + 1
         loop_scope[node[1]] is "for-loop binding"
+        if enclosing[".#module"] == 1:
+            loop_scope[node[1]] is [id]
         lift_lambdas of [node[3], loop_scope, out_funcs]
+        if G_CAPTURE_LOOP_USED[(str of id)] == 1:
+            append of [node, ["_module_for_cell", id]]
         return 0
     if node[0] == "listcomp":
         if (len of node) > 6:
@@ -12620,8 +12727,13 @@ define emit_program(ast) as:
     # parameter classes are seeded so every later pass sees an ordinary
     # function value. Module captures remain live through the module env.
     G_LAMBDA_N[0] is 0
+    G_CAPTURE_LOOP_SEQ[0] is 0
+    G_CAPTURE_LOOP_USED is {}
+    G_LOOP_LAMBDA_NAMES is {}
+    G_LAMBDA_RESERVED is {}
+    reserve_lambda_names of stmts
     for k in range of (len of rest):
-        lift_lambdas of [rest[k], {}, funcs]
+        lift_lambdas of [rest[k], {".#module": 1}, funcs]
     local _lf_initial is len of funcs
     for k in range of _lf_initial:
         local _lfbound is {}

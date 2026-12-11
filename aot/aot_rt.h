@@ -109,8 +109,13 @@ typedef struct AotErrorFrame { const char *name; const char *file; int line; Env
  * running worker's C stack. Each spawned worker owns its unwind state. */
 static _Thread_local AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
 static _Thread_local int aot_error_frame_n = 0;
+/* A raising callback returns through the linked VM before the caller can
+ * handle its error. Its native frames stay in the unwound suffix until the
+ * next native call or catch handles that pending error. */
+static _Thread_local int aot_pending_frame_n;
 static _Thread_local const char *aot_current_file = "<embed>";
 static void aot_enter_scope(const char *name, Env *module) {
+    if (!g_has_error) aot_pending_frame_n = 0;
     if (aot_error_frame_n < AOT_FRAMES_MAX)
         aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
 }
@@ -289,8 +294,8 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
 static _Thread_local int aot_depth = 0;
-static void aot_print_frames(void) {
-    for (int i = aot_error_frame_n - 1; i >= 0; i--)
+static void aot_print_frames(int frame_n) {
+    for (int i = frame_n - 1; i >= 0; i--)
         fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
                 aot_error_frames[i].file, aot_error_frames[i].line);
 }
@@ -299,6 +304,7 @@ static void aot_error_exit(void) {
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
     AotCallback *cb = aot_callback_top;
     if (cb && aot_try_n == cb->try_depth) {
+        if (!aot_pending_frame_n) aot_pending_frame_n = aot_error_frame_n;
         aot_for_owned_drain_to(cb->loop_mark);
         while (aot_silence_top != cb->silence_mark)
             aot_error_silence_end(aot_silence_top);
@@ -306,6 +312,7 @@ static void aot_error_exit(void) {
     }
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
+        aot_pending_frame_n = 0;
         /* A native callback can jump across its caller's temporary VM frame.
          * Drop only the synthetic frames installed since this handler. */
         while (aot_silence_top != aot_try_silence[aot_try_n - 1])
@@ -320,13 +327,14 @@ static void aot_error_exit(void) {
     if (g_error_value) fprintf(stderr, "%s\n", g_error_msg);
     else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file,
                  g_error_line, g_error_raw);
-    aot_print_frames();
+    aot_print_frames(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
     exit(1);
 }
 static __thread VM aot_silence_vm;
 static EigsChunk aot_silence_chunk;
 static uint8_t aot_silence_code[1];
 static void aot_error_silence_begin(AotErrorSilence *s) {
+    if (!g_has_error) aot_pending_frame_n = 0;
     s->prev = aot_silence_top;
     s->saved_vm = eigs_current->vm;
     aot_silence_top = s;
@@ -371,16 +379,22 @@ static void aot_error_silence_end(const AotErrorSilence *s) {
  * used for native runtime raises; without it a caught throw was deferred and
  * printed by the interpreted function before control reached the AOT catch. */
 static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
+    if (!g_has_error) aot_pending_frame_n = 0;
     if (!aot_try_n && !aot_callback_top && !vm_error_has_handler() && !g_sandbox_active) {
         Value *result = AOT_FOREIGN(call_eigs_fn(fn, arg));
         if (g_has_error) {
+            /* The native callback left its error pending across this call. */
+            if (aot_pending_frame_n) {
+                val_decref(result);
+                aot_error_exit();
+            }
             /* The unhandled VM call reports its own message and frames.
              * Complete that report with the compiled callers exactly once. */
             if (g_error_print_pending) {
                 g_error_print_pending = 0;
                 fprintf(stderr, "%s\n", g_error_msg);
             }
-            aot_print_frames();
+            aot_print_frames(aot_error_frame_n);
             exit(1);
         }
         return result;
@@ -819,7 +833,57 @@ static Env *aot_closure_for(Value *fn) {
     for (AotClosureCapture *c = aot_closures; c; c = c->next) if (c->fn == fn) return c->env;
     return NULL;
 }
+/* VM callers (including a builtin invoking a callback) need an actual
+ * VAL_FN with a live closure environment. Compile the small generated
+ * argument-forwarding lambda once per source site. Its native body receives
+ * the ordinary arguments followed by its shared iteration cells. */
+typedef struct AotLambdaTemplate {
+    EigsChunk *body;
+    struct AotLambdaTemplate *next;
+} AotLambdaTemplate;
+static AotLambdaTemplate *aot_lambda_templates;
+
+static Value *aot_lexical_lambda(AotLambdaTemplate *site, Env *scope, const char *source) {
+    if (!site->body) {
+        int saved_errors = g_parse_errors;
+        g_parse_errors = 0;
+        TokenList tokens = tokenize(source);
+        ASTNode *ast = parse(&tokens);
+        EigsChunk *factory = ast && !g_parse_errors
+            ? compile_ast(ast, g_builtin_env, source, aot_current_file) : NULL;
+        int failed = g_parse_errors;
+        g_parse_errors = saved_errors;
+        free_ast(ast);
+        free_tokenlist(&tokens);
+        if (failed || !factory || factory->fn_count != 1) {
+            chunk_decref(factory);
+            env_decref(scope);
+            rt_error(EK_VALUE, g_trace_current_line, "cannot compile lexical lambda");
+        }
+        site->body = factory->functions[0];
+        chunk_incref(site->body);
+        chunk_decref(factory);
+        site->next = aot_lambda_templates;
+        aot_lambda_templates = site;
+    }
+    EigsChunk *body = site->body;
+    env_mark_captured(scope);
+    Value *fn = make_fn(body->name, body->local_names, body->param_count, scope);
+    env_decref(scope);
+    chunk_incref(body);
+    fn->data.fn.body = (ASTNode **)body;
+    fn->data.fn.body_count = -1;
+    return fn;
+}
+
 static void aot_closure_cleanup(void) {
+    while (aot_lambda_templates) {
+        AotLambdaTemplate *site = aot_lambda_templates;
+        aot_lambda_templates = site->next;
+        chunk_decref(site->body);
+        site->body = NULL;
+        site->next = NULL;
+    }
     while (aot_closures) { AotClosureCapture *c = aot_closures; aot_closures = c->next;
         env_decref(c->env); val_decref(c->fn); free(c); }
 }
@@ -2918,7 +2982,10 @@ static Value *aot_run_callback(BuiltinFn fn, Value *arg) {
         g_unobserved_depth = unobs;
         aot_tmp_drain_to(tmp);
         aot_tframe_leave(&tensor_mark);
-        aot_set_location(file, line);
+        /* The VM thunk may have changed the live trace line at callback
+         * entry. Restore it without changing the compiled caller's frame. */
+        aot_current_file = file;
+        g_trace_current_line = line;
         result = make_null();
     }
     aot_callback_top = cb.prev;
@@ -4094,7 +4161,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
              * `try` catches it, rc 0); uncaught it prints and exits 1. The
              * report was already printed by the child's dispatch loop when
              * no handler was active (g_try_depth mirrored aot_try_n). */
-            if (aot_try_n > 0 || native_reports) { if (res) val_decref(res); aot_error_exit(); }
+            if (aot_try_n > 0 || native_reports || aot_pending_frame_n) { if (res) val_decref(res); aot_error_exit(); }
             if (g_error_print_pending) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
             exit(1);
         }

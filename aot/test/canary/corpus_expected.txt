@@ -37,7 +37,6 @@ test_gfx_text.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
 test_gfx_utf8_title.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
 test_hex_view_ttf.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
 test_http.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
-test_ieee_order_1758.eigs REFUSE class:closure-environment ouroboros#337
 test_import.eigs REFUSE class:dynamic-import-fixture ouroboros#338
 test_import_errors.eigs REFUSE class:dynamic-import-fixture ouroboros#338
 test_import_toplevel_scope.eigs REFUSE class:dynamic-import-fixture ouroboros#338
@@ -60,7 +59,6 @@ test_numerics.eigs DIVERGE class:float-algorithm ouroboros#340
 test_obs_mt_race.eigs REFUSE class:native-task-scheduler ouroboros#345
 test_observer_saturation.eigs REFUSE class:observer-scope ouroboros#347
 test_optimize.eigs DIVERGE class:float-algorithm ouroboros#340
-test_phase2_bits.eigs REFUSE class:closure-environment ouroboros#337
 test_phase2_gfx_q7.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
 test_phase2_r26_residue.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
 test_runtime_counts.eigs REFUSE class:native-task-scheduler ouroboros#345

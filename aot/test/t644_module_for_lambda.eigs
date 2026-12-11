@@ -1,0 +1,25 @@
+# All lambdas made in one iteration see later writes to that binding.
+# Escaped lambdas keep their own iteration alive. Their VM callers include
+# both user functions and sort_by, which invokes its callback from C.
+__aot_lambda_0 is 80
+__cap_loop_0 is 40
+v is 20
+saved is []
+for v in [-1, 1]:
+    local f is (__aot_apply) => v + __aot_apply + __cap_loop_0 + __aot_lambda_0
+    local h is (__cap_loop_0, offset) => v + __cap_loop_0 + offset
+    append of [saved, [f, h]]
+    print of (sort_by of [[3, 1, 5], (x) => x * v])
+    v is v + 10
+    print of [f of 1, h of [2, 3]]
+for pair in saved:
+    print of [pair[0] of 2, pair[1] of [3, 4]]
+print of v
+
+nested is []
+for outer in [1, 2]:
+    for inner in [3, 4]:
+        append of [nested, () => outer * 10 + inner]
+    outer is 0 - outer
+for fn in nested:
+    print of (fn of null)
