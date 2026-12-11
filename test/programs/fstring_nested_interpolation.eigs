@@ -1,0 +1,10 @@
+w is 5
+print of f"outer:{f"inner:{"a}b"}"}"
+print of f"<{f"[{f"({"}"})"}]"}>"
+print of f"{f"{ {"k}": w}["k}"] }"}"
+print of f"{f"\u{7b}{w}\}"}"
+print of f"hash={1 # }}{{ just comment
+ + 2}"
+define render(str) as:
+    return f"<{str}>"
+print of (render of 9)

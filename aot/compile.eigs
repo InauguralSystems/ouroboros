@@ -14484,6 +14484,9 @@ define rename_ast(node, ren, shadow) as:
         return node
     local h is node[0]
     if h == "ident":
+        # The lexer inserts this reserved builtin, which no source can bind.
+        if node[1] == "_#fstr":
+            return node
         if shadow[node[1]] != null:
             return ["ident", shadow[node[1]]]
         if ren[node[1]] != null:
