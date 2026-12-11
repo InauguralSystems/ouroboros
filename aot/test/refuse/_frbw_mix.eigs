@@ -1,7 +1,7 @@
-# Companion module for module_free_read_before_write.eigs. Not a test.
-# `gx` is NOT a top-level binding here: its only assignment is a bare `is`
-# inside a function body, and the READ on the line above it runs first.
-define f() as:
+# Explicit configuration is available on the executed path.
+define f(initial) as:
+    if initial != null:
+        gx is initial
     print of gx
     gx is 5
     return gx

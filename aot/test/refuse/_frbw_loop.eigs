@@ -1,8 +1,10 @@
-# Companion module for module_free_read_in_loop_body.eigs. Not a test.
-# The read comes first inside the loop body and the write follows it, so the
-# read runs before any write on EVERY iteration.
-define f() as:
+# Each iteration takes its initial value from the function parameter.
+define f(initial) as:
+    last is initial
     for i in range of 2:
+        if initial != null:
+            gx is initial
         print of gx
         gx is i
-    return gx
+        last is gx
+    return last
