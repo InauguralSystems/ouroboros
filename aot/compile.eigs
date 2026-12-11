@@ -4745,6 +4745,14 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local _lsc_early is 0
         if ((G_CUR_FN[0]) != "<module>") and ((g_module_names[fvar] == 1) or ((g_interrogated_names[fvar] == 1) and (g_cur_params[fvar] != 1))):
             _lsc_early is 1
+        # A loop-scoped binder must preserve each element's numeric kind.
+        # A boxed module binding must also survive the loop, including when
+        # its assignment history tracks each iteration under the same name.
+        if (obs_name of fvar) == 0:
+            if (G_CUR_FN[0] == "<module>") and (g_module_names[fvar] == 1):
+                _lsc_early is 1
+            elif (fresh_storage == 1) and ((iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1):
+                _lsc_early is 1
         if (_lsc_early == 0) and ((G_CUR_FN[0]) != "<module>") and ((obs_name of fvar) == 0):
             if (g_cur_params[fvar] == 1) or ((G_BOUND_SO_FAR[0])[fvar] == 1) or (g_cur_active_for[fvar] == 1):
                 if g_genp[fvar] == 1:
@@ -4840,7 +4848,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     own_saved is "(_fsvo_" + (cn of fvar) + " ? " + own_saved + " : NULL)"
             fo is fo + ind + "  AotForOwned " + own_record + "; aot_for_owned_begin(&" + own_record + ", " + own_slot + ", " + own_saved + ");\n"
             g_cur_for_owned is 1
-        if g_forunbox[fvar] == 2:
+        if (g_forunbox[fvar] == 2) and (_lsc_early == 0):
             # module scope: the VM loop-scopes the binding (post-loop reads
             # raise 'undefined variable'), so the C var lives in this block —
             # a post-loop read is an out-of-scope name, loud at build time
@@ -4859,44 +4867,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 fo is fo + ind + "  int " + (cn of fvar) + "_b = 1;\n"
         fo is fo + ind + "  long " + nv + " = aot_iter_len(" + itv + ");\n"
         fo is fo + ind + "  for (long " + kv + " = 0; " + kv + " < " + nv + "; " + kv + "++) {\n"
-        local lscope is 0
+        local lscope is _lsc_early
         local lsc_seeded is 0
         local lsc_nm_prev is null
-        # (round 116, #187) The lscope table keyed on ONE axis (module-bound
-        # or interrogated); the VM's rule keys on the binding KIND. Measured
-        # on the a5bc350 pin (EigenScript#1063 made an interrogated
-        # parameter a slot like any other):
-        #   PARAMETER (interrogated or shadowing a module name) -- the
-        #     binder writes the slot and PERSISTS (t116: VM 8|5; t119),
-        #     exactly as an uninterrogated param does -> never lscope.
-        #   function LOCAL bound outside the loop, interrogated -- REFUSE.
-        #     A writing body is the VM's own incoherence (EigenScript#1074).
-        #     A read-only body loop-scopes on the VM, and the lscope arm
-        #     emits that correctly WHEN the other binding ran before the
-        #     loop -- but the bound-set is whole-body containment: a
-        #     binding in a not-taken branch or AFTER the loop leaves the C
-        #     local live-at-zero, and the post-loop read printed 0 where the
-        #     VM dies (round-116 critic: pl1/ib3/ib4). That is the #157/#163
-        #     /#185 boundness class; until a boundness bit exists, refuse.
-        #   fresh name (bound only as a binder), interrogated -- loop-scoped,
-        #     post-loop read dies on both sides -> lscope.
-        #   module-bound name, not a param -- loop-scoped shadow -> lscope
-        #     (refused when the body writes it: EigenScript#1074).
-        if (G_CUR_FN[0]) != "<module>":
-            # (round 182) EigenScript#1074 made the body's write of a loop-env
-            # binder visible to the body, so the two write-refusals are lifted:
-            # a module-name or interrogated binder is loop-scoped (block-local)
-            # and the VM has one answer. EigenScript#1064 restores a SLOTTED
-            # binder (parameter, `local`, earlier assignment) at loop exit;
-            # that is mirrored below by a save/restore around the loop on the
-            # binder's own storage (fsv_kind), not by widening the block-local.
-            # An interrogated PARAMETER binder takes the parameter path with the
-            # save/restore below instead: its body writes trace as ordinary
-            # assignments, so `prev of p` after the loop answers the last body
-            # write as the VM does (t218); the block-local traced only the
-            # binder values.
-            if (g_module_names[fvar] == 1) or ((g_interrogated_names[fvar] == 1) and (g_cur_params[fvar] != 1)):
-                lscope is 1
         if lscope == 1:
             # A function-body binder the VM LOOP-SCOPES: its name is
             # module-bound (param shadow, local shadow, or the plain module
@@ -9186,8 +9159,6 @@ define emit_args(node, fname, nm, bt) as:
             for zk in range of (len of ptypes):
                 if (ptypes[zk]) == "num":
                     zl is (append of [zl, "0"])
-                elif (ptypes[zk]) == "tensor":
-                    zl is (append of [zl, "aot_tensor_null()"])
                 else:
                     zl is (append of [zl, "NULL"])
             return ["", (join of [zl, ", "]) + ", 0"]
@@ -9433,8 +9404,6 @@ define emit_args(node, fname, nm, bt) as:
         local qt is "Value*"
         if (ptypes[qk]) == "num":
             qt is "double"
-        if (ptypes[qk]) == "tensor":
-            qt is "AotTensor"
         pre is pre + qt + " _sqa" + (str of qk) + " = " + (argl[qk]) + "; "
         if qk > 0:
             names is names + ", "
