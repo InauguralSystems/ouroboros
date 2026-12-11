@@ -27,8 +27,8 @@ a is [3.0, 4.0]
 b is [1.0, 2.0]
 
 print of (complex.mag of a)
-print of ((complex.add of [a, b])[0])
-print of ((complex.add of [a, b])[1])
+print of ((complex.complex_add of [a, b])[0])
+print of ((complex.complex_add of [a, b])[1])
 print of ((complex.mul of [a, b])[0])
 print of ((complex.conj of a)[1])
 

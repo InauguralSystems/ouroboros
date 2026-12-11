@@ -6,7 +6,7 @@ define f(n) as:
         throw of "first"
     catch e:
         print of ("caught " + e)
-        return n / 0
+        return n // 0
 print of "start"
 print of (f of 4)
 print of "unreachable"

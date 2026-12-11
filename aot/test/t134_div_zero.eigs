@@ -1,0 +1,5 @@
+# Ordinary division returns the IEEE infinity result. Integer floor
+# division by zero is covered by t450.
+a is 7
+b is 0
+print of (a / b)
