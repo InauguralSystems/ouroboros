@@ -13301,7 +13301,12 @@ define emit_program(ast) as:
                         g_int_bound[_iv] is null
     local excluded is copy_map of g_fn_rebinds
     for fn in funcs:
-        collect_idents_all of [fn[3], excluded]
+        # Defaults also run in the callee and may read a module binding.
+        collect_idents_all of [fn, excluded]
+    # Interpreted load_file children read their parent through the runtime Env.
+    for path in keys of G_NESTED_READS:
+        for name in G_NESTED_READS[path]:
+            excluded[name] is 1
     g_native_int is native_counters of [rest, collect_assigns of [rest, {}], excluded, nm]
     for v in keys of g_native_int:
         g_int[v] is 1
