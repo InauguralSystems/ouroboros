@@ -11,6 +11,7 @@
  * mirrored here so the VM hot path stays untouched and the VM remains the
  * differential oracle. */
 #include "eigs_embed.h"
+#include "builtins_internal.h"
 #include "eigenscript.h"
 #include "value_slot.h"
 #include "trace.h"
@@ -644,14 +645,23 @@ static inline Value *aot_slot_value(EigsSlot *sp) {
     return v;
 }
 
+/* Imported namespaces inherit only the pristine builtin layer. Send their
+ * lookup misses through the same cold diagnostic as the bytecode VM. */
+static void aot_missing_name(Env *env, const char *name) {
+    const char *module = (env && env->parent == g_builtin_env) ? aot_current_file : NULL;
+    AotErrorSilence saved = aot_error_silence_begin();
+    eigs_raise_missing_name(name, g_trace_current_line, module);
+    aot_error_silence_end(&saved);
+    aot_error_exit();
+}
 static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
     if (!strncmp(name, "__cap", 5)) {
         Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+        if (!v) aot_missing_name(g, name);
         val_incref(v); return v;
     }
     EigsSlot *sp = aot_name_slot(g, name, c);
-    if (!sp) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!sp) aot_missing_name(g, name);
     Value *v = aot_slot_value(sp);
     val_incref(v);
     return v;
@@ -659,11 +669,11 @@ static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
 static Value *aot_getb_named_ic(Env *g, const char *name, AotNameIC *c) {
     if (!strncmp(name, "__cap", 5)) {
         Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+        if (!v) aot_missing_name(g, name);
         return v;
     }
     EigsSlot *sp = aot_name_slot(g, name, c);
-    if (!sp) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!sp) aot_missing_name(g, name);
     return aot_slot_value(sp);
 }
 static Value *aot_get_ic(Env *l, const char *name, AotNameIC *c) {
@@ -687,7 +697,7 @@ static Value *aot_get(Env *g, const char *name) {
 static Value *aot_get_named(Env *g, const char *name) {
     g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
-    if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!v) aot_missing_name(g, name);
     val_incref(v);
     return v;
 }
@@ -695,7 +705,7 @@ static Value *aot_get_named(Env *g, const char *name) {
 static Value *aot_getb_named(Env *g, const char *name) {
     g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
-    if (!v) rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!v) aot_missing_name(g, name);
     return v;
 }
 static void aot_set(Env *g, const char *name, Value *val) {

@@ -1310,7 +1310,7 @@ define is_num_expr(node, nm, bt) as:
 # either loses nothing while the double rounds, or (e.g. 1e161) overflows long
 # to garbage. Counters/indices/dimensions are always far below this.
 define int_lit_ok(v) as:
-    if (v % 1) != 0:
+    if (num_type of v) != "int":
         return 0
     if v >= 9007199254740992:
         return 0
@@ -1361,7 +1361,7 @@ define int_expr_bound(node) as:
         return null
     if t == "binop":
         local op is n[1]
-        if (op == "+") or (op == "-") or (op == "*") or (op == "%"):
+        if (op == "+") or (op == "-") or (op == "*"):
             local bl is int_expr_bound of n[2]
             if bl == null:
                 return null
@@ -1380,13 +1380,11 @@ define int_expr_bound(node) as:
                 return null
             if (op == "+") or (op == "-"):
                 return bl + br
-            if op == "*":
-                return bl * br
-            # %: |a % b| <= min(|a|, |b|) -- magnitude-correct for negative
-            # operands under C truncated semantics too.
-            if bl < br:
-                return bl
-            return br
+            # An integer multiplication in the analyzer itself must not
+            # overflow while deciding whether C can represent the product.
+            if bl != 0 and br > 9007199254740991 // bl:
+                return null
+            return bl * br
         return null
     if t == "call":
         local callee is unwrap of n[1]
@@ -3409,9 +3407,9 @@ define emit_val(node, nm, bt) as:
             # name, and `nosuch of lst[7]` reported an out-of-range index,
             # where the VM names the callee. Same stdout and rc, wrong
             # message -- and the _err tier compares message text.
-            return "({ " + hc1[0] + "Value* _sqcf = aot_call_resolve(" + (envc of callee[1]) + ", \"" + callee[1] + "\", " + hc1[1] + "); Value* _sqca = " + (emit_val of [(barg[1])[0], nm, bt]) + "; " + (host_fn_stamp of callee[1]) + "aot_call_dispatch(_sqcf, _sqca)" + "; })"
+            return "({ " + hc1[0] + "Value* _sqcf = aot_call_resolve(" + (callee_env of callee) + ", \"" + callee[1] + "\", " + hc1[1] + "); Value* _sqca = " + (emit_val of [(barg[1])[0], nm, bt]) + "; " + (host_fn_stamp of callee[1]) + "aot_call_dispatch(_sqcf, _sqca)" + "; })"
         local hc2 is ic_cache of 0
-        return "({ " + hc2[0] + "Value* _sqcf = aot_call_resolve(" + (envc of callee[1]) + ", \"" + callee[1] + "\", " + hc2[1] + "); Value* _sqca = " + (emit_val of [node[2], nm, bt]) + "; " + (host_fn_stamp of callee[1]) + "aot_call_dispatch(_sqcf, _sqca); })"
+        return "({ " + hc2[0] + "Value* _sqcf = aot_call_resolve(" + (callee_env of callee) + ", \"" + callee[1] + "\", " + hc2[1] + "); Value* _sqca = " + (emit_val of [node[2], nm, bt]) + "; " + (host_fn_stamp of callee[1]) + "aot_call_dispatch(_sqcf, _sqca); })"
     if t == "slice":
         # (round 129, #179) a slice in VALUE position. The runtime mirror of
         # OP_SLICE_GET (aot_slice_any: per-type length rule, negative
@@ -3936,13 +3934,15 @@ define emit_slot_index_operand(node, nm, bt) as:
     return ""
 
 define emit_slot_scalar_read(node, nm, bt) as:
+    local n is unwrap of node
+    if n[0] == "num" and (num_type of n[1]) == "int":
+        return "aot_scalar_owned(make_int(" + (c_int_literal of n[1]) + "))"
     if (is_num_expr of [node, nm, bt]) == 1:
         # Preserve the existing numeric emitter's checks and boundaries.
         return "aot_scalar_number(" + (emit_num of [node, nm, bt, 0]) + ")"
     local source is lowered_slot_expr of [node, nm, bt]
     if source != "":
         return "aot_scalar_slot(" + source + ")"
-    local n is unwrap of node
     if n[0] == "index":
         local target is lowered_slot_expr of [n[1], nm, bt]
         local index is emit_slot_index_operand of [n[2], nm, bt]
@@ -4176,8 +4176,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # `buffer of [r, c]` -> a shaped 2-D buffer; pass the list Value.
                 local barg is unwrap of cc[2]
                 if barg[0] == "list":
-                    return ind + (bt_rebind of [name, "aot_call_name(__eigs_g, \"" + (unwrap of cc[1])[1] + "\", " + (emit_val of [cc[2], nm, bt]) + ")"]) + bobs
-                return ind + (bt_rebind of [name, "aot_call_name(__eigs_g, \"" + (unwrap of cc[1])[1] + "\", make_float(" + (emit_num of [cc[2], nm, bt, 0]) + "))"]) + bobs
+                    return ind + (bt_rebind of [name, "aot_call_name(" + (callee_env of (unwrap of cc[1])) + ", \"" + (unwrap of cc[1])[1] + "\", " + (emit_val of [cc[2], nm, bt]) + ")"]) + bobs
+                return ind + (bt_rebind of [name, "aot_call_name(" + (callee_env of (unwrap of cc[1])) + ", \"" + (unwrap of cc[1])[1] + "\", make_float(" + (emit_num of [cc[2], nm, bt, 0]) + "))"]) + bobs
             # buffer var assigned from a call: a USER function goes through
             # the typed C call; a BUILTIN callee (e.g. trim/substr on a
             # string riding the buf class) must NOT — g_funcs[builtin] is
@@ -14262,6 +14262,11 @@ define module_bindings_walk(stmts, names, seen) as:
             # an import binds the module name as a top-level binding, and the
             # VM's dict carries it: `(keys of linalg)[0]` is "complex".
             nm2 is u[1]
+        if u[0] == "destructure":
+            for name in u[1]:
+                if seen[name] != 1:
+                    seen[name] is 1
+                    append of [names, name]
         if nm2 != null:
             if seen[nm2] != 1:
                 seen[nm2] is 1
@@ -14541,47 +14546,11 @@ define collect_local_decls(node, bound) as:
         collect_local_decls of [node[k], bound]
     return 0
 
-# ---- a module's free READ that can run before its first free WRITE --------
-# (residual of ouroboros#141, found by that issue's blind critic)
-#
-# The rename set below is `module_bindings ∪ collect_free_assigns`. For a name
-# the module BINDS at its top level that set is exactly right. For a name the
-# module only free-ASSIGNS inside a body it is right for the WRITE and WRONG
-# for a READ that can run first. Measured on the v0.43.0 pin (a6c50fb):
-#
-#   _pmix.eigs                     p_readwrite.eigs
-#     define f() as:                 gx is 42
-#         print of gx                import _pmix
-#         gx is 5                    print of (_pmix.f of null)
-#         return gx                  print of gx
-#
-#   VM   42 / 5 / 42   rc 0
-#   AOT  null / 5 / 42 rc 0, build rc 0, empty build log   <-- SILENT WRONG
-#
-# The VM's two rules, both measured, are not each other's mirror image:
-#   READ  of a name the module never bound resolves OUTWARD into the importer
-#         (`_xread.readg` -> the program's 42, t322), and DIES "undefined
-#         variable 'gx'" at the read if the importer has none;
-#   WRITE of that name is CALL-LOCAL -- it does not reach the module scope
-#         either: two calls of `f` above print 42/5 twice, and a sibling
-#         `setit`/`getit` pair gives 0 / 42 / 42, never 5.
-# So the answer to a read depends on whether THIS CALL has already written the
-# name -- per-call dynamic state, with an outward lookup that must be able to
-# die AT THE READ. There is no cheap correct compile of that, and a rename
-# that guesses is the silent-wrong class this repo exists to kill. Refused by
-# name instead, exactly as the PROGRAM-scope member of the same order class
-# already is (the "does not provably precede" guard;
-# test/refuse/outward_write_before_binding.eigs).
-#
-# The refusal is scoped to names the module never binds at its top level: a
-# top-level binding is spliced in program order, so its reads are answered by
-# the renamed name and stay correct (t319's arm B, `bump`, still compiles --
-# it WRITES `ctr` before reading it).
-#
-# Definite-assignment, statement by statement, deliberately conservative:
-# an `if` counts only when BOTH arms assign, a loop body never counts (it may
-# run zero times), a `try` body never counts (it may die part-way). `st` is
-# the two-cell state [assigned, found], mutated in place.
+# A module-only assignment inside a function binds that call's local. An
+# earlier read can raise (or find a pristine builtin). Until local storage
+# tracks whether that specific write executed, refuse these ambiguous reads.
+# This walk models definite assignment; loops may run zero times and only a
+# write in both branches of an if is definite.
 define fr_reads(node, nm) as:
     if (type of node) != "list":
         return 0
@@ -14747,12 +14716,24 @@ define module_freeread_name(stmts, rset, rtop) as:
 # so splicing cannot collide with the program. Public identities resolve to
 # module Env descriptors; private names retain their existing storage.
 #
-# Only two node shapes carry a name that must move: an `ident` reference, and
-# the name slot of `assign`/`func`. Every OTHER binder — `for` variables,
-# parameters, `catch` names — and every non-name string — `dot` field names,
-# `dict` keys — is a bare string in the AST, so a walker that rewrites only
-# those two shapes leaves them alone by construction rather than by a special
-# case per shape.
+# A binder is a bare string in the AST, unlike an ident expression. Keep its
+# renamed spelling and all references in the same lexical scope together.
+# Unqualified locals need a private spelling too. Keep lexical for/catch
+# binders in their own AST arms and stop at nested function scopes.
+define module_function_locals(node, names) as:
+    if (type of node) != "list" or (len of node) == 0:
+        return null
+    if node[0] == "func":
+        names[node[1]] is 1
+        return null
+    if (node[0] == "assign") and ((len of node) >= 4):
+        names[node[1]] is 1
+    if node[0] == "destructure":
+        for name in node[1]:
+            names[name] is 1
+    for part in node:
+        module_function_locals of [part, names]
+
 define rename_ast(node, ren, shadow) as:
     if (type of node) != "list":
         return node
@@ -14764,23 +14745,12 @@ define rename_ast(node, ren, shadow) as:
             return ["ident", shadow[node[1]]]
         if ren[node[1]] != null:
             return ["ident", ren[node[1]]]
-        return node
-    # NO `block` ARM, deliberately. One was written here to make `local`
-    # shadowing occurrence-scoped, and it was DEAD: _p_parse_block returns a
-    # BARE statement list, not ["block", stmts] — the only producer of a block
-    # node is eigen_parse's whole-program wrapper, and splice_module renames one
-    # statement at a time. The commit that added it claimed occurrence-scoped
-    # `local` handling as a feature; the code never ran.
-    #
-    # So module `local` binders are NOT renamed. That is currently safe rather
-    # than merely untested: a module `local` colliding with a program global is
-    # handled by the emitter's own g_locshadow/g_boxshadow machinery, which
-    # either block-scopes it to a C local or refuses loudly ("`local X`
-    # shadowing a module binding is not supported"). A review round built three
-    # such collisions — a list global, a num global, and a self-referencing RHS
-    # — and every one was handled correctly. If `local` renaming is ever wanted,
-    # it needs a statement-list walker driven from the known body positions,
-    # not a node-kind arm.
+        # A read with no lexical or module binding may find a pristine builtin.
+        # The identity keeps it independent of all of the importing program's
+        # names throughout classification, inlining and code generation.
+        local key is (G_MODPFX[0]) + "@free@" + node[1]
+        g_module_live[key] is [ren["@module"], node[1]]
+        return ["ident", key]
     if h == "assign":
         local an is node[1]
         if shadow[an] != null:
@@ -14790,9 +14760,17 @@ define rename_ast(node, ren, shadow) as:
         if (len of node) >= 4:
             return ["assign", an, (rename_ast of [node[2], ren, shadow]), node[3]]
         return ["assign", an, (rename_ast of [node[2], ren, shadow])]
+    if h == "destructure":
+        local targets is []
+        for name in node[1]:
+            local id is rename_ast of [["ident", name], ren, shadow]
+            append of [targets, id[1]]
+        return ["destructure", targets, (rename_ast of [node[2], ren, shadow])]
     if h == "func":
         local fn2 is node[1]
-        if ren[fn2] != null:
+        if shadow[fn2] != null:
+            fn2 is shadow[fn2]
+        elif ren[fn2] != null:
             fn2 is ren[fn2]
         # BINDERS ARE RENAMED TOO, not merely excluded. A module's parameter,
         # `local` or loop variable still lands in the merged scope when the
@@ -14801,6 +14779,13 @@ define rename_ast(node, ren, shadow) as:
         # its in-scope references is always semantics-preserving, and doing it
         # uniformly means no name of the module's can reach the program at all.
         local sh3 is copy_map of shadow
+        local decls is {}
+        module_function_locals of [node[3], decls]
+        local lnames is keys of decls
+        for li in range of (len of lnames):
+            local lname is lnames[li]
+            if ren[lname] == null:
+                sh3[lname] is (G_MODPFX[0]) + "bnd__" + lname
         local fps is node[2]
         local nps is []
         for fpk in range of (len of fps):
@@ -14843,7 +14828,49 @@ define rename_ast(node, ren, shadow) as:
     local out is []
     for k in range of (len of node):
         append of [out, (rename_ast of [node[k], ren, shadow])]
+    if h == "call":
+        local callee is unwrap of out[1]
+        if callee[0] == "ident":
+            local name is module_key of callee[1]
+            if callee[1] == (G_MODPFX[0]) + "@free@" + name:
+                if (name == "report") or (name == "report_value") or (name == "observe") or (name == "trajectory"):
+                    # Reserved observer forms compile to an opcode.
+                    callee[1] is name
+                elif (aot_is_builtin_name of name) == 1:
+                    append of [G_MODULE_BUILTIN_CALLS, callee]
     return out
+
+# Reuse native builtin specializations when the compilation unit contains
+# no conflicting binding. Generic calls still resolve in the sealed layer.
+G_MODULE_BUILTIN_CALLS is []
+define module_census_binders(node, bound) as:
+    if (type of node) != "list" or (len of node) == 0:
+        return null
+    local t is node[0]
+    if (t == "assign") or (t == "func") or (t == "for"):
+        if (type of node[1]) == "str":
+            bound[node[1]] is 1
+    if t == "destructure":
+        for name in node[1]:
+            bound[name] is 1
+    for part in node:
+        module_census_binders of [part, bound]
+
+define specialize_module_builtin_calls(ast) as:
+    if (len of G_MODULE_BUILTIN_CALLS) == 0:
+        return null
+    local bound is {}
+    module_census_binders of [ast, bound]
+    for ref in G_MODULE_BUILTIN_CALLS:
+        local name is module_key of ref[1]
+        if bound[name] != 1:
+            ref[1] is name
+            append of [ref, "sealed"]
+
+define callee_env(callee) as:
+    if ((len of callee) == 3) and (callee[2] == "sealed"):
+        return "g_builtin_env"
+    return envc of callee[1]
 
 # Prefix of the module currently being renamed, read by the binder arms above.
 # Binders take `<M>__bnd__<name>`, DISTINCT from a module global's `<M>__<name>`:
@@ -14895,6 +14922,7 @@ define splice_module(mname, base, depth, out) as:
             if (msrc == null) or ((len of msrc) == 0):
                 throw of ("AOT: import '" + mname + "' not found (the VM's chain from '" + base + "': containing directory, eigs_modules walk, eigs.json project root, stdlib roots -- for <name>.eigs then lib/<name>.eigs)")
             local mast is eigen_parse of (eigen_tokenize of msrc)
+            stamp_source_file of [mast, mpath]
             # The rename set: every name the module can create in the merged
             # scope — top-level bindings plus free assignment targets at any
             # depth. Top-level alone is NOT enough; a module's bare
@@ -14905,16 +14933,9 @@ define splice_module(mname, base, depth, out) as:
             for ri in range of (len of rtop):
                 rset[(rtop[ri])] is 1
             collect_free_assigns of [["block", (mast[1])], {}, rset]
-            # A rename-set name the module never BINDS at its top level, READ
-            # on a path that can run before its first write in the module: the
-            # rename answers that read from the module-private name (null, or a
-            # loud `undefined variable '<M>__<n>'` from another function) where
-            # the VM resolves it outward into the importer. Refused by name --
-            # see fr_scan's header for the measurement and why no cheap correct
-            # compile exists.
             local frn is module_freeread_name of [(mast[1]), rset, rtop]
             if frn != null:
-                throw of ("AOT: module '" + mname + "' READS '" + frn + "' on a path that can run before the module's own first write to it, and never binds it at its top level. On the VM that read resolves OUTWARD into the importing program (and dies `undefined variable '" + frn + "'` if the importer has none) while the write is call-local; the AOT splices the module under a private prefix, so the same read would answer from '" + mname + "__" + frn + "' -- null, silently. Refused rather than guessed (ouroboros#141 residual). THE EXIT is to give '" + frn + "' a definite first write ahead of that read -- an unconditional assignment at the top of the body that reads it, or a module top-level binding (measured: one such line restores lib/ui_w_special to the envelope). Marking the write `local` also works wherever the module-shadow guard admits it (it is refused in an observed/temporal function, and where the shadow's C block would not cover every later use).")
+                throw of ("AOT: module '" + mname + "' READS '" + frn + "' on a path that can run before the module's own first write. A call-local slot cannot represent a read from the module's builtin environment before that write. Give the function a definite first assignment or declare the binding at module scope.")
             # A module top-level binding made inside conditional control flow
             # cannot be represented: the namespace contains what RAN.
             if (module_has_toplevel_return of ["block", (mast[1])]) == 1:
@@ -14925,7 +14946,7 @@ define splice_module(mname, base, depth, out) as:
             if (len of condk) > 0:
                 throw of ("AOT: module '" + mname + "' creates the top-level binding '" + (condk[0]) + "' inside conditional control flow. The module dict is a snapshot of what RAN, and the AOT builds it statically — including it invents a key the VM does not have, omitting it drops one the VM does. Refused rather than guessed (ouroboros#141).")
             local rk is keys of rset
-            local ren is {}
+            local ren is {"@module": mname}
             for ri in range of (len of rk):
                 ren[(rk[ri])] is mname + "__" + (rk[ri])
             G_MODULE_ENVS[mname] is mpath
@@ -15202,6 +15223,7 @@ loop while ai < (len of argv):
 toks is eigen_tokenize of src
 ast is eigen_parse of toks
 ast is splice_static_loads of [ast, argv[0], 0]
+specialize_module_builtin_calls of ast
 if (has_computed_load_file of ast) == 1:
     throw of "AOT: load_file with a computed path cannot be spliced at build time and would run INTERPRETED inside the native program, where the program's compiled functions are not visible by name -- the loaded file transpiles, links, and dies 'undefined variable' at run time (ouroboros#127). Use a literal path (spliced at build time; #147 for the resolution rules) or keep the program on the VM."
 gen_c is emit_program of ast
