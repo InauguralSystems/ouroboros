@@ -73,12 +73,18 @@ static void check_int_operators(void) {
     val_decref(result);
 
     jmp_buf handler;
+    VM *vm_before = eigs_current->vm;
     aot_try_push(&handler);
     if (setjmp(handler) == 0) {
+        /* A compiled callback may raise across the builtin's VM frame. */
+        AotErrorSilence caller;
+        aot_error_silence_begin(&caller);
         aot_add(make_int(INT64_MAX), make_int(1));
+        aot_error_silence_end(&caller);
         assert(!"expected signed integer overflow to raise");
     }
     aot_try_pop();
+    assert(eigs_current->vm == vm_before);
     assert(g_error_kind == EK_VALUE && strstr(g_error_raw, "integer overflow"));
     g_has_error = g_error_print_pending = 0;
 }

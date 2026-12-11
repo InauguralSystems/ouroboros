@@ -142,6 +142,15 @@ static void aot_set_location(const char *file, int line) {
     __aot_ln = (line);                                                       \
     _aot_rl_result;                                                         \
 })
+typedef struct AotErrorSilence {
+    struct AotErrorSilence *prev;
+    VM *saved_vm;
+    int frame_count;
+    int current_line;
+} AotErrorSilence;
+static __thread AotErrorSilence *aot_silence_top;
+static AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
+static void aot_error_silence_end(const AotErrorSilence *s);
 static jmp_buf *aot_try_bufs[AOT_TRY_MAX];
 static int aot_try_frame_n[AOT_TRY_MAX];
 static Env *aot_try_call_env[AOT_TRY_MAX];
@@ -201,6 +210,7 @@ static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
 }
 static void aot_try_push(jmp_buf *b) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
+    aot_try_silence[aot_try_n] = aot_silence_top;
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
     aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
@@ -262,7 +272,7 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
  * here rather than calling that header inline so the indirect call sits
  * inside this file's AOT_FOREIGN, where test/run.sh's call-graph gate sees it. */
 #define AOT_GATED_VM(fn, arg) (eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg))
-#define AOT_GATED(fn, arg) ({ AotErrorSilence __es = aot_error_silence_begin(); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
+#define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
 static int aot_depth = 0;
@@ -271,6 +281,10 @@ static void aot_error_exit(void) {
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
+        /* A native callback can jump across its caller's temporary VM frame.
+         * Drop only the synthetic frames installed since this handler. */
+        while (aot_silence_top != aot_try_silence[aot_try_n - 1])
+            aot_error_silence_end(aot_silence_top);
         aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
         g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
         g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
@@ -286,12 +300,13 @@ static void aot_error_exit(void) {
                 aot_error_frames[i].file, aot_error_frames[i].line);
     exit(1);
 }
-typedef struct AotErrorSilence { VM *saved_vm; int frame_count; int current_line; } AotErrorSilence;
 static __thread VM aot_silence_vm;
 static EigsChunk aot_silence_chunk;
 static uint8_t aot_silence_code[1];
-static AotErrorSilence aot_error_silence_begin(void) {
-    AotErrorSilence s = {eigs_current->vm, 0, 0};
+static void aot_error_silence_begin(AotErrorSilence *s) {
+    s->prev = aot_silence_top;
+    s->saved_vm = eigs_current->vm;
+    aot_silence_top = s;
     if (!eigs_current->vm) {
         /* Only occupied stack and frame entries are live. Reinitializing
          * their full reserved capacity on every boxed operator is wasteful. */
@@ -304,8 +319,8 @@ static AotErrorSilence aot_error_silence_begin(void) {
         aot_silence_vm.owner = eigs_current;
         eigs_current->vm = &aot_silence_vm;
     }
-    s.frame_count = g_vm.frame_count;
-    s.current_line = g_vm.current_line;
+    s->frame_count = g_vm.frame_count;
+    s->current_line = g_vm.current_line;
     /* Runtime builtins have no source token and raise at line 0.  The VM
      * attributes those raises to its current bytecode line; the equivalent
      * AOT call site is the statement stamp. */
@@ -319,9 +334,9 @@ static AotErrorSilence aot_error_silence_begin(void) {
         f->ip = aot_silence_code;
         f->try_count = 1;
     }
-    return s;
 }
 static void aot_error_silence_end(const AotErrorSilence *s) {
+    aot_silence_top = s->prev;
     g_vm.frame_count = s->frame_count;
     g_vm.current_line = s->current_line;
     eigs_current->vm = s->saved_vm;
@@ -334,14 +349,14 @@ static void aot_error_silence_end(const AotErrorSilence *s) {
  * printed by the interpreted function before control reached the AOT catch. */
 static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
     if (aot_try_n <= 0) return AOT_FOREIGN(call_eigs_fn(fn, arg));
-    AotErrorSilence s = aot_error_silence_begin();
+    AotErrorSilence s; aot_error_silence_begin(&s);
     Value *res = AOT_FOREIGN(call_eigs_fn(fn, arg));
     aot_error_silence_end(&s);
     return res;
 }
 /* Painting the name blue: the macro's inner rt_error is the real function;
  * every call site in this header and in generated C dies cleanly after it. */
-#define rt_error(...) do { AotErrorSilence __es = aot_error_silence_begin(); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
+#define rt_error(...) do { AotErrorSilence __es; aot_error_silence_begin(&__es); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
 
 /* Validate a list-pattern RHS before any target is written.  The bytecode VM's
  * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
@@ -376,7 +391,7 @@ static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
  * A pending exception must immediately enter the generated catch handler. */
 static inline double aot_result_named(double x, const char *who) {
     if (__builtin_expect(isfinite(x), 1)) return x;
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     double result = eigs_math_result_named(x, who);
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
@@ -387,7 +402,7 @@ static inline double aot_result_named(double x, const char *who) {
 static inline double aot_buffer_read_num(const Value *buffer, int64_t index) {
     double cell = buffer->data.buffer.data[index];
     if (__builtin_expect(isfinite(cell), 1)) return cell;
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     double result = buffer_read_f64(buffer, index);
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
@@ -674,7 +689,7 @@ static inline Value *aot_slot_value(EigsSlot *sp) {
  * lookup misses through the same cold diagnostic as the bytecode VM. */
 static void aot_missing_name(Env *env, const char *name) {
     const char *module = (env && env->parent == g_builtin_env) ? aot_current_file : NULL;
-    AotErrorSilence saved = aot_error_silence_begin();
+    AotErrorSilence saved; aot_error_silence_begin(&saved);
     eigs_raise_missing_name(name, g_trace_current_line, module);
     aot_error_silence_end(&saved);
     aot_error_exit();
@@ -1063,7 +1078,7 @@ static inline int64_t aot_i64_neg(int64_t x) {
 /* Generated operators adopt their arguments. The runtime borrows operands
  * and produces an owned slot; release all three even on a caught error. */
 static inline Value *aot_binary(EigsOperator op, Value *a, Value *b) {
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     int equality = op == EIGS_OP_EQ || op == EIGS_OP_NE;
     EigsSlot result = eigs_op_binary(op, equality ? eigs_container_slot(a) : aot_operator_operand(a),
                                          equality ? eigs_container_slot(b) : aot_operator_operand(b));
@@ -1115,7 +1130,7 @@ static inline double aot_ddiv_uf(double a, double b) {
     return r;
 }
 static inline double aot_dmod(double a, double b) {
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     EigsSlot result = eigs_op_binary(EIGS_OP_MOD, slot_from_f64(a), slot_from_f64(b));
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
@@ -1168,7 +1183,7 @@ static inline Value *aot_num_view(EigsView *w, double d) {
     return &w->v;
 }
 static inline int aot_veq_op(Value *a, Value *b, const char *op) {
-    AotErrorSilence __es = aot_error_silence_begin();
+    AotErrorSilence __es; aot_error_silence_begin(&__es);
     int e = values_equal_op(a, b, op);
     aot_error_silence_end(&__es);
     if (__builtin_expect(g_has_error, 0)) aot_error_exit();
@@ -1725,7 +1740,7 @@ typedef struct { int start, end; } AotSliceBounds;
 static AotSliceBounds aot_slice_bounds(Value *target, Value *lo, Value *hi) {
     int len = 0, start = 0, end = 0;
     EigsNum original_lo, original_hi;
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     if (target->type == VAL_LIST) len = target->data.list.count;
     else if (target->type == VAL_STR) len = (int)val_str_len(target);
     else if (target->type == VAL_BUFFER) len = target->data.buffer.count;
@@ -2520,7 +2535,7 @@ static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
  * through aot_num, so `-s` on a string printed 0 where the VM stops
  * (#100 item 5). Consumes v, returns owned. */
 static Value *aot_unary(EigsOperator op, Value *v) {
-    AotErrorSilence silence = aot_error_silence_begin();
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
     EigsSlot result = eigs_op_unary(op, aot_operator_operand(v));
     aot_error_silence_end(&silence);
     val_decref(v);
