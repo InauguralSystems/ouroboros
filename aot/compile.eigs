@@ -9225,7 +9225,14 @@ define emit_args(node, fname, nm, bt) as:
     local argl is []
     for k in range of (len of elems):
         local s is ""
-        if (ptypes[k]) == "buf":
+        local actual is unwrap of elems[k]
+        if (ptypes[k] != "num") and (actual[0] == "ident") and ((g_fn_rebinds[actual[1]] == 1) or (g_native_int[actual[1]] == 1)):
+            # A sibling argument or the callee can replace a module binding.
+            # Keep the originally evaluated value alive through the call.
+            # A native integer also needs an owned box at this boundary.
+            g_stmt_tmp_used is 1
+            s is "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
+        elif (ptypes[k]) == "buf":
             # a buffer arg is a Value*: a plain ident -> its C name; a
             # buffer-returning call (e.g. `seed_blinker of W`) -> emit the call.
             local be is unwrap of elems[k]
