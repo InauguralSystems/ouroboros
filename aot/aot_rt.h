@@ -3801,6 +3801,26 @@ static Value *aot_dispatch(Value *table, double key, Value *ctx) {
     return res ? res : make_null();
 }
 
+/* The caller owns arg and may own the callee. A builtin can return arg
+ * itself or a borrowed child. Settle the references before propagating a
+ * pending error so a native catch cannot skip either operand's release. */
+static Value *aot_finish_call(Value *owned_fn, Value *arg, Value *result) {
+    if (g_exit_requested) exit(g_exit_code);
+    if (arg != result) {
+        if (arg && arg->type == VAL_LIST && result) {
+            for (int i = 0; i < arg->data.list.count; i++) {
+                if (list_get_ref(arg, i) == result) { val_incref(result); break; }
+            }
+        }
+        val_decref(arg);
+    }
+    val_decref(owned_fn);
+    if (g_has_error) {
+        val_decref(result);
+        aot_error_exit();
+    }
+    return result ? result : make_null();
+}
 static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     Value *fn = env_get(g, name);
     if (!fn) { rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name); aot_error_exit(); return NULL; }
@@ -3815,29 +3835,7 @@ static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    /* `exit of N` unwinds via g_has_error TOO (builtin_exit sets both flags);
-     * it is a clean requested exit, not an error — honor the code, print
-     * nothing (the VM's main clears g_has_error when g_exit_requested). */
-    if (g_exit_requested) exit(g_exit_code);
-    /* A raising builtin recorded its error via rt_error/builtin_throw (silent
-     * under the elevated g_try_depth) and RETURNED; running on from here is
-     * the run-past-error class (#103's sibling — the old code continued with
-     * a null result). Uncaught == fatal in the AOT: print the recorded
-     * diagnostic and die with the VM's uncaught exit code. */
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); return make_null(); }
-    /* A builtin may return the arg itself, or one of its elements BORROWED
-     * (e.g. append -> target = arg[0]). Mirror vm.c's direct-borrow heuristic:
-     * keep arg's ref if res IS arg; incref a borrowed arg-element before the arg
-     * is torn down. Owned returns aren't arg elements, so they're untouched. */
-    if (res == arg) return res;
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    return res;
+    return aot_finish_call(NULL, arg, res);
 }
 
 /* One `match` case comparison (#140 follow-on). The VM compiles match as
@@ -3917,19 +3915,7 @@ static Value *aot_call_value(Value *fn, Value *arg) {
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    if (g_exit_requested) exit(g_exit_code);
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); val_decref(fn); return make_null(); }
-    /* aot_call_name's direct-borrow compensation, verbatim. */
-    if (res == arg) { val_decref(fn); return res; }
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    val_decref(fn);
-    return res;
+    return aot_finish_call(fn, arg, res);
 }
 
 /* (round 95) CALLEE-BEFORE-ARGUMENT. The VM resolves the callee first: an
@@ -4071,18 +4057,7 @@ static Value *aot_call_dispatch(Value *fn, Value *arg) {
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    if (g_exit_requested) exit(g_exit_code);
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); val_decref(fn); return make_null(); }
-    if (res == arg) { val_decref(fn); return res; }
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    val_decref(fn);
-    return res;
+    return aot_finish_call(fn, arg, res);
 }
 /* A buffer slice passed immediately to a reduction is read-only. Its view
  * lives for this synchronous builtin call only. The VM implementation owns
@@ -4120,28 +4095,6 @@ static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
     else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    /* `exit of N` unwinds via g_has_error TOO (builtin_exit sets both flags);
-     * it is a clean requested exit, not an error — honor the code, print
-     * nothing (the VM's main clears g_has_error when g_exit_requested). */
-    if (g_exit_requested) exit(g_exit_code);
-    /* A raising builtin recorded its error via rt_error/builtin_throw (silent
-     * under the elevated g_try_depth) and RETURNED; running on from here is
-     * the run-past-error class (#103's sibling — the old code continued with
-     * a null result). Uncaught == fatal in the AOT: print the recorded
-     * diagnostic and die with the VM's uncaught exit code. */
-    if (g_has_error) aot_error_exit();
-    if (!res) { val_decref(arg); return make_null(); }
-    /* A builtin may return the arg itself, or one of its elements BORROWED
-     * (e.g. append -> target = arg[0]). Mirror vm.c's direct-borrow heuristic:
-     * keep arg's ref if res IS arg; incref a borrowed arg-element before the arg
-     * is torn down. Owned returns aren't arg elements, so they're untouched. */
-    if (res == arg) return res;
-    if (arg && arg->type == VAL_LIST) {
-        for (int i = 0; i < arg->data.list.count; i++) {
-            if (list_get_ref(arg, i) == res) { val_incref(res); break; }
-        }
-    }
-    val_decref(arg);
-    return res;
+    return aot_finish_call(NULL, arg, res);
 }
 #endif /* AOT_RT_H */
