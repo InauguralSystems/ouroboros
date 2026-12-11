@@ -3729,6 +3729,10 @@ define emit_cond_c(node, nm, bt) as:
         return cn1
     local n is unwrap of node
     if n[0] == "binop":
+        # Do not re-enter the slot reader on a child of a call-bearing
+        # expression. The value emitter preserves operand order and short-circuiting.
+        if ((n[1] == "and") or (n[1] == "or")) and ((has_call_node of node) == 1):
+            return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
         if n[1] == "and":
             return "(" + (emit_cond_c of [n[2], nm, bt]) + " && " + (emit_cond_c of [n[3], nm, bt]) + ")"
         if n[1] == "or":
