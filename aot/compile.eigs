@@ -9261,7 +9261,11 @@ define emit_args(node, fname, nm, bt) as:
                 # a buffer/dict/generic param or buffer C global is a Value* by
                 # name (NOT in the env — the env read would silently fetch
                 # null); otherwise read the env BORROWED.
-                if (bt[te[1]] == 1) or (g_dict[te[1]] == 1) or (g_genp[te[1]] == 1):
+                if g_tensor[te[1]] == 1:
+                    # Tensor locals live in native storage. A boxed parameter
+                    # borrows a materialized value for the statement.
+                    s is s + "aot_tmp(aot_tensor_to_value(" + (cn of te[1]) + "))"
+                elif (bt[te[1]] == 1) or (g_dict[te[1]] == 1) or (g_genp[te[1]] == 1):
                     s is s + (cn of te[1])
                 elif (nm[te[1]] == 1) and ((obs_name of te[1]) == 0):
                     # A NUMERIC C variable is not in the env either -- the same
