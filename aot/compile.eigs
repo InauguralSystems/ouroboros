@@ -8960,7 +8960,8 @@ define pf_arg_map(e, caller_locals) as:
                 em is (bm["#elems"])[(str of ei[1])]
             if (em == null) and (g_elem_maps[(eb[1])] != null):
                 em is (g_elem_maps[(eb[1])])[(str of ei[1])]
-            if (em != null) and ((len of (keys of em)) > 0):
+            # Element evidence can also be the scalar tags "num" or "gen".
+            if ((type of em) == "dict") and ((len of (keys of em)) > 0):
                 return em
         return null
     if e[0] == "dict":
