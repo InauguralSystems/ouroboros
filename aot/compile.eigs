@@ -4495,7 +4495,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local loop_source_line is str of g_emit_stmt_line[0]
         local loop_restamp is ""
         if (loop_condition_can_raise of node[1]) == 1:
-            loop_restamp is "g_trace_current_line = __aot_ln = " + loop_source_line + "; "
+            loop_restamp is "aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "); "
         # Observed programs: every loop carries the VM's per-iteration halting
         # (mirrors OP_LOOP_STALL_CHECK / OP_LOOP_CAP_CHECK). An observer-based
         # condition (contains a predicate) gets the stall check (can halt while
@@ -4595,7 +4595,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # unlike a body-tail store, `continue` cannot skip it.
         local plain_condition is emit_cond of [node[1], nm, bt]
         if loop_restamp != "":
-            plain_condition is "(g_trace_current_line = __aot_ln = " + loop_source_line + ", " + plain_condition + ")"
+            plain_condition is "(aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "), " + plain_condition + ")"
         local s is ind + "while (" + plain_condition + ") {\n"
         s is s + (emit_stmts of [node[2], ind + "    ", nm, bt, minits, lg])
         return s + ind + "}\n"

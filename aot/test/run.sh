@@ -85,7 +85,7 @@ for prog in test/*.eigs; do
   # an unnecessary source-line store on every loop back-edge.
   if [ "$name" = "t540_loop_scalar_no_restamp.eigs" ]; then
     scalar_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" 2>&1); scalar_gen_rc=$?
-    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(g_trace_current_line = __aot_ln = [0-9]+,' >/dev/null; then
+    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(aot_set_location\(aot_current_file, __aot_ln = [0-9]+\),' >/dev/null; then
       echo "FAIL: $name: non-raising scalar loop condition emitted a per-iteration line store"
       fail=1; rm -f "$bin"; continue
     fi
