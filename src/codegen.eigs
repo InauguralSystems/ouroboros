@@ -77,6 +77,8 @@ OP_LOOP_ENV_FRESH is 50
 OP_LOOP_ENV_END is 51
 OP_OBSERVE_ASSIGN is 56
 OP_OBSERVE_ASSIGN_LOCAL is 57
+OP_IMPORT is 64
+OP_IDIV is 100
 OP_INTERROGATE is 58
 OP_PREDICATE is 59
 OP_INTERROGATE_NAMED is 76
@@ -238,6 +240,8 @@ define cg_binop_code(op) as:
         return OP_SUB
     if op == "*":
         return OP_MUL
+    if op == "//":
+        return OP_IDIV
     if op == "/":
         return OP_DIV
     if op == "%":
@@ -472,29 +476,9 @@ define cg_load_name(c, name) as:
 # last observer — the foundation the predicates read. (Slot-based locals use the
 # _LOCAL variants; name-based stores use OBSERVE_ASSIGN with the name index.)
 #
-# Function-scope resolution mirrors compiler.c's emit_assign_for_tos, in its
-# exact arbitration order:
-#   1. an active lexical comprehension/catch binder shadows every slot and
-#      name in its parent environment;
-#   2. outside such a scope, an existing SLOT wins (params, earlier locals);
-#   3. a pre-scanned NAME-BOUND name (captured / interrogated / env-bound —
-#      see cg_scan_name_bound) binds by NAME in the frame env via
-#      OP_SET_FN_NAME_LOCAL, so name-keyed consumers (nested closures, the
-#      history/observer opcodes, catch/listcomp bindings) can resolve it;
-#   4. otherwise compute eligibility like C's local_eligible: a name that is
-#      NOT visible in an enclosing function (in_outer, cg_name_in_enclosing)
-#      and NOT a module name (in_module) gets a FRESH anonymous slot — this
-#      covers `local` too (C: an eligible local_only name slot-allocates);
-#   5. ineligible + `local`-marked -> OP_SET_FN_NAME_LOCAL (the explicit
-#      shadow; C's `local_only ||` disjunct);
-#   6. ineligible plain assign -> OP_SET_NAME: the chain walk mutates the
-#      enclosing function's binding (outward-mutable scope model) or the
-#      module binding — never a fresh local. Round 3: the in_outer arm was
-#      missing, so a nested define writing an enclosing name allocated its
-#      own local (silent wrong value; on pre-#99 main the READ side was a
-#      loud undefined-variable — the pre-scan alone converted it to silent).
-# At module scope C emits SET_NAME_LOCAL for `local`: bind in the CURRENT
-# scope, never walk the env chain.
+# Active lexical binders and existing slots take precedence. For a new
+# assignment, an outside binding determines the destination independently of
+# whether a closure captures or the observer reads this name (EigenScript#2474).
 define cg_store_name(c, name, local_only) as:
     if (has_key of [c.lexical, name]) and (c.lexical[name] > 0):
         local xidx is cg_const of [c, name]
@@ -511,42 +495,23 @@ define cg_store_name(c, name, local_only) as:
             cg_emit_u16 of [c, slot]
             cg_emit of [c, OP_SET_LOCAL]
             cg_emit_u16 of [c, slot]
-        elif has_key of [c.name_bound, name]:
-            local fidx is cg_const of [c, name]
-            cg_emit of [c, OP_OBSERVE_ASSIGN]
-            cg_emit_u16 of [c, fidx]
-            cg_emit of [c, OP_SET_FN_NAME_LOCAL]
-            cg_emit_u16 of [c, fidx]
-            cg_emit of [c, OP_OBSERVE_NAME_POST]
-            cg_emit_u16 of [c, fidx]
         else:
             local in_outer is cg_name_in_enclosing of [c, name]
-            local in_module is 0
-            if has_key of [MODULE_NAMES, name]:
-                in_module is 1
-            # in_globals veto inside local_eligible (round 5) — not a new
-            # arm: a builtin name is slot-ineligible, so a plain write
-            # falls through to SET_NAME (mutates the global binding) and a
-            # `local` write to the FN_NAME_LOCAL shadow, exactly like C.
-            if (in_outer == 0) and (in_module == 0) and ((cg_is_builtin of name) == 0):
+            local outside is (in_outer == 1) or (has_key of [MODULE_NAMES, name]) or ((cg_is_builtin of name) == 1)
+            if (not outside) and (not (has_key of [c.name_bound, name])):
                 local nslot is cg_add_local of [c, name]
                 cg_emit of [c, OP_OBSERVE_ASSIGN_LOCAL]
                 cg_emit_u16 of [c, nslot]
                 cg_emit of [c, OP_SET_LOCAL]
                 cg_emit_u16 of [c, nslot]
-            elif local_only == 1:
-                local lfidx is cg_const of [c, name]
-                cg_emit of [c, OP_OBSERVE_ASSIGN]
-                cg_emit_u16 of [c, lfidx]
-                cg_emit of [c, OP_SET_FN_NAME_LOCAL]
-                cg_emit_u16 of [c, lfidx]
-                cg_emit of [c, OP_OBSERVE_NAME_POST]
-                cg_emit_u16 of [c, lfidx]
             else:
                 local idx is cg_const of [c, name]
                 cg_emit of [c, OP_OBSERVE_ASSIGN]
                 cg_emit_u16 of [c, idx]
-                cg_emit of [c, OP_SET_NAME]
+                if outside and (local_only == 0):
+                    cg_emit of [c, OP_SET_NAME]
+                else:
+                    cg_emit of [c, OP_SET_FN_NAME_LOCAL]
                 cg_emit_u16 of [c, idx]
                 cg_emit of [c, OP_OBSERVE_NAME_POST]
                 cg_emit_u16 of [c, idx]
@@ -576,6 +541,13 @@ define cg_node(c, node) as:
     if t == "num":
         cg_emit of [c, OP_CONST]
         cg_emit_u16 of [c, cg_const of [c, node[1]]]
+        return null
+    if t == "import":
+        local idx is cg_const of [c, node[1]]
+        cg_emit of [c, OP_IMPORT]
+        cg_emit_u16 of [c, idx]
+        cg_emit of [c, OP_SET_NAME_LOCAL]
+        cg_emit_u16 of [c, idx]
         return null
     if t == "str":
         cg_emit of [c, OP_CONST]
@@ -1188,7 +1160,7 @@ define cg_scan_module_names(stmts) as:
             s is s[2]
         if s[0] == "assign":
             MODULE_NAMES[s[1]] is 1
-        if s[0] == "func":
+        if (s[0] == "func") or (s[0] == "import"):
             MODULE_NAMES[s[1]] is 1
         if s[0] == "destructure":
             local d_names is s[1]

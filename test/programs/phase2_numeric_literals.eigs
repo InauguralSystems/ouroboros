@@ -1,0 +1,7 @@
+print of [num_type of 1.0, num_type of 1, num_type of 1e0]
+print of [0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 9007199254740993]
+print of [num_type of -9223372036854775808, -9223372036854775808, -0.0]
+print of [-7 // 3, 7 // -3, -7 % 3, 1.0 // 0.1]
+quotient is 20
+quotient //= 3
+print of quotient

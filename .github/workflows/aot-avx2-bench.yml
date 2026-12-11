@@ -22,7 +22,8 @@ jobs:
       - name: Build EigenScript (pinned ref, source kept for the AOT toolchain)
         run: |
           git clone --filter=blob:none https://github.com/InauguralSystems/EigenScript.git /tmp/eigs
-          git -C /tmp/eigs checkout v0.48.0
+          pin=$(sed -n 's/^ARG EIGS_REF=//p' .devcontainer/Dockerfile)
+          git -C /tmp/eigs checkout --detach "$pin"
           make -C /tmp/eigs -j"$(nproc)"
 
       - name: Validate SIMD width on AVX2

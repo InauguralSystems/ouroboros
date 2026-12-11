@@ -1,0 +1,6 @@
+shared_value is 1
+define update_shared as:
+    shared_value is 7
+    print of what is shared_value
+update_shared of null
+print of shared_value

@@ -18,6 +18,8 @@
 # Tokenizer
 # ============================================================
 
+import utf8
+
 # Token types (strings for readability):
 # "num", "str", "ident", "op", "kw", "newline", "indent", "dedent", "eof"
 # "lparen", "rparen", "lbracket", "rbracket", "lbrace", "rbrace"
@@ -99,7 +101,7 @@ define _string_escape(source, slash, fstring, original, offset) as:
                 elif (cp > 0x10FFFF) or ((cp >= 0xD800) and (cp <= 0xDFFF)):
                     msg is "expected a Unicode scalar value in '\\u{...}'"
                 else:
-                    return [(_escape_utf8 of cp), pos + 1]
+                    return [(utf8.utf8_encode of cp), pos + 1]
     elif esc == "0":
         msg is "a string cannot hold a NUL byte yet"
 
@@ -113,18 +115,6 @@ define _string_escape(source, slash, fstring, original, offset) as:
         else:
             column is column + 1
     throw of ("ouroboros: " + msg + " at line " + (str of line) + ":" + (str of column))
-
-# The self-hosted bytecode compiler cannot emit an import of lib/utf8.
-define _escape_utf8(cp) as:
-    if cp < 128:
-        return chr of cp
-    local tail is chr of (128 + (cp & 63))
-    if cp < 2048:
-        return (chr of (192 + (cp >> 6))) + tail
-    tail is (chr of (128 + ((cp >> 6) & 63))) + tail
-    if cp < 65536:
-        return (chr of (224 + (cp >> 12))) + tail
-    return (chr of (240 + (cp >> 18))) + (chr of (128 + ((cp >> 12) & 63))) + tail
 
 # Full keyword list matching C lexer
 _keywords is ["is", "of", "define", "as", "if", "else", "elif", "loop", "while", "return", "and", "or", "not", "for", "in", "null", "true", "false", "try", "catch", "break", "continue", "import", "match", "case", "unobserved", "local", "prev", "at", "what", "who", "when", "where", "why", "how", "converged", "stable", "improving", "oscillating", "diverging", "equilibrium"]
@@ -452,17 +442,16 @@ define _tokenize_at(source, original, offset) as:
                         if (_is_hex_digit of (char_at of [source, pos + 2])):
                             is_hex is 1
                 if is_hex == 1:
-                    hval is 0
+                    hex_start is pos
                     pos is pos + 2
                     reading_hex is 1
                     loop while (pos < src_len) and (reading_hex == 1):
                         hch is char_at of [source, pos]
                         if (_is_hex_digit of hch):
-                            hval is (hval * 16) + (_hex_val of hch)
                             pos is pos + 1
                         else:
                             reading_hex is 0
-                    append of [tokens, ["num", hval, line]]
+                    append of [tokens, ["num", num of (substr of [source, hex_start, pos - hex_start]), line]]
                     handled is 1
             if (num_start == 1) and (handled == 0):
                 buf is ""
@@ -531,11 +520,11 @@ define _tokenize_at(source, original, offset) as:
                 else:
                     append of [tokens, ["ident", buf, line]]
                 handled is 1
-            # Three-character operators (<<=, >>=) — must precede the two-char
+            # Three-character operators (<<=, >>=, //=) — must precede the two-char
             # checks so longest-match wins.
             if (handled == 0) and ((pos + 2) < src_len):
                 three is (c + (char_at of [source, pos + 1])) + (char_at of [source, pos + 2])
-                if (three == "<<=") or (three == ">>="):
+                if (three == "<<=") or (three == ">>=") or (three == "//="):
                     append of [tokens, ["op", three, line]]
                     pos is pos + 3
                     handled is 1
@@ -575,7 +564,7 @@ define _tokenize_at(source, original, offset) as:
                     append of [tokens, ["op", two, line]]
                     pos is pos + 2
                     handled is 1
-                elif (two == "<<") or (two == ">>"):
+                elif (two == "<<") or (two == ">>") or (two == "//"):
                     append of [tokens, ["op", two, line]]
                     pos is pos + 2
                     handled is 1
@@ -1368,6 +1357,8 @@ define _compound_base_op(op) as:
         return "*"
     if op == "/=":
         return "/"
+    if op == "//=":
+        return "//"
     if op == "%=":
         return "%"
     if op == "&=":
@@ -1461,10 +1452,10 @@ define _p_parse_mul(p) as:
             op_line is _p_op_line of p
             _p_advance of p
             left is _p_finish_binop of [["binop", "*", left, _p_parse_unary of p, op_line], p]
-        elif op == "/":
+        elif (op == "/") or (op == "//"):
             op_line is _p_op_line of p
             _p_advance of p
-            left is _p_finish_binop of [["binop", "/", left, _p_parse_unary of p, op_line], p]
+            left is _p_finish_binop of [["binop", op, left, _p_parse_unary of p, op_line], p]
         elif op == "%":
             op_line is _p_op_line of p
             _p_advance of p
@@ -1925,6 +1916,8 @@ define _apply_binop(op, left, right) as:
         return left * right
     if op == "/":
         return left / right
+    if op == "//":
+        return left // right
     if op == "%":
         return left % right
     if op == "&":
@@ -2005,6 +1998,8 @@ define eigen_eval(node, env) as:
             return left * right
         if op == "/":
             return left / right
+        if op == "//":
+            return left // right
         if op == "%":
             return left % right
         # #1637: the host's own comparison -- a bool, with the C VM's raise on
@@ -2270,10 +2265,10 @@ define eigen_eval(node, env) as:
             source is read_text of path
         catch err:
             throw of f"import: module '{mod_name}' not found"
-        # Parse and eval in a child environment
+        # Imported modules start with a fresh builtin environment.
         mod_tokens is eigen_tokenize of source
         mod_ast is eigen_parse of mod_tokens
-        mod_env is _env_new of env
+        mod_env is _env_new of (_make_default_env of null)
         eigen_eval of [mod_ast, mod_env]
         # Collect bindings into a dict
         mod_dict is {}

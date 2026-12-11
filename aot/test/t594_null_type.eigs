@@ -1,0 +1,4 @@
+# EigenScript#2183. Exercise a literal and null read back from a slot.
+print of (type of null)
+values is [null]
+print of (type of values[0])
