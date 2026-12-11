@@ -31,3 +31,9 @@ try:
     unused is ([1, 2, 3] + (7 // 0))
 catch e:
     print of e.message
+# Resolving an expression callee must also precede a call-free argument.
+targets is []
+try:
+    targets[1] of (7 // 0)
+catch e:
+    print of e.message

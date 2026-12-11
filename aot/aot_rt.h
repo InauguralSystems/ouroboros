@@ -3023,6 +3023,8 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
  * boxed form would have carried, so the non-integral and out-of-range
  * diagnostics stay byte-identical. */
 static Value *aot_index_get_i(Value *target, double d) {
+    AotForOwned owned_target;
+    aot_for_owned_begin(&owned_target, NULL, target);
     Value *result = NULL;
     int i;
     if (target->type == VAL_LIST) {
@@ -3051,11 +3053,14 @@ static Value *aot_index_get_i(Value *target, double d) {
          * dict arm requires VAL_STR, so the final else raises. */
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
     }
-    val_decref(target);
+    aot_for_owned_end(&owned_target);
     return result ? result : make_null();
 }
 
 static Value *aot_index_get(Value *target, Value *idx) {
+    AotForOwned owned_target, owned_index;
+    aot_for_owned_begin(&owned_target, NULL, target);
+    aot_for_owned_begin(&owned_index, NULL, idx);
     Value *result = NULL;
     if (target->type == VAL_LIST && val_is_number(idx)) {
         EigsNum index = aot_subscript_number(idx);
@@ -3094,8 +3099,8 @@ static Value *aot_index_get(Value *target, Value *idx) {
          * read — answered null instead of raising. */
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
     }
-    val_decref(target);
-    val_decref(idx);
+    aot_for_owned_end(&owned_index);
+    aot_for_owned_end(&owned_target);
     return result ? result : make_null();
 }
 
@@ -3956,8 +3961,10 @@ static inline double aot_arg_num_at(Value *a, int k, const char *site) {
  * non-callable raises the VM's own message rather than being coerced. */
 static Value *aot_call_value(Value *fn, Value *arg) {
     if (!fn || (fn->type != VAL_BUILTIN && fn->type != VAL_FN)) {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s",
-                 fn ? val_type_name(fn->type) : "null");
+        const char *type = fn ? val_type_name(fn->type) : "null";
+        val_decref(arg);
+        val_decref(fn);
+        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", type);
     }
     Value *res;
     if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
@@ -4099,12 +4106,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
-    if (fn->type != VAL_BUILTIN && fn->type != VAL_FN)
-        rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", val_type_name(fn->type));
-    Value *res;
-    if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
-    else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
-    return aot_finish_call(fn, arg, res);
+    return aot_call_value(fn, arg);
 }
 /* A buffer slice passed immediately to a reduction is read-only. Its view
  * lives for this synchronous builtin call only. The VM implementation owns
