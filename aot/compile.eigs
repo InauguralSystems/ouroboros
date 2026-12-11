@@ -34,13 +34,13 @@ define c_escape(s) as:
     return out
 
 define binfn(op) as:
-    local m is {"+": "aot_add", "-": "aot_sub", "*": "aot_mul", "/": "aot_div", "%": "aot_mod", "&": "aot_band", "|": "aot_bor", "^": "aot_bxor", "<<": "aot_bshl", ">>": "aot_bshr", "==": "aot_eq", "!=": "aot_ne", "<": "aot_lt", ">": "aot_gt", "<=": "aot_le", ">=": "aot_ge"}
+    local m is {"+": "aot_add", "-": "aot_sub", "*": "aot_mul", "/": "aot_div", "//": "aot_idiv", "%": "aot_mod", "&": "aot_band", "|": "aot_bor", "^": "aot_bxor", "<<": "aot_bshl", ">>": "aot_bshr", "==": "aot_eq", "!=": "aot_ne", "<": "aot_lt", ">": "aot_gt", "<=": "aot_le", ">=": "aot_ge"}
     local r is m[op]
     if r == null:
         throw of ("AOT: unsupported binop " + op)
     return r
 
-ARITH_OPS is {"+": 1, "-": 1, "*": 1, "/": 1, "%": 1, "==": 1, "!=": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
+ARITH_OPS is {"+": 1, "-": 1, "*": 1, "/": 1, "//": 1, "%": 1, "==": 1, "!=": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
 # Bitwise infix ops: int64 two's-complement over the numeric value — exactly
 # the VM's INT_BINOP; operands must be numbers at runtime, so the boxed path
 # routes them through emit_num rather than a Value-level helper.
@@ -52,7 +52,7 @@ BIT_OPS is {"&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
 # claim it and boxed operands emit through CHECKED reads (aot_num_ck — loud
 # exactly where the VM raises, never a silent 0.0). `+` is NOT here (str+str
 # concatenates); comparisons are NOT here (defined on all values).
-NUMONLY_OPS is {"-": 1, "*": 1, "/": 1, "%": 1, "&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
+NUMONLY_OPS is {"-": 1, "*": 1, "/": 1, "//": 1, "%": 1, "&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
 
 # Value-bound maps (name -> max |value| upper bound, or null = unknown). Set
 # once per program in emit_program; read in the vectorized path to decide whether
@@ -850,11 +850,17 @@ g_locshadow is {}
 # F-OURO-35): reads/writes route through the aot_*_sh chain helpers, which
 # dispatch on __eigs_l binding presence AT RUNTIME — the VM's chain walk.
 g_boxshadow is {}
+# A function that writes a conditionally bound module name resolves the
+# destination at runtime. Its fresh frame owns the binding if neither
+# scope holds it. An existing frame binding wins on subsequent accesses.
+g_cond_env is {}
 G_SH_N is [0]
 define envc(name) as:
     if (module_public of name) == 1:
         if g_boxshadow[name] != 1:
             return module_env of name
+    if g_cond_env[name] == 1:
+        return "(aot_env_bound(__eigs_l, \"" + name + "\") || !aot_env_bound(__eigs_g, \"" + name + "\") ? __eigs_l : __eigs_g)"
     if g_envloc[name] == 1:
         return "__eigs_l"
     return "__eigs_g"
@@ -875,7 +881,7 @@ define env_read(name) as:
     local hp is ic_cache of 0
     if g_envloc[name] == 1:
         return "({ " + hp[0] + "aot_get_ic(__eigs_l, \"" + name + "\", " + hp[1] + "); })"
-    return "({ " + hp[0] + "aot_get_named_ic(__eigs_g, \"" + name + "\", " + hp[1] + "); })"
+    return "({ " + hp[0] + "aot_get_named_ic(" + (envc of name) + ", \"" + name + "\", " + hp[1] + "); })"
 # Numeric env read/write through the NaN-boxed slot (#130). A per-site static
 # holds the name's hash so it is computed once per site rather than once per
 # access; the runtime helpers delegate every miss and non-numeric case back to
@@ -903,7 +909,7 @@ define env_read_num(name, site) as:
     local hp is ic_cache of 0
     if g_envloc[name] == 1:
         return "({ " + hp[0] + "aot_get_num_local_ic(__eigs_l, \"" + name + "\", " + hp[1] + ", " + site + "); })"
-    return "({ " + hp[0] + "aot_get_num_named_ic(__eigs_g, \"" + name + "\", " + hp[1] + ", " + site + "); })"
+    return "({ " + hp[0] + "aot_get_num_named_ic(" + (envc of name) + ", \"" + name + "\", " + hp[1] + ", " + site + "); })"
 define ic_hash_only(tag) as:
     local hn is (str of tag) + (str of (G_IC_N[0]))
     G_IC_N[0] is (G_IC_N[0]) + 1
@@ -936,7 +942,7 @@ define env_readb(name) as:
     local hp is ic_cache of 0
     if g_envloc[name] == 1:
         return "({ " + hp[0] + "aot_getb_ic(__eigs_l, \"" + name + "\", " + hp[1] + "); })"
-    return "({ " + hp[0] + "aot_getb_named_ic(__eigs_g, \"" + name + "\", " + hp[1] + "); })"
+    return "({ " + hp[0] + "aot_getb_named_ic(" + (envc of name) + ", \"" + name + "\", " + hp[1] + "); })"
 
 # A call to a tensor builtin (matmul/add/relu)?
 define is_tensor_call(node) as:
@@ -1284,227 +1290,18 @@ define is_bool_expr(node) as:
         return 0
     return 0
 
+# A native C double is a storage specialization for an f64. Inferring only
+# "some number" used to suffice; now an int stored that way loses its kind
+# and can lose bits. Dynamic expressions retain their owned runtime value.
 define is_num_expr(node, nm, bt) as:
-    local t is node[0]
-    if t == "_line":
-        return is_num_expr of [node[2], nm, bt]
-    if t == "num":
-        return 1
-    if t == "predicate":
-        # #1637: a predicate verdict is a bool, not a number
-        return 0
-    if t == "ident":
-        if (module_public of node[1]) == 1:
-            return 0
-        if nm[node[1]] == 1:
+    local n is unwrap of node
+    if n[0] == "num":
+        if (num_type of n[1]) == "float":
             return 1
         return 0
-    if t == "dot":
-        # (round 177) `x.f` is numeric when the current field map says f
-        # is "num" on x -- the same lookup the return classifier has had
-        # since round 167. Without it a bare field read was never numeric
-        # by itself: DMG's `local pc is cpu.pc` in fetch8 became a boxed
-        # env local (then every use of pc was a checked unbox or a boxed
-        # index read), while `cpu.pc + 0` was numeric through the literal.
-        local dm is unwrap of node[1]
-        if dm[0] == "ident":
-            local fl is g_cur_fmap[(dm[1]) + ".#fields"]
-            if fl != null:
-                if (field_cls of [fl, node[2]]) == "num":
-                    return 1
-        return 0
-    if t == "binop":
-        # num-only ops are numeric-or-raise whatever the operands are (#65
-        # inc. 2): claiming them numeric stops the greatest-fixpoint pass
-        # demoting accumulators whose RHS reads a boxed name (the for-in
-        # cascade, crc32's table read). Boxed operands emit via aot_num_ck.
-        # #1637: ...except a CERTAIN bool operand: that expression raises on
-        # every execution, and the boxed helper raises it with the VM's text
-        # (`cannot apply '-' to bool and num`), where a checked unbox names
-        # only "a numeric context".
-        if (NUMONLY_OPS[node[1]] == 1) or (node[1] == "+"):
-            if ((is_bool_expr of node[2]) == 1) or ((is_bool_expr of node[3]) == 1):
-                return 0
-        if NUMONLY_OPS[node[1]] == 1:
+    if n[0] == "ident":
+        if ((module_public of n[1]) != 1) and (nm[n[1]] == 1):
             return 1
-        # `+` is polymorphic (str+str concatenates) but the VM raises on any
-        # num/non-num mix, so ONE provably numeric side makes the whole
-        # expression numeric-or-raise.
-        if node[1] == "+":
-            # (round 103) ...but a STRING LITERAL operand is decisive the
-            # other way, and it outranks the "one numeric side" rule above.
-            # `"msg: " + key` can never be numeric arithmetic in any
-            # execution, so calling it numeric-or-raise sent emit_num into
-            # the str node, where it threw an INTERNAL assertion --
-            # "AOT: emit_num on non-numeric node str", naming an emitter
-            # function and an AST node kind, no source line, no identifier,
-            # and not the real cause. No C was emitted at all.
-            #
-            # The real cause is that `key` was defaulted numeric because
-            # the program has no call site for its function -- the same
-            # "classification is a DEFAULT, not evidence" shape as #168,
-            # one stratum over. So the expression is not numeric-or-raise:
-            # at runtime the param may well hold a string and the VM
-            # concatenates happily. The boxed path handles BOTH outcomes
-            # (concatenate, or raise exactly as the VM does), so returning
-            # 0 here is both safe and strictly better than guessing.
-            #
-            # This is aimed squarely at LIBRARIES, whose whole purpose is
-            # functions their own file never calls: it refused NINE of the
-            # 75 real stdlib modules (args, config, io, log, state,
-            # template, test, ui_w_dialog, ui_w_menu) -- the single most
-            # frequent AOT failure in the standard library -- and it
-            # survives the consumer shape too, since any program using a
-            # SUBSET of a library's API leaves the rest uncalled.
-            if (chain_has_str of node) == 1:
-                return 0
-            if (is_num_expr of [node[2], nm, bt]) == 1:
-                return 1
-            return is_num_expr of [node[3], nm, bt]
-        # and/or return an OPERAND — numeric only when both sides are.
-        if (node[1] == "and") or (node[1] == "or"):
-            if (is_num_expr of [node[2], nm, bt]) == 0:
-                return 0
-            return is_num_expr of [node[3], nm, bt]
-        if ARITH_OPS[node[1]] == null:
-            return 0
-        # #1637: a comparison yields a bool whatever its operands are.
-        if CMP_OPS[node[1]] == 1:
-            return 0
-        if (is_num_expr of [node[2], nm, bt]) == 0:
-            return 0
-        if (is_num_expr of [node[3], nm, bt]) == 0:
-            return 0
-        return 1
-    if t == "unary":
-        # #1637: `not` yields a bool; `-`/`~` of a certain bool raise, and the
-        # boxed helpers name the bool as the VM does.
-        if node[1] == "not":
-            return 0
-        if (is_bool_expr of node[2]) == 1:
-            return 0
-        return is_num_expr of [node[2], nm, bt]
-    if t == "index":
-        local tgt is unwrap of node[1]
-        if tgt[0] == "ident":
-            if bt[tgt[1]] == 1:
-                return is_num_expr of [node[2], nm, bt]
-            # (round 187, #203) `t[i]` on a tensor-classified name with a
-            # numeric index is the raw element (aot_tensor_num_at).
-            if (g_tensor_buf[tgt[1]] == 1) and (g_cur_params[tgt[1]] != 1):
-                return is_num_expr of [node[2], nm, bt]
-        if (index_of_buf_field of [node, g_cur_fmap]) == 1:
-            # (round 165) `x.f[i]` on a buffer-created field: emitted through
-            # aot_index_num_ib (a checked, borrowed buffer read).
-            return is_num_expr of [node[2], nm, bt]
-        if (elem_class_of of [node, g_cur_fmap]) == "num":
-            # (round 170) `c[k]`, k literal, on a list whose element map says
-            # the slot holds a number (aot_index_num_ib, no Value).
-            return 1
-        return 0
-    if t == "call":
-        local callee is unwrap of node[1]
-        if (callee[0] == "ident") and ((module_public of callee[1]) == 1):
-            return 0
-        # #1637: a predicate verdict is a bool, like the bare form above
-        if callee[0] == "predicate":
-            return 0
-        if callee[0] == "ident":
-            # (round 169) a dispatch through a SHADOW table yields a double
-            # (every handler is declared double): numeric.
-            if callee[1] == "dispatch":
-                local sdarg is unwrap of node[2]
-                if (sdarg[0] == "list") and ((len of sdarg) == 2) and ((len of (sdarg[1])) == 3):
-                    local sdt is unwrap of (sdarg[1])[0]
-                    if (sdt[0] == "ident") and (g_shadow_tbl[(sdt[1])] == 1):
-                        return 1
-            # (round 105) EVERY builtin-name arm below is gated on the name
-            # NOT being a user function. These recognizers tested the NAME
-            # first and reached the g_funcs check only by falling through, so
-            # a user's own `define dot(a, b)` was compiled to a dead static
-            # function while the call site resolved the BUILTIN -- exit 0 and
-            # a wrong number, the worst class below a crash. `dot`'s arm made
-            # it unreachable outright by returning 0 over the g_funcs check;
-            # `exp` and `sqrt` returned 1 unconditionally and emit_num then
-            # emitted the C intrinsic. Reach: lib/math.eigs:74 defines `dot`
-            # as a documented headline function, and lib/math.eigs is one of
-            # the modules that BUILD, so the stdlib sweep is structurally
-            # blind to it -- no AOT: line, no gcc error, just 0 instead of 32.
-            #
-            # Gating all six rather than the three that were exploitable:
-            # `len`/`sum`/`norm` only escaped because their arms happen to
-            # fall through on a non-buffer argument, which is luck, not
-            # design -- a user-defined `len` called on a buffer would have
-            # been intercepted too. Round 104 added exactly this guard at the
-            # two return-class sites; this is the same guard one stratum over,
-            # applied to the whole family instead of the reported names.
-            if (callee[1] == "len") and (g_funcs["len"] == null):
-                local a is unwrap of node[2]
-                if a[0] == "ident":
-                    if bt[a[1]] == 1:
-                        return 1
-            if (callee[1] == "dot") and (g_funcs["dot"] == null):
-                # mirror emit_num's fast-path gate exactly (both C-buffer
-                # idents, or a slice form) — a boxed-operand dot routes
-                # through the generic boxed-call fallback instead, and the
-                # claim here must not exceed what emit_num intercepts.
-                local darg is unwrap of node[2]
-                if darg[0] == "list":
-                    local del is darg[1]
-                    if (len of del) == 2:
-                        local dea is unwrap of del[0]
-                        local deb is unwrap of del[1]
-                        if (dea[0] == "slice") or (deb[0] == "slice"):
-                            return 1
-                        if (dea[0] == "ident") and (deb[0] == "ident"):
-                            if (bt[dea[1]] == 1) and (bt[deb[1]] == 1):
-                                return 1
-                return 0
-            if (callee[1] == "sum") and (g_funcs["sum"] == null):
-                local sa is unwrap of node[2]
-                if sa[0] == "slice":
-                    return 1
-                if sa[0] == "ident":
-                    if bt[sa[1]] == 1:
-                        return 1
-            if (callee[1] == "norm") and (g_funcs["norm"] == null):
-                local na is unwrap of node[2]
-                if na[0] == "slice":
-                    return 1
-                if na[0] == "ident":
-                    if bt[na[1]] == 1:
-                        return 1
-            if (callee[1] == "sign_extend") and (g_funcs["sign_extend"] == null):
-                # (round 175) numeric when the argument is a 2-element list
-                # literal of numeric expressions (emit_num's intrinsic arm
-                # takes exactly that shape; anything else is the builtin).
-                local sea is unwrap of node[2]
-                if (sea[0] == "list") and ((len of sea) == 2) and ((len of (sea[1])) == 2):
-                    if ((is_num_expr of [(sea[1])[0], nm, bt]) == 1) and ((is_num_expr of [(sea[1])[1], nm, bt]) == 1):
-                        return 1
-                return 0
-            if ((callee[1] == "exp") or (callee[1] == "sqrt") or (callee[1] == "floor") or (callee[1] == "ceil") or (callee[1] == "round") or (callee[1] == "abs")) and (g_funcs[(callee[1])] == null):
-                # (round 172) floor/ceil/round/abs join this arm: the VM's
-                # builtins are `make_num(floor(x))` etc. for a number and an
-                # ARG_GUARD error otherwise, so a provably numeric argument
-                # makes the call numeric and emit_num's intrinsic fires.
-                # (round 137, #183) sqrt/exp are ELEMENTWISE over a list
-                # on the VM (`sqrt of [xs]` is [1, 2, 3]); the intrinsic
-                # arm is numeric only when the ARGUMENT provably is --
-                # otherwise the build died "emit_num on non-numeric node
-                # list", an internal assertion, where the VM runs. Kept
-                # in lockstep with emit_num's arms (they intercept every
-                # shape claimed here, or emit_num/emit_val recurse).
-                if (is_num_expr of [node[2], nm, bt]) == 1:
-                    return 1
-                return 0
-            # (round 132, #177) a PARAMETER named like a compiled function
-            # shadows it: the call goes through the parameter's value, not the
-            # C function (gcc: "called object 'eig_handler' is not a function").
-            if (g_funcs[callee[1]] != null) and (g_cur_params[callee[1]] != 1):
-                if (g_funcs[callee[1]])["ret"] == "double":
-                    return 1
-        return 0
     return 0
 
 # ---- integer-typing analysis (the matmul lever) ----
@@ -1793,7 +1590,7 @@ define infer_int(stmts, params, nm, bt) as:
         # ...but never a param the numeric map calls BOXED. Int-forcing keyed
         # on USE alone (`events[idx]` forces idx), so a Value* parameter --
         # boxed by caller evidence -- got int-typed and every emission wrote
-        # the bare C name into arithmetic: `make_num((eig_idx + 1))` on a
+        # the bare C name into arithmetic: `make_float((eig_idx + 1))` on a
         # Value*, gcc rejects, no binary, no diagnostic. Third inference pass
         # to disagree with the declared type in one session; the rule is the
         # CLAUDE.md one and it applies to every pass separately: declared type
@@ -2531,7 +2328,7 @@ define slice_arg_parts(argnode, nm, bt) as:
                 # the boxed read said "undefined variable 'n'" where the VM
                 # says "cannot slice number". Box it and let the slice
                 # helper's own type rule raise the VM's message.
-                cbuf is "make_num(" + (cn of bnm) + ")"
+                cbuf is "make_float(" + (cn of bnm) + ")"
             else:
                 cbuf is env_readb of bnm
         # (round 93) default upper bound goes through the VM's own
@@ -2668,6 +2465,12 @@ define checked_num_can_box(node, bt) as:
         return 0
     return 1
 
+# The magnitude of INT64_MIN is not a signed C decimal literal.
+define c_int_literal(v) as:
+    if v == -9223372036854775808:
+        return "INT64_MIN"
+    return "INT64_C(" + (str of v) + ")"
+
 define emit_num(node, nm, bt, raw) as:
     local t is node[0]
     # #1637: a certain bool in a numeric position (an index, a bound, an
@@ -2693,6 +2496,8 @@ define emit_num(node, nm, bt, raw) as:
     local osite is G_NUM_SITE[0]
     if (t != "ident") and (t != "_line"):
         G_NUM_SITE[0] is null
+    if t == "binop" or t == "unary" or t == "call":
+        return "aot_num_ck(" + (emit_val of [node, nm, bt]) + ")"
     if t == "ident":
         if (g_cur_fresh_for[node[1]] == 1) and (g_cur_active_for[node[1]] != 1):
             return "aot_num_ck(aot_undefined_name(\"" + node[1] + "\"))"
@@ -2914,7 +2719,7 @@ define emit_num(node, nm, bt, raw) as:
                 return "aot_sqrt(" + (emit_num of [node[2], nm, bt, 0]) + ")"
             # (round 172) floor/ceil/round/abs on a PROVABLY numeric argument
             # are the libm call the VM's builtin makes (builtins.c:
-            # `make_num(floor(x))` on a number argument, and siblings; make_num guards,
+            # `make_float(floor(x))` on a number argument, and siblings; make_num guards,
             # so num_guard here matches). Before this, `floor of (addr / 0x4000)`
             # on DMG's every memory read was aot_call_resolve + make_num +
             # aot_call_dispatch + unbox. A boxed argument still takes the
@@ -3122,7 +2927,7 @@ define emit_val(node, nm, bt) as:
     # (round 169) a shadow-table dispatch is "numeric" to the classifier
     # (every handler returns a double) but may answer NULL for a missing
     # entry; in a VALUE context it goes through the null-capable helper,
-    # never through make_num(emit_num(...)) -- t279's out-of-range print
+    # never through make_float(emit_num(...)) -- t279's out-of-range print
     # died at the numeric fallback when the shortcut below took it.
     local _vn is unwrap of node
     if (type of _vn) == "list":
@@ -3141,8 +2946,10 @@ define emit_val(node, nm, bt) as:
         local _bv is emit_bool_c of [node, nm, bt]
         if _bv != "":
             return "make_bool(" + _bv + ")"
+    if _vn[0] == "num" and (num_type of _vn[1]) == "int":
+        return "make_int(" + (c_int_literal of _vn[1]) + ")"
     if (is_num_expr of [node, nm, bt]) == 1:
-        return "make_num(" + (emit_num of [node, nm, bt, 0]) + ")"
+        return "make_float(" + (emit_num of [node, nm, bt, 0]) + ")"
     local t is node[0]
     if t == "_line":
         return emit_val of [node[2], nm, bt]
@@ -3213,6 +3020,8 @@ define emit_val(node, nm, bt) as:
                     # in-body (answer from the tape, both sides agree) from
                     # after (raise, both sides agree).
                     return "aot_undefined_name(\"" + ie[1] + "\")"
+                if g_cond_env[ie[1]] == 1:
+                    return "(aot_env_bound(" + (envc of ie[1]) + ", \"" + ie[1] + "\") ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
                 if (bound_bit_of of [ie[1], nm]) == 1:
                     return "(" + (cn of ie[1]) + "_b ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
                 if ((obs_name of ie[1]) == 1) and (g_bound_bit[ie[1]] == 1) and (g_cur_localmarked[ie[1]] != 1):
@@ -3230,7 +3039,7 @@ define emit_val(node, nm, bt) as:
                 # call binding. A C parameter is not in the AOT Env, so read
                 # the per-activation mirror emitted by emit_function.
                 if (ik == 2) and ((g_cur_params[ie[1]] == 1) or (((G_CUR_FN[0]) != "<module>") and (g_module_names[ie[1]] != 1) and (nm[ie[1]] == 1))):
-                    return "make_num((double)" + (cn of ie[1]) + "__when)"
+                    return "make_int(" + (cn of ie[1]) + "__when)"
                 return "aot_interrogate_named(__eigs_g, \"" + (c_escape of ie[1]) + "\", " + (str of ik) + ", " + (emit_val of [node[2], nm, bt]) + ")"
             # The grammar admits expression operands.  Only `what` has a
             # value projection useful to the AOT; the other kinds receive the
@@ -3279,8 +3088,8 @@ define emit_val(node, nm, bt) as:
         local itgt is unwrap of node[1]
         if (itgt[0] == "ident") and (bt[itgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
             if (has_call_node of node[2]) == 1:
-                return "make_num(" + (seq_buftgt of ["aot_buf_get", (cn of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
-            return "make_num(aot_buf_get(" + (cn of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
+                return "make_float(" + (seq_buftgt of ["aot_buf_get", (cn of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
+            return "make_float(aot_buf_get(" + (cn of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
         if (num_store_ok of [node[2], nm, bt]) == 1:
             local bib is emit_val_borrow of [node[1], nm, bt, node[2]]
             if bib != "":
@@ -3349,8 +3158,7 @@ define emit_val(node, nm, bt) as:
             # here printed 0 for `-s` on a string where the VM stops.
             return "aot_neg(" + (emit_val of [node[2], nm, bt]) + ")"
         if uop == "~":
-            # numeric at runtime (VM errors otherwise) — emit_num handles boxed
-            return "make_num(" + (emit_num of [node, nm, bt, 0]) + ")"
+            return "aot_bnot(" + (emit_val of [node[2], nm, bt]) + ")"
         throw of ("AOT: cannot emit value unary '" + uop + "'")
     if t == "binop":
         local bop is node[1]
@@ -3358,11 +3166,6 @@ define emit_val(node, nm, bt) as:
         if len of node > 5:
             if (node[4] != node[5]) or (node[5] != g_emit_stmt_line[0]):
                 vbline is node[4]
-        # bitwise on boxed operands (e.g. an env-boxed loop var): operands are
-        # numbers at runtime (the VM errors otherwise), so emit through the
-        # numeric path — emit_num reads boxed idents via aot_num(aot_get).
-        if BIT_OPS[bop] == 1:
-            return "make_num(" + (emit_num of [node, nm, bt, 0]) + ")"
         # `and`/`or` short-circuit and return the OPERAND value (1 and 2 -> 2,
         # 0 or 3 -> 3), not a boolean. is_truthy does NOT consume, so the kept
         # operand survives; the discarded one is decref'd. The right operand is
@@ -4374,7 +4177,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 local barg is unwrap of cc[2]
                 if barg[0] == "list":
                     return ind + (bt_rebind of [name, "aot_call_name(__eigs_g, \"" + (unwrap of cc[1])[1] + "\", " + (emit_val of [cc[2], nm, bt]) + ")"]) + bobs
-                return ind + (bt_rebind of [name, "aot_call_name(__eigs_g, \"" + (unwrap of cc[1])[1] + "\", make_num(" + (emit_num of [cc[2], nm, bt, 0]) + "))"]) + bobs
+                return ind + (bt_rebind of [name, "aot_call_name(__eigs_g, \"" + (unwrap of cc[1])[1] + "\", make_float(" + (emit_num of [cc[2], nm, bt, 0]) + "))"]) + bobs
             # buffer var assigned from a call: a USER function goes through
             # the typed C call; a BUILTIN callee (e.g. trim/substr on a
             # string riding the buf class) must NOT — g_funcs[builtin] is
@@ -4493,6 +4296,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     if six != "":
                         sip is sip + "EigsSlot _sii = " + six + "; "
                         sif is "aot_lv_index_s"
+                    elif (is_int_expr of si[2]) == 1:
+                        sip is sip + "long _sii = " + (emit_int of si[2]) + "; "
+                        sif is "aot_lv_index_i"
                     elif (is_num_expr of [si[2], nm, bt]) == 1:
                         sip is sip + "double _sii = " + (emit_num of [si[2], nm, bt, 0]) + "; "
                         sif is "aot_lv_index_i"
@@ -4851,7 +4657,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if (is_num_expr of [node[1], nm, bt]) == 1:
             local nv is emit_num of [node[1], nm, bt, 0]
             if g_ret_type == "Value*":
-                return emit_return of ["Value*", "make_num(" + nv + ")", ind, ""]
+                return emit_return of ["Value*", "make_float(" + nv + ")", ind, ""]
             return emit_return of ["double", nv, ind, ""]
         local vv is emit_val of [node[1], nm, bt]
         if g_ret_type == "double":
@@ -4961,6 +4767,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local prior_for_bt is bt[fvar]
         local prior_for_dict is g_dict[fvar]
         local prior_for_tensor is g_tensor[fvar]
+        if _lsc_early == 1 and (obs_name of fvar) != 1:
+            slot_binder is "__for_slot_" + (cn of fvar)
+            fo is fo + ind + "  EigsSlot " + slot_binder + " = slot_null();\n"
+            g_cur_for_slot[fvar] is slot_binder
+            bt[fvar] is 0
+            g_dict[fvar] is 0
+            g_tensor[fvar] is 0
         if (fresh_storage == 1) and (_lsc_early == 0) and ((obs_name of fvar) == 0):
             if (g_forunbox[fvar] != null) or (nm[fvar] == 1):
                 local fresh_ctype is "double"
@@ -5097,32 +4910,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # both refuse rather than answer wrongly.
             if (obs_name of fvar) == 1:
                 throw of ("AOT: '" + fvar + "' is a loop-scoped for binder (module-bound or interrogated name) in an OBSERVED program; observed reads resolve through the env, which a block-scoped C variable cannot shadow (see EigenScript#1056).")
-            if bt[fvar] == 1:
-                throw of ("AOT: '" + fvar + "' is a loop-scoped for binder over a BOXED binding; per-iteration ownership past break is not emitted yet (see EigenScript#1056).")
-            # (round 120, #198) the block-local is a C double, so the
-            # iterable must PROVABLY yield numbers (range, a buffer, an
-            # all-numeric literal list -- the unbox scan's own test). A
-            # string binder built and died at run time with the AOT's own
-            # message where the VM prints a null b a; refuse by name at
-            # build time instead. A boxed loop-scoped binder is the
-            # unbuilt arm above.
-            if (iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1:
-                throw of ("AOT: '" + fvar + "' is a loop-scoped for binder (module-bound or interrogated name in a function) over an iterable that is not provably numeric; the block-local is a C double, and a boxed per-iteration binder is not emitted yet (ouroboros#198).")
-            fo is fo + ind + "    double " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
-            if (g_bound_bit[fvar] == 1) or (g_cur_bound_bit[fvar] == 1):
-                fo is fo + ind + "    int " + (cn of fvar) + "_b = 1;   /* block-local shadow bit (round 117/119) */\n"
+            # The slot lives for the loop and owns each successive binder.
+            # AotForOwned drains it both on normal exit and on unwind.
+            fo is fo + ind + "    aot_lv_set(&" + slot_binder + ", aot_iter_get(" + itv + ", " + kv + "));\n"
             if g_traced == 1:
-                fo is fo + ind + "    aot_trace_assign(\"" + fvar + "\", " + (cn of fvar) + ");\n"
-            # (round 65) the BODY READS must take the C block-local too. In a
-            # traced program an interrogated non-module binder is in no
-            # numeric map, so body reads emitted ENV reads while the write
-            # went to the C var -- storage disagreement (invariant 14),
-            # executed: the AOT died rc 1 "undefined variable 'q'" on a
-            # VM-valid program. Seed nm for the body emission; restored
-            # right after emit_stmts below, so post-loop reads stay env
-            # reads that die exactly where the VM's loop-scoping dies.
+                fo is fo + ind + "    { Value* __fv = aot_lv_get(&" + slot_binder + "); aot_trace_assign_val(\"" + fvar + "\", __fv); val_decref(__fv); }\n"
             lsc_nm_prev is nm[fvar]
-            nm[fvar] is 1
+            nm[fvar] is 0
             lsc_seeded is 1
         if (lscope == 0) and (g_cur_for_slot[fvar] != null):
             fo is fo + ind + "    aot_lv_set(&" + g_cur_for_slot[fvar] + ", aot_iter_get(" + itv + ", " + kv + "));\n"
@@ -5700,6 +5494,8 @@ define vec_loop(loopnode, nm, bt) as:
     if lhs[0] != "ident":
         return null
     local ctr is lhs[1]
+    if nm[ctr] != 1:
+        return null
     local bound is unwrap of cond[3]
     # bound may be any loop-invariant numeric expression (e.g. n - 1), but must
     # not reference the counter (that's a degenerate loop the scalar path handles).
@@ -6284,6 +6080,8 @@ define outvec_loop(node, nm, bt) as:
     if lhs[0] != "ident":
         return null
     local O is lhs[1]
+    if nm[O] != 1:
+        return null
     local OBOUND is cond[3]
     local raw is node[2]
     local stmts is []
@@ -6610,6 +6408,8 @@ define matmul_loop(node, nm, bt) as:
     if clhs[0] != "ident":
         return null
     local I is clhs[1]
+    if nm[I] != 1:
+        return null
     local raw is node[2]
     local stmts is []
     for k in range of (len of raw):
@@ -6704,6 +6504,8 @@ define rowmap_loop(node, nm, bt) as:
     if lhs[0] != "ident":
         return null
     local D is lhs[1]
+    if nm[D] != 1:
+        return null
     local BOUND is cond[3]
     local raw is node[2]
     local stmts is []
@@ -7297,17 +7099,8 @@ define func_ret_type_inner(fn, fbt, fgen, fdict) as:
     collect_return_nodes of [fn[3], rets]
     if (len of rets) == 0:
         return "void"
-    # The function is `double` only if EVERY reachable return is numeric under
-    # the same classification the return emitter uses. If ANY return is boxed,
-    # declare Value* so a numeric return boxes (make_num) and a boxed return
-    # stays a Value* — never coerce a boxed value through aot_num (which would
-    # silently miscompile a mixed-return function).
-    local ftt is infer_tensors of fn[3]
-    local rba is collect_assigns of [fn[3], {}]
-    for i in range of (len of rets):
-        if (return_node_is_boxed of [rets[i], fbt, ftt, rba, fgen, fdict]) == 1:
-            return "Value*"
-    return "double"
+    # A numeric return can hold an exact int64 or a binary64.
+    return "Value*"
 
 # Does this function return a TENSOR (its return ident is a tensor local)? Such a
 # call yields a boxed nested-list Value at the caller, not a buffer global.
@@ -8157,6 +7950,8 @@ define func_ptypes(fn) as:
             # `define f()` binds ["n"]). The default "num" put the rebind
             # through emit_num and the build died "emit_num on non-numeric
             # node null" where the VM runs (a different name matched).
+            cls is "gen"
+        if cls == "num":
             cls is "gen"
         pt is (append of [pt, cls])
     return pt
@@ -9325,31 +9120,6 @@ define widen_ptypes(funcs, rest) as:
                 changed is 1
         if (widen_scan of [rest, [], [], local_gen_map_for of ["<module>", rest], "<module>"]) == 1:
             changed is 1
-        # restore any param the body proves numeric (pin wins over widening)
-        for k in range of (len of funcs):
-            local fn3 is funcs[k]
-            local pt3 is (g_funcs[fn3[1]])["ptypes"]
-            local pins3 is g_pinned[fn3[1]]
-            for p in range of (len of pt3):
-                if (pins3[(str of p)] == 1) and ((pt3[p]) == "gen"):
-                    # ...unless some call site passes a VOID CALL here. The pin
-                    # asks only what the BODY does; a body that computes with
-                    # its parameter pins it numeric and silently discarded
-                    # arg_class's boxed verdict, so the parameter went back to
-                    # `double` and the emitted C was eig_g(eig_shout(...)) --
-                    # a void expression where a double is required, failing the
-                    # BUILD with a gcc error and no AOT diagnostic:
-                    #
-                    #   define g(n) as: if n == null: ... else: print of (n * 2)
-                    #   g of 5 / g of (shout of "a")
-                    #   VM  10 / a / nothing, rc 0     AOT  no binary
-                    #
-                    # The guard in the body is exactly why such a program is
-                    # correct in the VM, and exactly what makes the pin wrong
-                    # here: the parameter is numeric on one path and null on
-                    # another, which is the boxed case.
-                    if g_boxed_arg[(fn3[1]) + "#" + (str of p)] != 1:
-                        pt3[p] is "num"
         if changed == 0:
             round is 40
         round is round + 1
@@ -9539,7 +9309,7 @@ define emit_args(node, fname, nm, bt) as:
                     # `static double` at all. Asserting the opposite produced a
                     # SILENT WRONG VALUE -- a frame local declared `double
                     # eig_m = 0` and never written, so the call passed
-                    # make_num(0):
+                    # make_float(0):
                     #
                     #   VM  hi / 0 / 42 / ...     AOT  hi / 0 / 0 / ...
                     #   both rc 0, no diagnostic
@@ -9559,7 +9329,7 @@ define emit_args(node, fname, nm, bt) as:
                     # `null` became boxed evidence: the two call sites disagree
                     # about the C type and the boxed one wins. Owned-and-leaked
                     # like the non-ident fallback below -- one-shot process.
-                    s is s + "make_num(" + (cn of te[1]) + ")"
+                    s is s + "make_float(" + (cn of te[1]) + ")"
                 elif g_func_names[te[1]] == 1:
                     # (round 99) a compiled function's NAME is not an env
                     # binding either -- the fifth "not in the env" regime,
@@ -9699,12 +9469,6 @@ define dump_scan(node, cur, lines, forvars) as:
 # a C buffer holds doubles; a literal list qualifies when every element is
 # numeric (empty = zero iterations, trivially fine).
 define iter_yields_nums(fiu, nmv, bt) as:
-    if fiu[0] == "call":
-        local callee is unwrap of fiu[1]
-        if (callee[0] == "ident") and (callee[1] == "range"):
-            if g_func_names["range"] != 1:
-                return 1
-        return 0
     if fiu[0] == "ident":
         if bt[fiu[1]] == 1:
             return 1
@@ -10887,6 +10651,20 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 if (g_tensor[efv] != 1) and (fbt[efv] != 1) and (fnm[efv] != 1) and (g_dict[efv] != 1) and (g_genp[efv] != 1):
                     g_envloc[efv] is 1
                     g_envactive is 1
+    g_cond_env is {}
+    for written in _sbk:
+        if (g_module_names[written] != 1) or (g_bound_bit[written] != 1):
+            continue
+        if (_cbparam[written] == 1) or (_sbl[written] == 1):
+            continue
+        # C statics have their own binding bits. Imported names use the
+        # imported module environment, independently of the caller's globals.
+        if (gnm[written] == 1) or (gbt[written] == 1) or ((module_public of written) == 1):
+            continue
+        g_cond_env[written] is 1
+        fnm[written] is 0
+        g_int[written] is 0
+        g_envactive is 1
     # a boxed module-shadow (#86) lives in __eigs_l too — the function needs
     # the per-call env even when no other boxed local does.
     if _bsh_any == 1:
@@ -11032,7 +10810,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 # this line, so it is a pre-existing sibling of #217, not a
                 # per-name regression. Reset before the seed.
                 decls is decls + "    aot_obs_reset_name(__eigs_g, \"" + params[k] + "\");\n"
-                decls is decls + "    aot_set(__eigs_g, \"" + params[k] + "\", make_num(" + (cn of params[k]) + "));\n"
+                decls is decls + "    aot_set(__eigs_g, \"" + params[k] + "\", make_float(" + (cn of params[k]) + "));\n"
     # (round 196, #217) an observed function's OWN locals (not params, not
     # module globals unless shadowed) get a fresh observer slot per call, as
     # the VM's frame env does; see aot_obs_reset_name.
@@ -11232,7 +11010,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_lowerloc is 0
     if g_envactive == 1:
         local _bshn is keys of g_boxshadow
-        if (len of _bshn) == 0:
+        if ((len of _bshn) == 0) and ((len of (keys of g_cond_env)) == 0):
             g_lowerloc is 1
     local _lvn is keys of g_envloc
     if g_lowerloc == 1:
@@ -11270,6 +11048,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_envactive is 0
     g_lowerloc is 0
     g_boxshadow is {}
+    g_cond_env is {}
     return _result
 
 # ---- nested `define` lifting (#86) ----
@@ -14044,7 +13823,7 @@ define emit_program(ast) as:
             # what it keeps with its own reference.
             local wpre is "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; int __wtm = aot_tmp_mark(); "
             if (wi["ret"]) == "double":
-                wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_num(__wr); }\n"
+                wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_float(__wr); }\n"
             elif (wi["ret"]) == "Value*":
                 wraps is wraps + wpre + "Value* __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return __wr; }\n"
             else:
@@ -14067,7 +13846,7 @@ define emit_program(ast) as:
         local wcall is (cn of wn) + "(" + warg + ")"
         wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
         if (wi["ret"]) == "double":
-            wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; return make_num(" + wcall + "); }\n"
+            wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; return make_float(" + wcall + "); }\n"
         elif (wi["ret"]) == "Value*":
             wraps is wraps + "static Value* __wrap_" + (cn of wn) + "(Value* __a) { const int __aot_ln = g_trace_current_line; return " + wcall + "; }\n"
         else:
@@ -14675,6 +14454,16 @@ define collect_free_assigns(node, bound, out) as:
             collect_free_assigns of [node[fk], b2, out]
             fk is fk + 1
         return 0
+    if h == "for" or h == "try":
+        local scoped is copy_map of bound
+        if h == "for":
+            collect_free_assigns of [node[2], bound, out]
+            scoped[node[1]] is 1
+        else:
+            collect_free_assigns of [node[1], bound, out]
+            scoped[node[2]] is 1
+        collect_free_assigns of [node[3], scoped, out]
+        return 0
     if h == "assign":
         if (len of node) < 4:
             if bound[node[1]] != 1:
@@ -14717,6 +14506,16 @@ define collect_free_assign_rhs(node, bound, acc) as:
             collect_free_assign_rhs of [node[fk], b2, acc]
             fk is fk + 1
         return 0
+    if h == "for" or h == "try":
+        local scoped is copy_map of bound
+        if h == "for":
+            collect_free_assign_rhs of [node[2], bound, acc]
+            scoped[node[1]] is 1
+        else:
+            collect_free_assign_rhs of [node[1], bound, acc]
+            scoped[node[2]] is 1
+        collect_free_assign_rhs of [node[3], scoped, acc]
+        return 0
     if h == "assign":
         if (len of node) < 4:
             if bound[node[1]] != 1:
@@ -14737,9 +14536,6 @@ define collect_local_decls(node, bound) as:
         return 0
     if node[0] == "assign":
         if (len of node) >= 4:
-            bound[node[1]] is 1
-    if (node[0] == "for") or (node[0] == "catch"):
-        if (type of node[1]) == "str":
             bound[node[1]] is 1
     for k in range of (len of node):
         collect_local_decls of [node[k], bound]
