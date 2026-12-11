@@ -5019,6 +5019,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         elif fsv_kind == "env":
             fo is fo + ind + "  aot_set(" + (envc of fvar) + ", \"" + fvar + "\", _fsv_" + (cn of fvar) + ");\n"
         if own_record != "":
+            if fsv_kind == "lv":
+                # The explicit restoration above already transferred the saved
+                # value into this slot. Unwind only owns it on an abrupt exit.
+                fo is fo + ind + "  " + own_record + ".slot = NULL;\n"
             fo is fo + ind + "  " + own_record + ".saved = NULL; aot_for_owned_end(&" + own_record + ");\n"
         g_cur_for_slot[fvar] is prior_for_slot
         bt[fvar] is prior_for_bt
