@@ -71,50 +71,52 @@ if [ -n "$lost" ]; then
     fail_n=1
 fi
 
-# #1637 (EigenScript#1647): raw number reads. Since the bool type a Value's
-# number member (data.num_) and a slot's (d_) mean something only when the
-# type says number. The guarantee is STRUCTURAL: aot_rt.h's reader block is
-# the only code that names VAL_NUM_RAW / SLOT_NUM_RAW, and it ends by
-# redefining both macros and renaming both members out of reach, so a raw
-# read after it -- the rest of aot_rt.h, every program compile.eigs emits
-# (however its text was built), the test C that includes the header -- does
-# not compile. This checks what the compiler cannot:
-#   1. the block exists once and keeps its six poison lines;
-#   2. each raw read inside it is a DECLARED reader, one line, whose type
-#      test comes before the member (examined == declared > 0);
-#   3. no raw macro, member or bare builtin call (`->data.builtin(`, which
-#      must go through AOT_GATED) is named anywhere else: every .c/.h under
-#      aot/ and compile.eigs, derived by find, except the dated provenance
-#      dirs aot/bench/*-20??????/ (frozen records of a measurement).
-# Behavioural witness of 2: aot/test/t399_bool_raw_read.eigs.
+# Raw payloads may only be used in the three typed Value readers/writers.
+# EigsSlot readers delegate to the runtime's checked accessors. Poison the
+# raw macros and fields after this block so generated C cannot bypass it.
 RT="$HERE/aot_rt.h"
-READERS="aot_num_if aot_num_proven aot_num_put aot_num_init aot_slot_num_if aot_slot_num_proven"
 b0=$(grep -n 'THE raw number readers' "$RT" | cut -d: -f1); b1=$(grep -n 'end of the raw number readers' "$RT" | cut -d: -f1)
 if [ "$(printf '%s\n' "$b0" | grep -c .)" -ne 1 ] || [ "$(printf '%s\n' "$b1" | grep -c .)" -ne 1 ] || [ "$b0" -ge "$b1" ]; then
     echo "core_check: aot_rt.h's raw-number reader block is missing or duplicated (begin='$b0' end='$b1')"; fail_n=1; b0=0; b1=0
 fi
 block=$(sed -n "${b0},${b1}p" "$RT")
-n_poison=$(printf '%s\n' "$block" | grep -cE '^#(undef (VAL|SLOT)_NUM_RAW|define (VAL_NUM_RAW\(v\)|SLOT_NUM_RAW\(s\)|num_|d_)[[:space:]]+aot_raw_[a-z_]+)[[:space:]]*$')
-[ "$n_poison" -eq 6 ] || { echo "core_check: reader block has $n_poison of its 6 poison lines (#undef/#define of the two macros, the two members)"; fail_n=1; }
-seen=""; n_rd=0
-while IFS= read -r l; do
-    nm=$(printf '%s\n' "$l" | sed -nE 's/^static inline [a-z]+ (aot_[a-z_]+)\(.*/\1/p')
-    pre=${l%%_NUM_RAW(*}
-    case " $READERS " in *" $nm "*) ;; *) echo "core_check: raw read in the reader block outside a declared reader: $l"; fail_n=1; continue ;; esac
-    case "$pre" in
-        *'{ if (v && v->type == VAL_NUM) '*|*'{ if (slot_is_num(s)) '*|*'{ v->type = VAL_NUM; '*) ;;
-        *) echo "core_check: reader $nm reads the member before testing the type: $l"; fail_n=1 ;;
-    esac
-    seen="$seen $nm"; n_rd=$((n_rd+1))
-done < <(printf '%s\n' "$block" | grep -E '(VAL|SLOT)_NUM_RAW\(' | grep -vE '^#')
-n_decl=$(echo $READERS | wc -w)
-[ "$n_rd" -eq "$n_decl" ] && [ "$(echo $seen | tr ' ' '\n' | sort -u | wc -l)" -eq "$n_decl" ] ||
-    { echo "core_check: reader block has $n_rd raw-read line(s) [${seen# }], declared $n_decl [$READERS]"; fail_n=1; }
+n_poison=0
+for macro in VAL_F64_RAW VAL_I64_RAW SLOT_F64_RAW; do
+    for rule in "^#undef ${macro}$" "^#define ${macro}\\([vs]\\)[[:space:]]+aot_raw_[a-z_]+$"; do
+        if [ "$(grep -Ec "$rule" <<<"$block")" = 1 ]; then n_poison=$((n_poison+1)); else
+            echo "core_check: missing or repeated poison line for $macro: $rule"; fail_n=1
+        fi
+    done
+done
+for field in f64_ i64_ d_; do
+    if [ "$(grep -Ec "^#define $field[[:space:]]+aot_raw_[a-z_]+$" <<<"$block")" = 1 ]; then n_poison=$((n_poison+1)); else
+        echo "core_check: missing or repeated poison line for $field"; fail_n=1
+    fi
+done
+# Each raw access appears on the same line as its guard or type assignment.
+# Exactly one occurrence of each of the four allowed combinations is expected.
+if ! awk '
+    /^static / { fn=$0; sub(/\(.*/, "", fn); sub(/^.* /, "", fn) }
+    /^#/ { next }
+    /(VAL_(I64|F64)|SLOT_F64)_RAW\(/ {
+        line=$0
+        n=gsub(/(VAL_(I64|F64)|SLOT_F64)_RAW\(/, "", line)
+        if (n != 1) bad=1
+        else if (fn == "aot_num_if" && /if \(v && v->type == VAL_FLOAT\) \{ [^{}]*VAL_F64_RAW\(v\)/) rf++
+        else if (fn == "aot_num_if" && /if \(v && v->type == VAL_INT\) \{ [^{}]*VAL_I64_RAW\(v\)/) ri++
+        else if (fn == "aot_num_put" && /if \(v && v->type == VAL_FLOAT\) \{ VAL_F64_RAW\(v\) = d;/) wf++
+        else if (fn == "aot_num_init" && /v->type = VAL_FLOAT; VAL_F64_RAW\(v\) = d;/) init++
+        else { print "core_check: unguarded raw access in " fn ": " $0; bad=1 }
+    }
+    END { exit (bad || rf!=1 || ri!=1 || wf!=1 || init!=1) }
+' <<<"$block"; then
+    echo "core_check: expected only the guarded integer and float reads and two float writes"; fail_n=1
+fi
 nr_files=0; nr_bad=0; nr_prov=0
 while IFS= read -r f; do
     case "$f" in "$HERE"/bench/*-20[0-9][0-9][0-9][0-9][0-9][0-9]/*) nr_prov=$((nr_prov+1)); continue ;; esac
     nr_files=$((nr_files+1))
-    bad=$(grep -nE '(VAL|SLOT)_NUM_RAW|data\.num|(\.|->)d_?([^A-Za-z0-9_(]|$)|->data\.builtin[[:space:]]*\(' "$f")
+    bad=$(grep -nE '(VAL_(F64|I64)|SLOT_F64)_RAW|data\.(f64_|i64_)|(\.|->)d_?([^A-Za-z0-9_(]|$)|->data\.builtin[[:space:]]*\(' "$f")
     [ "$f" = "$RT" ] && bad=$(printf '%s\n' "$bad" | awk -F: -v a="$b0" -v b="$b1" 'NF && ($1 < a || $1 > b)')
     if [ -n "$bad" ]; then
         printf '%s\n' "$bad" | sed "s#^#core_check: raw number/builtin access outside the reader block in ${f#$HERE/}:#"
@@ -123,7 +125,7 @@ while IFS= read -r f; do
 done < <(find "$HERE" -path "$HERE/build" -prune -o \( -name '*.c' -o -name '*.h' -o -name compile.eigs \) -type f -print | sort)
 [ "$nr_files" -ge 3 ] || { echo "core_check: raw-read scan examined $nr_files file(s) -- expected aot_rt.h, compile.eigs and the test C at least; the scan is broken, not the tree"; fail_n=1; }
 [ "$nr_bad" -eq 0 ] || fail_n=1
-echo "core_check: raw-read scan: readers=$n_rd/$n_decl poison=$n_poison/6 files=$nr_files violations=$nr_bad provenance_skipped=$nr_prov"
+echo "core_check: raw-read scan: poison=$n_poison/9 files=$nr_files violations=$nr_bad provenance_skipped=$nr_prov"
 
 if [ "$fail_n" = 0 ]; then
     echo "core_check: build.sh derives CORE from $EIGS_DIR ($n_core TUs = SOURCES $n_src - CLI_ONLY $n_cli), no literal list"

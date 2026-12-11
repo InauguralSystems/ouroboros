@@ -1,0 +1,14 @@
+# The same function writes a fresh local before the module owns its name,
+# then updates the outer binding once the conditional assignment runs.
+if false:
+    label is "unused"
+define write_label(value) as:
+    label is value
+    print of label
+    return prev of label
+
+for enabled in [0, 1]:
+    if enabled == 1:
+        label is "outer"
+    print of (write_label of "written")
+print of label

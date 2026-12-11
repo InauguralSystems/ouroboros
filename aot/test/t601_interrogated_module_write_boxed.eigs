@@ -1,0 +1,7 @@
+# (#387) A write to a module string updates that binding and preserves its prior value on the tape.
+z is "a"
+define u() as:
+    z is "b"
+    return prev of z
+print of (u of [])
+print of z

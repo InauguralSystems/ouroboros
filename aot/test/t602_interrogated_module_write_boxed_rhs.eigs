@@ -1,0 +1,9 @@
+# (#387) A loop binder supplies a value for the module binding. The later read sees that integer.
+z is 1.0
+define u() as:
+    for k in range of 3:
+        if k == 1:
+            z is k
+    return prev of z
+print of (u of [])
+print of z

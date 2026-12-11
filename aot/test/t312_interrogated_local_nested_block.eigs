@@ -1,9 +1,4 @@
-# (#218) The call-local's write may sit in a nested block: an if/else arm,
-# a `loop while` body, a compound assign, an int-classified module name
-# (`m is 1` at module scope, `m is m + 1` in the body: the pair is a
-# double, the module static stays a long), and a read-modify-write of the
-# module value into the call-local (`z is z + 1` reads the module 1 on
-# every call, so the call-local is 2 each time while the tape grows).
+# (#387) Nested conditionals, loop bodies and compound assignments all reach an existing module binding. Read-modify-write accumulates across calls.
 z is 1.0
 define u(f) as:
     if f > 0:
