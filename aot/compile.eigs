@@ -3011,9 +3011,9 @@ define emit_val(node, nm, bt) as:
                     return "aot_undefined_name(\"" + ie[1] + "\")"
                 if g_cond_env[ie[1]] == 1:
                     return "(aot_env_bound(" + (envc of ie[1]) + ", \"" + ie[1] + "\") ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
-                if (bound_bit_of of [ie[1], nm]) == 1:
+                if (g_cur_bound_bit[ie[1]] == 1) or ((bound_bit_of of [ie[1], nm]) == 1):
                     return "(" + (cn of ie[1]) + "_b ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
-                if ((obs_name of ie[1]) == 1) and (g_bound_bit[ie[1]] == 1) and (g_cur_localmarked[ie[1]] != 1):
+                if (g_bound_bit[ie[1]] == 1) and (g_cur_localmarked[ie[1]] != 1) and (g_cur_params[ie[1]] != 1) and (g_cur_active_for[ie[1]] != 1):
                     # (round 117) observed regime: no C static, no bit -- the
                     # env holds the binding from its first executed store, so
                     # env membership answers boundness (critic f3: t219 plus a
@@ -4002,6 +4002,8 @@ define emit_stmt(node, ind, nm, bt, minits, gf) as:
     if node[0] == "assign":
         if g_cur_active_for[node[1]] != 1:
             g_cur_fresh_for[node[1]] is 0
+        if (g_genp[node[1]] == 1) and ((traced_name of node[1]) == 1):
+            emitted is emitted + ind + "aot_trace_assign_val(\"" + (c_escape of node[1]) + "\", " + (cn of node[1]) + ");\n"
         # A parameter is already on assignment one when the call frame is
         # created. The VM keeps that counter on the parameter's frame slot;
         # the AOT's C parameter has no Env assign_counts entry, so mirror it
