@@ -1641,34 +1641,7 @@ static inline double aot_norm_range(Value *A, double sa, double ea) {
  * `hi` was aot_buf_len, whose own message ("buffer op on a non-buffer
  * value") fired first and made aot_slice_any unreachable for dicts/numbers
  * -- the mirror could not mirror. */
-static inline long aot_slice_len(Value *A) {
-    if (!A || val_is_number(A) || A->type == VAL_NULL) { rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A)); return 0; }
-    if (A->type == VAL_LIST)   return A->data.list.count;
-    if (A->type == VAL_STR)    return (long)strlen(A->data.str);
-    if (A->type == VAL_BUFFER) return A->data.buffer.count;
-    rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
-    return 0;
-}
 static Value *aot_make_buffer(int count, int rows, int cols, const double *src);
-/* An explicit null bound has the same meaning as an omitted bound.  Bounds
- * arrive boxed here because an AOT numeric slot cannot otherwise represent
- * the VM's number-or-null union.  Consume the temporary on both successful
- * paths; rt_error does not return on the invalid-type paths. */
-static double aot_slice_bound(Value *v, Value *target, int upper) {
-    if (!v || v->type == VAL_NULL) {
-        val_decref(v);
-        return upper ? (double)aot_slice_len(target) : 0.0;
-    }
-    if (!val_is_number(v)) {
-        const char *tn = val_type_name(v->type);
-        rt_error(v->type == VAL_BOOL ? EK_TYPE : EK_VALUE, g_trace_current_line,
-                 "slice bound must be an integer or null, got %s", tn);
-        return 0.0;
-    }
-    double d = aot_num_proven(v);
-    val_decref(v);
-    return d;
-}
 static Value *aot_copy_slice(Value *A, int start, int end) {
     int n = end - start;
     if (A->type == VAL_LIST) {
@@ -1711,8 +1684,11 @@ static int aot_read_slice_index(Value *v, int fallback, EigsNum *shown) {
     return 0;
 }
 
-static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
-    Value *out = NULL;
+typedef struct { int start, end; } AotSliceBounds;
+
+/* Bounds are owned stack operands, just as they are for OP_SLICE_GET.
+ * Preserve both number tags until validation and error reporting finish. */
+static AotSliceBounds aot_slice_bounds(Value *target, Value *lo, Value *hi) {
     int len = 0, start = 0, end = 0;
     EigsNum original_lo, original_hi;
     AotErrorSilence silence = aot_error_silence_begin();
@@ -1725,9 +1701,7 @@ static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
     if (!g_has_error) {
         if (start < 0) start += len;
         if (end < 0) end += len;
-        if (start >= 0 && start <= end && end <= len) {
-            out = aot_copy_slice(target, start, end);
-        } else {
+        if (start < 0 || start > end || end > len) {
             char a[32], b[32];
             aot_number_text(a, sizeof(a), original_lo);
             aot_number_text(b, sizeof(b), original_hi);
@@ -1735,8 +1709,15 @@ static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
         }
     }
     aot_error_silence_end(&silence);
-    val_decref(target); val_decref(lo); val_decref(hi);
-    if (g_has_error) { val_decref(out); aot_error_exit(); }
+    val_decref(lo); val_decref(hi);
+    if (g_has_error) { val_decref(target); aot_error_exit(); }
+    return (AotSliceBounds){ start, end };
+}
+
+static Value *aot_slice_values(Value *target, Value *lo, Value *hi) {
+    AotSliceBounds bounds = aot_slice_bounds(target, lo, hi);
+    Value *out = aot_copy_slice(target, bounds.start, bounds.end);
+    val_decref(target);
     return out;
 }
 

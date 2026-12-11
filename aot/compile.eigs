@@ -2280,89 +2280,24 @@ define seq_buftgt_i(fn, tgtc, idx, val) as:
         return "({ Value* _sbt = " + tgtc + "; val_incref(_sbt); double _sbr = " + fn + "(_sbt, " + idx + "); val_decref(_sbt); _sbr; })"
     return "{ Value* _sbt = " + tgtc + "; val_incref(_sbt); long _sbi = " + idx + "; " + fn + "(_sbt, _sbi, " + val + "); val_decref(_sbt); }"
 
-define slice_hi(parts, tvar) as:
-    # the DEFAULT upper bound is the target's own length, so once the
-    # target is hoisted the length must be taken from the hoisted temp --
-    # otherwise the container is read twice and the second read is
-    # post-mutation (probe p18: VM 10, AOT 18).
-    if (parts[4]) == 1:
-        return "aot_slice_len(" + tvar + ")"
-    if (parts[4]) == 2:
-        return "aot_slice_bound(" + (parts[2]) + ", " + tvar + ", 1)"
-    return parts[2]
+# Emit a retained target and its checked bounds in the VM's operand order.
+# Buffer reductions can then walk the selected range without copying it.
+define emit_range_argument(arg, tag, nm, bt) as:
+    local node is unwrap of arg
+    local target is arg
+    local lo is "NULL"
+    local hi is "NULL"
+    if node[0] == "slice":
+        target is node[1]
+        if node[2] != null:
+            lo is emit_val of [node[2], nm, bt]
+        if node[3] != null:
+            hi is emit_val of [node[3], nm, bt]
+    return "Value* _target" + tag + " = " + (emit_val of [target, nm, bt]) + "; Value* _lo" + tag + " = " + lo + "; Value* _hi" + tag + " = " + hi + "; AotSliceBounds _bounds" + tag + " = aot_slice_bounds(_target" + tag + ", _lo" + tag + ", _hi" + tag + "); "
 
-define seq_slice1(fn, parts, site) as:
-    # (round 93) TARGET-FIRST sequencing. The round-91 hazard enumerated
-    # bound-vs-bound and omitted target-vs-bound, while the VM's
-    # OP_SLICE_GET pushes the TARGET, then start, then end -- so a bound
-    # whose call rebinds the container had the AOT reading the NEW one
-    # (VM 3, AOT 18, both rc 0; also through norm, dot, the default upper
-    # bound, and the bt fast path). The general path already sequences
-    # every operand via seq_call3; this hand-rolled one was narrower --
-    # invariant 16(a).
-    #
-    # The incref is load-bearing, not hygiene: the target read is a
-    # BORROW (aot_getb_named_ic hands back the slot's value with no
-    # incref) while the VM holds an owned reference on its stack across
-    # the bound evaluation. Without it, a bound whose call rebinds the
-    # name drops the last reference and the wrapper reads freed memory.
-    return "({ Value* _sqt = " + (parts[0]) + "; val_incref(_sqt); double _sq1 = " + (parts[1]) + "; double _sq2 = " + (slice_hi of [parts, "_sqt"]) + "; double _sqr = " + fn + "(__eigs_g, _sqt, _sq1, _sq2, " + site + "); val_decref(_sqt); _sqr; })"
-
-define slice_arg_parts(argnode, nm, bt) as:
-    local n is unwrap of argnode
-    if n[0] == "slice":
-        local tgt is unwrap of n[1]
-        if tgt[0] != "ident":
-            # (round 93) a non-ident slice target (a slice of a slice, a
-            # row of a matrix) reached `cn` and died "cn on a non-string
-            # name" -- an internal shape, not a reason. There is no general
-            # slice VALUE emission to fall back to, so refuse by name.
-            throw of "AOT: a ranged reduction's slice target must be a name (a slice of an expression has no emitted form)"
-        local bnm is tgt[1]
-        local lo is "0"
-        if n[2] != null:
-            lo is "aot_slice_bound(" + (emit_val of [n[2], nm, bt]) + ", NULL, 0)"
-        # (round 92) a non-bt target is not a C variable -- a 2-D `zeros`
-        # is a nested list and left the buf class this round, and emitting
-        # its raw name gave gcc an undeclared identifier. Read it boxed
-        # instead; the _v wrappers are polymorphic over what comes back.
-        local cbuf is cn of bnm
-        if (bt[bnm] != 1) and (g_btmap[bnm] != 1) and (g_dict[bnm] != 1) and (g_genp[bnm] != 1) and (g_tensor[bnm] != 1):
-            if nm[bnm] == 1:
-                # (round 93) a NUMERIC name is a C double, not in the env --
-                # the boxed read said "undefined variable 'n'" where the VM
-                # says "cannot slice number". Box it and let the slice
-                # helper's own type rule raise the VM's message.
-                cbuf is "make_float(" + (cn of bnm) + ")"
-            else:
-                cbuf is env_readb of bnm
-        # (round 93) default upper bound goes through the VM's own
-        # per-type length rule, so a non-sliceable target raises the VM's
-        # message instead of aot_buf_len's.
-        local hidef is 1
-        local hi is "aot_slice_len(" + cbuf + ")"
-        if n[3] != null:
-            hi is emit_val of [n[3], nm, bt]
-            hidef is 2
-        # [0] is a C NAME, so it is mangled like every other emitted name —
-        # [2] already was, and the asymmetry meant every consumer emitted the
-        # raw buffer name (`aot_dot(a, b)` against a declared `eig_a`).
-        # (round 91) 4th element: do the BOUND expressions contain a call?
-        # The consumers pass these as bare C arguments, so `sum of b[lo of
-        # [] : hi of []]` evaluated HI before LO under this gcc where the
-        # VM is left-to-right (VM "LO HI", AOT "HI LO", rc 0 both).
-        local slhaz is 0
-        if n[2] != null:
-            # Explicit bounds are boxed so null can flow at runtime; sequence
-            # them with the hoisted target even when they contain no call.
-            slhaz is 1
-        if n[3] != null:
-            slhaz is 1
-        return [cbuf, lo, hi, slhaz, hidef]
-    local cb2 is cn of n[1]
-    if (bt[n[1]] != 1) and (g_btmap[n[1]] != 1) and (g_dict[n[1]] != 1) and (g_genp[n[1]] != 1) and (g_tensor[n[1]] != 1):
-        cb2 is env_readb of n[1]
-    return [cb2, "0", "aot_slice_len(" + cb2 + ")", 0, 1]
+define emit_range_reduction(op, arg, nm, bt, site) as:
+    local setup is emit_range_argument of [arg, "", nm, bt]
+    return "({ " + setup + "double _out = aot_" + op + "_range_v(__eigs_g, _target, _bounds.start, _bounds.end, " + site + "); val_decref(_target); _out; })"
 
 # #1637: the site string a checked unbox reports. Inside an operator whose
 # OTHER operand's type is known (op_site), it is an OPERAND site -- "\001" op
@@ -2685,33 +2620,25 @@ define emit_num(node, nm, bt, raw) as:
                     if (bt[da[1]] == 1) and (bt[db[1]] == 1):
                         return "aot_dot_v(__eigs_g, " + (cn of da[1]) + ", " + (cn of db[1]) + ", " + (site_or of [osite, "\"dot result\""]) + ")"
                 if (da[0] == "slice") or (db[0] == "slice"):
-                    local pa is slice_arg_parts of [delems[0], nm, bt]
-                    local pb is slice_arg_parts of [delems[1], nm, bt]
-                    if ((pa[3]) == 1) or ((pb[3]) == 1):
-                        # per-operand VM push order: A's target, A's bounds,
-                        # then B's target, B's bounds.
-                        local ha is slice_hi of [pa, "_sqt0"]
-                        local hb is slice_hi of [pb, "_sqt1"]
-                        return "({ Value* _sqt0 = " + pa[0] + "; val_incref(_sqt0); double _sqa1 = " + pa[1] + "; double _sqa2 = " + ha + "; Value* _sqt1 = " + pb[0] + "; val_incref(_sqt1); double _sqb1 = " + pb[1] + "; double _sqb2 = " + hb + "; double _sqdr = aot_dot_range_v(__eigs_g, _sqt0, _sqa1, _sqa2, _sqt1, _sqb1, _sqb2, " + (site_or of [osite, "\"dot result\""]) + "); val_decref(_sqt0); val_decref(_sqt1); _sqdr; })"
-                    return "aot_dot_range_v(__eigs_g, " + pa[0] + ", " + pa[1] + ", " + pa[2] + ", " + pb[0] + ", " + pb[1] + ", " + pb[2] + ", " + (site_or of [osite, "\"dot result\""]) + ")"
+                    # A call in the second operand can mutate the first operand's
+                    # elements after the VM has copied its slice. Materialize
+                    # the argument list in that case, as an ordinary call does.
+                    if (has_call_node of delems[1]) == 1:
+                        return "aot_num_ck_at(aot_call_name(__eigs_g, \"dot\", " + (emit_val of [node[2], nm, bt]) + "), " + (site_or of [osite, "\"dot result\""]) + ")"
+                    local setup is (emit_range_argument of [delems[0], "a", nm, bt]) + (emit_range_argument of [delems[1], "b", nm, bt])
+                    return "({ " + setup + "double _out = aot_dot_range_v(__eigs_g, _targeta, _boundsa.start, _boundsa.end, _targetb, _boundsb.start, _boundsb.end, " + (site_or of [osite, "\"dot result\""]) + "); val_decref(_targeta); val_decref(_targetb); _out; })"
             if (callee[1] == "sum") and (g_funcs["sum"] == null):
                 local sa is unwrap of node[2]
                 if (sa[0] == "ident") and (bt[sa[1]] == 1):
                     return "aot_sum_v(__eigs_g, " + (cn of sa[1]) + ", " + (site_or of [osite, "\"sum result\""]) + ")"
                 if sa[0] == "slice":
-                    local ps is slice_arg_parts of [node[2], nm, bt]
-                    if (ps[3]) == 1:
-                        return seq_slice1 of ["aot_sum_range_v", ps, (site_or of [osite, "\"sum result\""])]
-                    return "aot_sum_range_v(__eigs_g, " + ps[0] + ", " + ps[1] + ", " + ps[2] + ", " + (site_or of [osite, "\"sum result\""]) + ")"
+                    return emit_range_reduction of ["sum", node[2], nm, bt, (site_or of [osite, "\"sum result\""])]
             if (callee[1] == "norm") and (g_funcs["norm"] == null):
                 local na is unwrap of node[2]
                 if (na[0] == "ident") and (bt[na[1]] == 1):
                     return "aot_norm_v(__eigs_g, " + (cn of na[1]) + ", " + (site_or of [osite, "\"norm result\""]) + ")"
                 if na[0] == "slice":
-                    local pn is slice_arg_parts of [node[2], nm, bt]
-                    if (pn[3]) == 1:
-                        return seq_slice1 of ["aot_norm_range_v", pn, (site_or of [osite, "\"norm result\""])]
-                    return "aot_norm_range_v(__eigs_g, " + pn[0] + ", " + pn[1] + ", " + pn[2] + ", " + (site_or of [osite, "\"norm result\""]) + ")"
+                    return emit_range_reduction of ["norm", node[2], nm, bt, (site_or of [osite, "\"norm result\""])]
             if (callee[1] == "exp") and (g_funcs["exp"] == null) and ((is_num_expr of [node[2], nm, bt]) == 1):
                 # VM exp guards the result (exp of 1000 -> 1e308), so match.
                 return "num_guard(exp(" + (emit_num of [node[2], nm, bt, 0]) + "))"
