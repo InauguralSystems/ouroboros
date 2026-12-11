@@ -6062,6 +6062,10 @@ define outvec_loop(node, nm, bt) as:
     if ilhs[0] != "ident":
         return null
     local D is ilhs[1]
+    # The output-column kernel reads and writes these C locals directly.
+    # Boxed accumulators or counters require normal binding loads/stores.
+    if (nm[ACC] != 1) or (g_int[D] != 1) or (nm[D] != 1):
+        return null
     local IBOUND is icond[3]
     local ibody is []
     for k in range of (len of s2[2]):
