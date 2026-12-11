@@ -1004,7 +1004,7 @@ define infer_tensors(stmts) as:
 # numeric to the classifier; a LIST-kind 2-D tensor's `t[i]` is a ROW, so it
 # may not (test_raise_on_bad_input: `mm_ok is matmul of [[[1,2],[3,4]], ...]`,
 # then `mm_ok[0][0]` -- the first cut classified mm_ok[0] numeric and died in
-# aot_tensor_num_at). Kind is a runtime field (AotTensor.kind) that this census
+# aot_tensor_num_at). Kind is a runtime value tag that this census
 # derives statically from positive evidence only: a name is buffer-kind when
 # every assignment is a tensor call (matmul/add/relu) whose every operand is
 # buffer-shaped, or a buffer-kind ident. Buffer-shaped: `reshape of [B, ...]`
@@ -3449,10 +3449,8 @@ define emit_tensor(node, nm, bt) as:
         # type error leaked, or a dead `double` decl was picked up.
         if g_tensor[n[1]] == 1:
             return cn of n[1]
-        # owned emit: aot_tensor_from_value VIEWS a buffer's data, so the
-        # Value must outlive the tensor -- an owned, never-freed temp does
-        # (one-shot process; the same trade the gen-param literal makes).
-        return "aot_treg(aot_tensor_from_value(" + (emit_val of [node, nm, bt]) + "))"
+        # The frame takes the owned value produced by emit_val.
+        return "aot_treg(" + (emit_val of [node, nm, bt]) + ")"
     if t == "dot":
         local tgt is unwrap of n[1]
         local dval is ""
@@ -3488,7 +3486,7 @@ define emit_tensor(node, nm, bt) as:
         # (round 126, #184) a LITERAL nested list as a tensor operand
         # (`matmul of [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]`): build the
         # Value and convert, as the ident arm does for a non-tensor name.
-        return "aot_treg(aot_tensor_from_value(" + (emit_val of [node, nm, bt]) + "))"
+        return "aot_treg(" + (emit_val of [node, nm, bt]) + ")"
     throw of ("AOT: cannot emit tensor node '" + t + "'")
 
 # `<expr> OP <numeric>` / `<numeric> OP <expr>` for a comparison, with the
@@ -4143,7 +4141,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 return ind + (env_write_num of [name, (emit_num of [node[2], nm, bt, 0])]) + "\n"
             return ind + "aot_set_sh(__eigs_l, __eigs_g, \"" + name + "\", " + (emit_val of [node[2], nm, bt]) + ");\n"
         if g_tensor[name] == 1:
-            return ind + (cn of name) + " = " + (emit_tensor of [node[2], nm, bt]) + ";\n"
+            local tensor_rhs is emit_tensor of [node[2], nm, bt]
+            if (g_mod_tensor[name] == 1) and (((G_CUR_FN[0]) == "<module>") or (g_cur_params[name] != 1)):
+                return ind + "aot_tensor_store_global(&" + (cn of name) + ", " + tensor_rhs + ");\n"
+            return ind + (cn of name) + " = " + tensor_rhs + ";\n"
         if bt[name] == 1:
             local cc is unwrap of node[2]
             # (round 110) In an OBSERVED scope the VM observes a buffer
@@ -4639,9 +4640,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if rexpr[0] == "ident":
             if bt[rexpr[1]] == 1:
                 return emit_return of ["Value*", (cn of rexpr[1]), ind, ""]
-            # tensor return: serialize to a Value, then free the frame pool.
+            # Keep an owned result when the tensor frame exits.
             if g_tensor[rexpr[1]] == 1:
-                return emit_return of ["Value*", "aot_tensor_to_value(" + (cn of rexpr[1]) + ")", ind, "aot_tframe_leave(_tmark);"]
+                return emit_return of ["Value*", "aot_tensor_to_value(" + (cn of rexpr[1]) + ")", ind, ""]
         # numeric return -> a C double; anything else (list/str/dict/non-numeric)
         # is a boxed Value*. Coerce the emitted value to the function's declared
         # return type (g_ret_type) so the C is type-correct even when the body's
@@ -10748,7 +10749,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
         elif (ptypes[k]) == "gen":
             sig is sig + "Value* " + (cn of params[k])
         elif (ptypes[k]) == "tensor":
-            # received boxed; flattened to an AotTensor local at entry (below).
+            # Borrowed input. The frame retains its tensor reference at entry.
             sig is sig + "Value* " + (cn of params[k]) + "_v"
         elif g_int[params[k]] == 1:
             sig is sig + "long " + (cn of params[k])
@@ -10758,17 +10759,17 @@ define emit_function(fn, finfo, gnm, gbt) as:
         sig is sig + ", int __argc"
     sig is sig + ")"
     g_fsigs[name] is sig
-    # tensor scope -> a per-call frame pool; flatten tensor params at entry.
+    # The tensor frame owns one reference to each borrowed tensor parameter.
     local tkeys is keys of g_tensor
     local hasT is 0
     if (len of tkeys) > 0:
         hasT is 1
     local decls is ""
     if hasT == 1:
-        decls is decls + "    long _tmark = aot_tframe_enter();\n"
+        decls is decls + "    long _tmark __attribute__((cleanup(aot_tframe_leave))) = aot_tframe_enter();\n"
         for k in range of (len of params):
             if (ptypes[k]) == "tensor":
-                decls is decls + "    AotTensor " + (cn of params[k]) + " = aot_treg(aot_tensor_from_value(" + (cn of params[k]) + "_v));\n"
+                decls is decls + "    AotTensor " + (cn of params[k]) + " = aot_treg(aot_tensor_to_value(" + (cn of params[k]) + "_v));\n"
     # Part 2a — observed function: its numeric params are C vars but the body
     # reads them via the env (g_observed routes idents through aot_get). Seed them
     # into the env at entry. Correct while observed functions don't nest/recurse
@@ -11041,10 +11042,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     if (finfo["ret"]) == "double":
         tailret is tailret + "    return 0;\n"
     elif (finfo["ret"]) == "Value*":
-        if hasT == 1:
-            tailret is tailret + "    aot_tframe_leave(_tmark);\n    return NULL;\n"
-        else:
-            tailret is tailret + "    return NULL;\n"
+        tailret is tailret + "    return NULL;\n"
     local frame is "aot_frame_enter(\"" + (c_escape of name) + "\")"
     if G_MODULE_OWNERS[name] != null:
         frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
@@ -13725,12 +13723,11 @@ define emit_program(ast) as:
     # `eig_x = <AotTensor expr>` in every scope, but this loop declared
     # only numeric and buffer names -- the C referenced an undeclared
     # name and gcc's error leaked with no AOT: line. Mirror the function
-    # path's `AotTensor eig_x = aot_tensor_null();` as a static (a
-    # zero-initialised struct is what aot_tensor_null builds).
+    # path's initially empty tensor handle for module bindings.
     local tnames is keys of g_tensor
     for i in range of (len of tnames):
         if g_tensor[tnames[i]] == 1:
-            gdecls is gdecls + "static AotTensor " + (cn of tnames[i]) + " = {0};   /* tensor (round 126) */\n"
+            gdecls is gdecls + "static AotTensor " + (cn of tnames[i]) + " = NULL;\n"
     local shnames is keys of g_shadow_tbl
     for i in range of (len of shnames):
         gdecls is gdecls + "static inline Value *aot_dispatch_sh_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx);\n"

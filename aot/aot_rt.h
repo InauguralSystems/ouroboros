@@ -2548,86 +2548,44 @@ static Value *aot_neg(Value *v) { return aot_unary(EIGS_OP_NEG, v); }
 static Value *aot_bnot(Value *v) { return aot_unary(EIGS_OP_BNOT, v); }
 
 /* ---- tensor handles -------------------------------------------------------
- * Flat row-major double buffers that bridge the runtime's nested-list tensor
- * Values. The runtime's own tensor builtins (builtins_tensor.c) already flatten
- * to double[], compute, and rebuild nested lists; we run the SAME kernels on the
- * flat form WITHOUT the per-call flatten/rebuild churn. Byte-exact vs the VM:
- *   - matmul: raw i-k-j accumulation, NO num_guard (matches ne_matmul_buf)
- *   - add:    elementwise num_guard(a+b)            (matches op_add elementwise)
- *   - relu:   clamp negatives to 0                  (matches builtin_tensor_relu)
- * A per-call frame POOL owns every produced tensor; aot_tframe_leave frees them
- * once the return Value is built — no per-op free threading in generated C.
- * rows/cols are the EFFECTIVE dims (rows>=1); is1d marks a vector (serialized
- * 1-D). kind: 0=list-backed, 1=buffer-backed (the result Value type mirrors the
- * input, so a buffer program returns a buffer byte-for-byte like the VM). owns:
- * 1 => data is heap-allocated and pool-freed; 0 => a ZERO-COPY VIEW borrowed
- * from a shaped VAL_BUFFER (no flatten, no copy — the Phase-2 win). */
-typedef struct { double *data; long rows; long cols; int is1d; int kind; int owns; } AotTensor;
-
-static double **g_tpool = NULL;
+ * A list tensor retains its exact typed slots. Buffer-only kernels read and
+ * write contiguous doubles in place. Each producer gives the frame pool one
+ * owned reference, including views obtained from dictionary fields. */
+typedef Value *AotTensor;
+static AotTensor *g_tpool = NULL;
 static long g_tpool_n = 0, g_tpool_cap = 0;
 
-static AotTensor aot_tensor_null(void) { AotTensor t; t.data=NULL; t.rows=0; t.cols=0; t.is1d=0; t.kind=0; t.owns=0; return t; }
+static AotTensor aot_tensor_null(void) { return NULL; }
 static long aot_tframe_enter(void) { return g_tpool_n; }
-static AotTensor aot_treg(AotTensor t) {       /* pool-own t.data IFF owned (views are borrowed) */
-    if (t.owns && t.data) {
+static AotTensor aot_treg(AotTensor tensor) {
+    if (tensor) {
         if (g_tpool_n == g_tpool_cap) {
             g_tpool_cap = g_tpool_cap ? g_tpool_cap * 2 : 64;
-            g_tpool = (double**)realloc(g_tpool, (size_t)g_tpool_cap * sizeof(double*));
+            g_tpool = realloc(g_tpool, (size_t)g_tpool_cap * sizeof(*g_tpool));
         }
-        g_tpool[g_tpool_n++] = t.data;
+        g_tpool[g_tpool_n++] = tensor;
     }
-    return t;
+    return tensor;
 }
-static void aot_tframe_leave(long mark) { while (g_tpool_n > mark) free(g_tpool[--g_tpool_n]); }
-
-/* A tensor Value -> AotTensor. A shaped VAL_BUFFER becomes a ZERO-COPY VIEW
- * (data borrowed; rows==0 buffer => 1-D row vector). A nested list is flattened
- * into an owned copy (byte-exact vs tensor_to_flat; transitional path). */
-static AotTensor aot_tensor_from_value(Value *v) {
-    AotTensor t = aot_tensor_null();
-    if (!v) return t;
-    if (v->type == VAL_BUFFER) {
-        t.data = v->data.buffer.data;   /* borrowed: no copy */
-        t.kind = 1; t.owns = 0;
-        if (v->data.buffer.rows > 0) { t.rows = v->data.buffer.rows; t.cols = v->data.buffer.cols; t.is1d = 0; }
-        else { t.rows = 1; t.cols = v->data.buffer.count; t.is1d = 1; }
-        return t;
-    }
-    if (v->type == VAL_LIST && v->data.list.count > 0) {
-        ValType ft = list_elem_type(v, 0);
-        t.kind = 0; t.owns = 1;
-        if (ft == VAL_FLOAT || ft == VAL_INT) {
-            t.rows = 1; t.cols = v->data.list.count; t.is1d = 1;
-            t.data = (double*)calloc((size_t)t.cols, sizeof(double));
-            for (long i = 0; i < t.cols; i++) {
-                double d;
-                t.data[i] = aot_slot_num_if(list_slot(v, (int)i), &d) ? d : 0.0;
-            }
-        } else if (ft == VAL_LIST) {
-            Value *first = list_get_ref(v, 0);
-            t.rows = v->data.list.count; t.cols = first->data.list.count; t.is1d = 0;
-            t.data = (double*)calloc((size_t)(t.rows * t.cols), sizeof(double));
-            for (long r = 0; r < t.rows; r++) {
-                Value *row = list_get_ref(v, (int)r);   /* NULL for a numeric row */
-                long rc = (row && row->type == VAL_LIST) ? row->data.list.count : 0;
-                for (long c = 0; c < t.cols && c < rc; c++) {
-                    double d;
-                    t.data[r * t.cols + c] = aot_slot_num_if(list_slot(row, (int)c), &d) ? d : 0.0;
-                }
-            }
-        }
-    }
-    return t;
+static void aot_tframe_leave(long *mark) {
+    while (g_tpool_n > *mark) val_decref(g_tpool[--g_tpool_n]);
 }
-
-/* a tensor field of a dict (policy.w1) -> view (buffer) or copy (list). */
+static Value *aot_tensor_to_value(AotTensor tensor) {
+    if (!tensor) return make_null();
+    val_incref(tensor);
+    return tensor;
+}
+/* An outward assignment outlives the function's tensor frame. */
+static void aot_tensor_store_global(AotTensor *target, AotTensor value) {
+    val_incref(value);
+    val_decref(*target);
+    *target = value;
+}
 static AotTensor aot_tensor_field(Value *dict, const char *key) {
-    /* A view: only read here (a buffer's data is borrowed from the heap
-     * buffer itself, a list is copied), never retained. */
-    EIGS_VIEW(fv);
-    Value *f = dict ? dict_get_view(dict, key, &fv) : NULL;
-    return aot_tensor_from_value(f);
+    if (!dict) return make_null();
+    int found;
+    EigsSlot field = dict_get_slot(dict, key, &found);
+    return found ? slot_to_value(field) : make_null();
 }
 
 /* build an owned shaped VAL_BUFFER (copies src), matching the VM's make_buffer. */
@@ -2643,139 +2601,91 @@ static Value *aot_make_buffer(int count, int rows, int cols, const double *src) 
     return v;
 }
 
-/* AotTensor -> Value, mirroring the input representation byte-for-byte:
- *   buffer-backed -> shaped VAL_BUFFER (is1d => rows=0 1-D, else 2-D)
- *   list-backed   -> nested list       (is1d => 1-D list, else 2-D) */
-/* (round 187, #203) `t[i]` on a tensor-classified name in a NUMERIC context:
- * the raw element. Boxing it first (aot_tensor_to_value -> make_float) ran the
- * element through num_guard, so a matmul that overflowed to inf compared as
- * 1e308 where the VM's buffer read pushes the raw slot (test_store's
- * `np[0] > 1e308`). A 2-D tensor's `t[i]` is a row, not a number: the VM
- * raises a type error at the consuming operator, as does this. Out of range
- * takes the VM's text for the tensor's kind. */
-static inline double aot_tensor_num_at(AotTensor t, double d, const char *site) {
-    int ii = 0;
-    int integral = aot_idx_is_int(d, &ii);
-    long i = ii;
-    /* a BUFFER-kind tensor indexes flat whatever its shape (the VM's shaped
-     * buffer is one flat buffer); a LIST-kind 2-D tensor's t[i] is a row. */
-    long n = (t.kind == 1 || t.is1d) ? (t.is1d ? t.cols : t.rows * t.cols) : -1;
-    if (__builtin_expect(n >= 0 && integral && i >= 0 && i < n, 1)) {
-        if (t.kind == 1 && __builtin_expect(!isfinite(t.data[i]), 0)) {
-            Value buffer = {.type = VAL_BUFFER};
-            buffer.data.buffer.data = t.data;
-            return aot_buffer_read_num(&buffer, i);
-        }
-        return t.data[i];
-    }
-    if (n < 0)
-        rt_error(EK_TYPE, g_trace_current_line, "non-numeric value in a numeric context at %s (type list)", site);
-    if (!integral)
-        rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
-    if (t.kind == 1)
-        aot_raise_index_range("buffer index", d, "length", n);
-    aot_raise_index_range("index", d, "list length", n);
-    return 0;
+/* Only positively inferred buffer tensors reach this numeric fast path. */
+static inline double aot_tensor_num_at(AotTensor t, double index, const char *site) {
+    return aot_buf_get_at(t, index, site);
 }
-static Value *aot_tensor_to_value(AotTensor t) {
-    if (t.kind == 1) {
-        if (t.is1d) return aot_make_buffer((int)t.cols, 0, 0, t.data);
-        return aot_make_buffer((int)(t.rows * t.cols), (int)t.rows, (int)t.cols, t.data);
-    }
-    if (t.is1d) {
-        Value *out = make_list(t.cols);
-        for (long i = 0; i < t.cols; i++) list_append_owned(out, make_float(t.data[i]));
-        return out;
-    }
-    Value *outer = make_list(t.rows);
-    for (long r = 0; r < t.rows; r++) {
-        Value *row = make_list(t.cols);
-        for (long c = 0; c < t.cols; c++) list_append_owned(row, make_float(t.data[r * t.cols + c]));
-        list_append_owned(outer, row);
-    }
-    return outer;
+
+static Value *aot_tensor_builtin(BuiltinFn fn, Value *arg) {
+    Value *out = AOT_FOREIGN(AOT_GATED(fn, arg));
+    if (g_has_error) { val_decref(out); aot_error_exit(); }
+    return out;
+}
+static AotTensor aot_tensor_binary(BuiltinFn fn, AotTensor a, AotTensor b) {
+    EigsSlot items[] = {eigs_container_slot(a), eigs_container_slot(b)};
+    Value args = {.type = VAL_LIST};
+    *list_values_storage_ref(&args) = items;
+    args.data.list.count = args.data.list.capacity = 2;
+    return aot_tensor_builtin(fn, &args);
 }
 
 static AotTensor aot_tensor_matmul(AotTensor a, AotTensor b) {
-    AotTensor o = aot_tensor_null();
-    /* Shape mismatch: the VM raises EK_VALUE (#512 upstream — builtins_tensor.c
-     * builtin_tensor_matmul), same message and dims (a 1-D operand reports as
-     * 1xN on both tiers). The old silent null tensor serialized to `[]` and the
-     * program ran on (#100 item 8). */
-    if (a.cols != b.rows)
-        rt_error(EK_VALUE, g_trace_current_line, "matmul: incompatible shapes (%ldx%ld · %ldx%ld)",
-                 a.rows, a.cols, b.rows, b.cols);
-    o.rows = a.rows; o.cols = b.cols;
-    o.is1d = a.is1d;                           /* 1-D result iff the left operand is a vector */
-    o.kind = a.kind; o.owns = 1;
-    long ac = a.cols, bc = b.cols;
-    o.data = (double*)calloc((size_t)(o.rows * bc), sizeof(double));
-    /* i-k-j with j (the output column) innermost: o[i, :] += a[i,k] * b[k, :] is a
-     * CONTIGUOUS axpy over j that the compiler auto-vectorizes with perfect cache
-     * locality (b swept row-by-row, linearly). Raw, no guard — matches
-     * ne_matmul_buf byte-for-byte; -ffp-contract=off keeps the mul+add unfused.
-     * A hand-rolled output-axis SIMD (k innermost) instead STRIDES b by bc and
-     * measured SLOWER — the contiguous form already wins. */
-    for (long i = 0; i < a.rows; i++) {
-        const double *arow = a.data + i * ac;
-        double *orow = o.data + i * bc;
+    if (!a || !b || a->type != VAL_BUFFER || b->type != VAL_BUFFER)
+        return aot_tensor_binary(builtin_tensor_matmul, a, b);
+    long ar = a->data.buffer.rows ? a->data.buffer.rows : 1;
+    long ac = a->data.buffer.rows ? a->data.buffer.cols : a->data.buffer.count;
+    long br = b->data.buffer.rows ? b->data.buffer.rows : 1;
+    long bc = b->data.buffer.rows ? b->data.buffer.cols : b->data.buffer.count;
+    if (ac != br || ar * bc > EIGS_TENSOR_MAX_ELEMENTS)
+        return aot_tensor_binary(builtin_tensor_matmul, a, b);
+    AotTensor out = aot_make_buffer((int)(ar * bc),
+        a->data.buffer.rows, a->data.buffer.rows ? (int)bc : 0, NULL);
+    /* Row-major i-k-j accumulation. The inner loop sweeps adjacent columns;
+     * -ffp-contract=off keeps the result identical to the linked VM kernel. */
+    for (long i = 0; i < ar; i++) {
+        double *row = out->data.buffer.data + i * bc;
         for (long k = 0; k < ac; k++) {
-            double aik = arow[k];
-            const double *brow = b.data + k * bc;
-            for (long j = 0; j < bc; j++) orow[j] += aik * brow[j];
+            double x = a->data.buffer.data[i * ac + k];
+            const double *right = b->data.buffer.data + k * bc;
+            for (long j = 0; j < bc; j++) row[j] += x * right[j];
         }
     }
-    /* The linked matmul scans the completed output in row order to set
-     * sticky flags and attribute the first strict arithmetic trap. */
-    for (long i = 0, n = o.rows * bc; i < n; i++)
-        o.data[i] = aot_result_named(o.data[i], "matmul");
-    return o;
+    /* Let the linked runtime set sticky flags or raise at the first special
+     * result, without retaining a partially initialized buffer on error. */
+    for (long i = 0; i < ar * bc; i++) {
+        if (__builtin_expect(!isfinite(out->data.buffer.data[i]), 0)) {
+            val_decref(out);
+            return aot_tensor_binary(builtin_tensor_matmul, a, b);
+        }
+    }
+    return out;
 }
 
-/* Elementwise add, mirroring the VM's `add` (builtins_tensor.c) on the shapes
- * this kernel supports; the old version blindly read b.data over a's count —
- * an OOB heap read when b is shorter (#100 item 8):
- *   - buffer/buffer: the VM's fast path keys on EQUAL COUNT (shape ignored)
- *     -> elementwise, result shaped like a. Unequal counts fall through the
- *     VM's tensor_elementwise to a scalar 0.0 — unrepresentable here -> loud.
- *   - list/list: equal dims -> elementwise; both 1-D -> the VM's min-count
- *     elementwise (list-op-list truncates to the shorter); 2-D mismatches
- *     broadcast in the VM (matrix±vector) — not implemented -> loud.
- *   - mixed buffer/list: the VM's tensor_elementwise handles only NUM/LIST,
- *     so a buffer operand falls through to scalar 0.0 — unrepresentable
- *     here -> loud. */
 static AotTensor aot_tensor_add(AotTensor a, AotTensor b) {
-    AotTensor o = a;                           /* inherit rows/cols/is1d/kind */
-    o.owns = 1;
-    long n = -1;
-    if (a.rows == b.rows && a.cols == b.cols && a.kind == b.kind) {
-        n = a.rows * a.cols;
-    } else if (a.kind == 1 && b.kind == 1 &&
-               a.rows * a.cols == b.rows * b.cols) {
-        n = a.rows * a.cols;                   /* VM fast path: count, not shape */
-    } else if (a.kind == 0 && b.kind == 0 && a.is1d && b.is1d) {
-        n = a.cols < b.cols ? a.cols : b.cols; /* VM list-op-list min-count */
-        o.cols = n;
+    /* The runtime recursively preserves int/float kinds in lists and handles
+     * matrix/vector broadcasting. Equal-shaped buffers use flat doubles. */
+    if (!a || !b || a->type != VAL_BUFFER || b->type != VAL_BUFFER ||
+        a->data.buffer.count != b->data.buffer.count ||
+        a->data.buffer.rows != b->data.buffer.rows ||
+        a->data.buffer.cols != b->data.buffer.cols)
+        return aot_tensor_binary(builtin_tensor_add, a, b);
+    int n = a->data.buffer.count;
+    AotTensor out = aot_make_buffer(n, a->data.buffer.rows, a->data.buffer.cols, NULL);
+    for (int i = 0; i < n; i++) {
+        double sum = a->data.buffer.data[i] + b->data.buffer.data[i];
+        if (__builtin_expect(!isfinite(sum), 0)) {
+            val_decref(out);
+            return aot_tensor_binary(builtin_tensor_add, a, b);
+        }
+        out->data.buffer.data[i] = sum;
     }
-    if (n < 0) {
-        fprintf(stderr, "aot: tensor add on mismatched shapes "
-                "(%ldx%ld vs %ldx%ld) — the VM broadcasts/coerces here; "
-                "not supported by the AOT tensor kernel\n",
-                a.rows, a.cols, b.rows, b.cols);
-        exit(1);
-    }
-    o.data = (double*)calloc(n > 0 ? (size_t)n : 1, sizeof(double));
-    for (long i = 0; i < n; i++) o.data[i] = num_guard(a.data[i] + b.data[i]);
-    return o;
+    return out;
 }
 
 static AotTensor aot_tensor_relu(AotTensor a) {
-    AotTensor o = a;
-    o.owns = 1;
-    long n = a.rows * a.cols;
-    o.data = (double*)calloc((size_t)n, sizeof(double));
-    for (long i = 0; i < n; i++) { double x = a.data[i]; o.data[i] = (x < 0.0) ? 0.0 : x; }
-    return o;
+    if (!a || a->type != VAL_BUFFER || a->data.buffer.count == 0)
+        return aot_tensor_builtin(builtin_tensor_relu, a);
+    int n = a->data.buffer.count;
+    AotTensor out = aot_make_buffer(n, a->data.buffer.rows, a->data.buffer.cols, NULL);
+    for (int i = 0; i < n; i++) {
+        double x = a->data.buffer.data[i];
+        if (__builtin_expect(!isfinite(x), 0)) {
+            val_decref(out);
+            return aot_tensor_builtin(builtin_tensor_relu, a);
+        }
+        out->data.buffer.data[i] = x < 0.0 ? 0.0 : x;
+    }
+    return out;
 }
 
 /* ---- call a global/builtin by name, single arg (consumes arg) ---- */
