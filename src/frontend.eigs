@@ -53,6 +53,79 @@ define _hex_val(c) as:
         return i - 6
     return i
 
+# Both string forms consume the same escape, apart from f-string braces.
+# Return the bytes to append and the position of the next source character.
+define _string_escape(source, slash, fstring, original, offset) as:
+    local size is len of source
+    local pos is slash + 1
+    if pos >= size:
+        throw of "ouroboros: unterminated string escape"
+    local esc is char_at of [source, pos]
+    local msg is "unknown escape"
+    if esc == "n":
+        return ["\n", pos + 1]
+    if esc == "r":
+        return ["\r", pos + 1]
+    if esc == "t":
+        return ["\t", pos + 1]
+    if (esc == "\\") or (esc == "\""):
+        return [esc, pos + 1]
+    if fstring and ((esc == "{") or (esc == "}")):
+        return [esc, pos + 1]
+    if esc == "x":
+        msg is "expected two hex digits after '\\x'"
+        if (pos + 2) < size:
+            local a is char_at of [source, pos + 1]
+            local b is char_at of [source, pos + 2]
+            if (_is_hex_digit of a) and (_is_hex_digit of b):
+                local byte is 16 * (_hex_val of a) + (_hex_val of b)
+                if byte != 0:
+                    return [(chr of byte), pos + 3]
+                msg is "a string cannot hold a NUL byte yet"
+    elif esc == "u":
+        msg is "expected hex digits in '\\u{...}'"
+        if ((pos + 1) < size) and ((char_at of [source, pos + 1]) == "{"):
+            pos is pos + 2
+            local start is pos
+            local cp is 0
+            loop while (pos < size) and (_is_hex_digit of (char_at of [source, pos])):
+                # Stop accumulating once invalid so a long escape never overflows.
+                if cp <= 0x10FFFF:
+                    cp is cp * 16 + (_hex_val of (char_at of [source, pos]))
+                pos is pos + 1
+            if (pos > start) and (pos < size) and ((char_at of [source, pos]) == "}"):
+                if cp == 0:
+                    msg is "a string cannot hold a NUL byte yet"
+                elif (cp > 0x10FFFF) or ((cp >= 0xD800) and (cp <= 0xDFFF)):
+                    msg is "expected a Unicode scalar value in '\\u{...}'"
+                else:
+                    return [(_escape_utf8 of cp), pos + 1]
+    elif esc == "0":
+        msg is "a string cannot hold a NUL byte yet"
+
+    # Positions count source bytes, including physical newlines in literals.
+    local line is 1
+    local column is 1
+    for i in range of (offset + slash):
+        if (char_at of [original, i]) == "\n":
+            line is line + 1
+            column is 1
+        else:
+            column is column + 1
+    throw of ("ouroboros: " + msg + " at line " + (str of line) + ":" + (str of column))
+
+# The self-hosted bytecode compiler cannot emit an import of lib/utf8.
+define _escape_utf8(cp) as:
+    if cp < 128:
+        return chr of cp
+    local tail is chr of (128 + (cp & 63))
+    if cp < 2048:
+        return (chr of (192 + (cp >> 6))) + tail
+    tail is (chr of (128 + ((cp >> 6) & 63))) + tail
+    if cp < 65536:
+        return (chr of (224 + (cp >> 12))) + tail
+    return (chr of (240 + (cp >> 18))) + (chr of (128 + ((cp >> 12) & 63))) + tail
+
 # Full keyword list matching C lexer
 _keywords is ["is", "of", "define", "as", "if", "else", "elif", "loop", "while", "return", "and", "or", "not", "for", "in", "null", "true", "false", "try", "catch", "break", "continue", "import", "match", "case", "unobserved", "local", "prev", "at", "what", "who", "when", "where", "why", "how", "converged", "stable", "improving", "oscillating", "diverging", "equilibrium"]
 
@@ -93,6 +166,9 @@ define _interrogative_index(word) as:
     return 0
 
 define eigen_tokenize(source) as:
+    return _tokenize_at of [source, source, 0]
+
+define _tokenize_at(source, original, offset) as:
     tokens is []
     pos is 0
     line is 1
@@ -227,36 +303,9 @@ define eigen_tokenize(source) as:
                             pos is pos + 1
                             reading_fstr is 0
                         elif fc == "\\":
-                            pos is pos + 1
-                            if pos < src_len:
-                                esc is char_at of [source, pos]
-                                if esc == "n":
-                                    buf is buf + "\n"
-                                elif esc == "t":
-                                    buf is buf + "\t"
-                                elif esc == "r":
-                                    # lexer.c:361 decodes \r; this table never
-                                    # did, and the first line of OUR OWN SOURCE
-                                    # to use "\r" exposed it: self-compiled,
-                                    # the comparison became c == "r" and the
-                                    # stage-2 lexer ate any lone identifier r
-                                    # before a newline ("return r" lost its
-                                    # operand). The bootstrap fixed point is
-                                    # the gate that caught it.
-                                    buf is buf + "\r"
-                                elif esc == "\\":
-                                    buf is buf + "\\"
-                                elif esc == "\"":
-                                    buf is buf + "\""
-                                elif esc == "{":
-                                    buf is buf + "{"
-                                elif esc == "}":
-                                    buf is buf + "}"
-                                else:
-                                    # EigenScript#2108: unknown escapes are
-                                    # lexer errors, not quote-removing text.
-                                    throw of ("ouroboros: unknown escape in f-string at line " + (str of line))
-                                pos is pos + 1
+                            decoded is _string_escape of [source, pos, true, original, offset]
+                            buf is buf + decoded[0]
+                            pos is decoded[1]
                         elif fc == "{":
                             # Emit accumulated literal
                             if ((len of buf) > 0) or (has_segments == 0):
@@ -277,6 +326,7 @@ define eigen_tokenize(source) as:
                             append of [tokens, ["lparen", null, line]]
                             # Collect expression text inside braces
                             depth is 1
+                            expr_start is pos
                             expr_buf is ""
                             loop while (pos < src_len) and (depth > 0):
                                 bc is char_at of [source, pos]
@@ -325,7 +375,7 @@ define eigen_tokenize(source) as:
                             # eof/newline left `f"v={ 1 + 2 }"` with a stray
                             # indent token (leading space = line-start indent
                             # in the sub-lex) and broke the parse (#99).
-                            inner_tokens is eigen_tokenize of expr_buf
+                            inner_tokens is _tokenize_at of [expr_buf, original, offset + expr_start]
                             for iti in range of (len of inner_tokens):
                                 itok is inner_tokens[iti]
                                 if itok[0] != "eof":
@@ -363,24 +413,9 @@ define eigen_tokenize(source) as:
                         pos is pos + 1
                         reading_str is 0
                     elif ch == "\\":
-                        pos is pos + 1
-                        esc is char_at of [source, pos]
-                        if esc == "n":
-                            buf is buf + "\n"
-                        elif esc == "t":
-                            buf is buf + "\t"
-                        elif esc == "r":
-                            # see the f-string site: lexer.c:361 parity
-                            buf is buf + "\r"
-                        elif esc == "\\":
-                            buf is buf + "\\"
-                        elif esc == "\"":
-                            buf is buf + "\""
-                        else:
-                            # Braces are accepted only by the f-string
-                            # decoder above; every other escape is an error.
-                            throw of ("ouroboros: unknown escape in string at line " + (str of line))
-                        pos is pos + 1
+                        decoded is _string_escape of [source, pos, false, original, offset]
+                        buf is buf + decoded[0]
+                        pos is decoded[1]
                     else:
                         buf is buf + ch
                         pos is pos + 1

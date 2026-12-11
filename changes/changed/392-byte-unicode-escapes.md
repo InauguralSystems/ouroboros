@@ -1,0 +1,1 @@
+- Both compilers accept byte and Unicode scalar escapes in plain strings and f-strings, matching EigenScript#2739 (#392).

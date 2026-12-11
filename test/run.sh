@@ -205,9 +205,8 @@ reject_one 'for false in [1]:
 reject_one 'print of true[0]'
 reject_one 'x is true.y'
 reject_one 'print of (report of converged)'
-# EigenScript#2108: only n/t/r/backslash/quote escapes are accepted in plain
-# strings; f-strings additionally accept escaped braces. Unknown escapes,
-# including a backslash immediately followed by a newline, are lexer errors.
+# Unknown escapes, including a backslash immediately followed by a newline,
+# are lexer errors (EigenScript#2108).
 reject_one 'print of "plain\q"'
 reject_one 'print of "plain\0"'
 reject_one 'print of "plain\u"'
@@ -218,6 +217,11 @@ reject_one 'print of f"fstr\0"'
 reject_one 'print of f"fstr\u"'
 reject_one 'print of f"fstr\
 continued"'
+# Byte escapes require two hex digits and Unicode escapes a nonzero scalar.
+for escape in '\x4' '\xg0' '\x00' '\u{}' '\u{0}' '\u{D800}' '\u{DFFF}' '\u{110000}' '\u{123' '\u{ffg}'; do
+    reject_one "print of \"$escape\""
+    reject_one "print of f\"$escape\""
+done
 # EigenScript#1908: every source binder reserves __name__ forms as E006.
 reject_one 'f is (__lambda__) => __lambda__'
 reject_one 'x is [v for __comp__ in [1]]'

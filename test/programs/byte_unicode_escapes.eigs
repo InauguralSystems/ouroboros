@@ -1,0 +1,7 @@
+# Byte escapes emit exactly one byte. Unicode escapes emit UTF-8.
+print of "\x41\x7e"
+print of (ord of "\xff")
+print of "\u{48}\u{20AC}"
+print of "\u{000000000001F600}"
+print of f"\x7b{1}\u{7d}"
+print of (len of "\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}")
