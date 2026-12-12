@@ -90,6 +90,14 @@ for prog in test/*.eigs; do
       fail=1; rm -f "$bin"; continue
     fi
   fi
+  # Parity alone also passes when all three offset loops stay scalar.
+  if [ "$name" = "t647_rowmap_offsets.eigs" ]; then
+    if ! offset_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}") ||
+       [ "$(grep -Fc 'aot_vstore(' <<< "$offset_gen")" -ne 1 ]; then
+      echo "FAIL: $name: expected one packed store for the fixed-offset loop"
+      fail=1; rm -f "$bin"; continue
+    fi
+  fi
   # BOTH sides run under a timeout. Neither did, and on 2026-08-23 a built
   # test binary hung and was still spinning a full core 3.8 days later --
   # orphaned to init, invisible to this harness, and slowing every other job

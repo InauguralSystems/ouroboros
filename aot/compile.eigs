@@ -5557,14 +5557,26 @@ define extract_o_base(idxnode, O) as:
     local n is unwrap of idxnode
     if (n[0] == "ident") and (n[1] == O):
         return ["num", 0]
-    if n[0] == "binop":
-        if n[1] == "+":
-            local a is unwrap of n[2]
-            local b is unwrap of n[3]
-            if (a[0] == "ident") and (a[1] == O) and ((name_in_expr of [n[3], O]) == 0):
-                return n[3]
-            if (b[0] == "ident") and (b[1] == O) and ((name_in_expr of [n[2], O]) == 0):
-                return n[2]
+    if n[0] != "binop" or n[1] != "+":
+        return null
+    local a is unwrap of n[2]
+    local b is unwrap of n[3]
+    local base is null
+    if a[0] == "ident" and a[1] == O:
+        base is b
+    elif b[0] == "ident" and b[1] == O:
+        base is a
+    if base == null or (name_in_expr of [base, O]) == 1:
+        return null
+    # Both SIMD emitters render the base with emit_int. A boxed parameter
+    # is a Value* even when every caller passes a number. Keep those loops
+    # scalar so the normal index expression performs the conversion.
+    if (is_int_expr of base) == 1:
+        return base
+    # A native counter already has integer storage. Its arithmetic needs
+    # checked helpers, so admit only the bare name here.
+    if base[0] == "ident" and g_native_int[base[1]] == 1:
+        return base
     return null
 
 # TERM is vectorizable over O if every read is O-independent or `base+O`.
