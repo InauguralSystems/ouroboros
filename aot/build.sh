@@ -32,12 +32,13 @@ if [ ! -f "$PROG" ]; then
   echo "build.sh: not a regular source file: $PROG" >&2
   exit 1
 fi
-# Keep every compiler option as one argv element. In particular, the literal
-# quotes in EIGENSCRIPT_VERSION are for the C preprocessor, not shell syntax.
+# Keep every define as one compiler argument. In particular,
+# EIGENSCRIPT_VERSION must remain a C string rather than a bare identifier
+# (trace.c #411).
 DEFS=(
-    "-DEIGENSCRIPT_EXT_HTTP=0"
-    "-DEIGENSCRIPT_EXT_MODEL=0"
-    "-DEIGENSCRIPT_EXT_DB=0"
+    -DEIGENSCRIPT_EXT_HTTP=0
+    -DEIGENSCRIPT_EXT_MODEL=0
+    -DEIGENSCRIPT_EXT_DB=0
     '-DEIGENSCRIPT_VERSION="aot"'
 )
 # -ffp-contract=off: the VM never fuses multiply-add, so neither may we. Without
@@ -193,9 +194,18 @@ GEN="$(mktemp /tmp/aot_gen.XXXXXX.c)"
 trap 'rm -f "$GEN"' EXIT
 PROG_DIR="$(cd "$(dirname "$PROG")" && pwd -P)"
 SRC_ABS="$(cd "$SRC" && pwd -P)"
+# Encode every pathname byte as a fixed-width octal escape. The result is one
+# C string token regardless of quotes, backslashes, newlines, commas or other
+# C punctuation in the path, and each complete macro remains one argv item.
+c_string_literal() {
+    printf '"'
+    printf '%s' "$1" | LC_ALL=C od -An -v -t o1 |
+        awk '{ for (i = 1; i <= NF; i++) printf "\\%s", $i }'
+    printf '"'
+}
 PDEFS=(
-    "-DAOT_SCRIPT_DIR=\"$PROG_DIR\""
-    "-DAOT_EXE_DIR=\"$SRC_ABS\""
+    "-DAOT_SCRIPT_DIR=$(c_string_literal "$PROG_DIR")"
+    "-DAOT_EXE_DIR=$(c_string_literal "$SRC_ABS")"
 )
 # argv[2] is the stdlib root, used by compile.eigs to resolve `import` of a
 # stdlib module (#121). Project-local modules resolve beside the program and

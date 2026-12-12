@@ -112,8 +112,11 @@ Path(sys.argv[2]).write_text("synthetic archive\\n")
         self.assertNotIn("-c", final)
         self.assertIn("-msse2", final)
         self.assertIn("-mno-avx", final)
-        self.assertIn(f'-DAOT_SCRIPT_DIR="{project}"', final)
-        self.assertIn(f'-DAOT_EXE_DIR="{self.runtime / "src"}"', final)
+        # Each path is one C literal with a three-digit octal escape per byte.
+        for name, path in (("AOT_SCRIPT_DIR", project), ("AOT_EXE_DIR", self.runtime / "src")):
+            prefix = f"-D{name}="
+            encoded = "".join(f"\\{byte:03o}" for byte in os.fsencode(path.resolve()))
+            self.assertEqual([arg for arg in final if arg.startswith(prefix)], [f'{prefix}"{encoded}"'])
         self.assertIn("-DEIGENSCRIPT_VERSION=\"aot\"", final)
         self.assertIn("-I" + str(self.runtime / "src"), final)
         self.assertEqual(final[final.index("-o") + 1], str(output))
