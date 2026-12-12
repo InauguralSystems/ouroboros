@@ -1,0 +1,9 @@
+# A public source binding whose renamed identity formerly matched the generated
+# implementation identity for `check`. Source order matters: publishing this
+# function first made the later `check` wrapper read this function from the
+# module Env instead of boxing `check`'s native implementation.
+define fnimpl__check(value) as:
+    return value + 100
+
+define check(value) as:
+    return value + 200

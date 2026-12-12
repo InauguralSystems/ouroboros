@@ -583,6 +583,11 @@ loop while _ck < (len of _c_libc):
 define cn(name) as:
     if (type of name) != "str":
         throw of ("AOT: cn on a non-string name: " + (str of name))
+    # Compiler gensyms live outside the source identifier alphabet. Keep their
+    # C symbols outside the eig_<source-name> namespace too, so an internal
+    # identity cannot be recreated by choosing a source spelling.
+    if (substr of [name, 0, 1]) == "@":
+        return "__aot_gensym_" + (substr of [name, 1, (len of name) - 1])
     # PREFIX EVERYTHING. The old form reserved a LIST of names — C keywords,
     # then libc identifiers when `import` made lib/complex.eigs's `div` collide
     # with stdlib.h. A blind critic then found log1p, strdup, abort, strtok,
@@ -9831,7 +9836,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # is what lifts this).
     if (g_observed == 1) or (g_traced == 1):
         if (calls_observed of body) == 1:
-            throw of ("AOT: observed/temporal function '" + name + "' calls another observed/temporal function — needs a per-call env (Part 2b), not yet supported")
+            throw of ("AOT: observed/temporal function '" + (G_CUR_FN[0]) + "' calls another observed/temporal function — needs a per-call env (Part 2b), not yet supported")
     local ptypes is finfo["ptypes"]
     local fnm is {}
     local fbt is {}
@@ -10051,7 +10056,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 if params[p] == _pan[k]:
                     _isf is 1
             if _isf == 0:
-                throw of ("AOT: `" + _pan[k] + " is ...` inside function '" + name + "' assigns the name of a compiled module function. On the VM that rebinds the module binding outward (the function is gone afterwards); a C function cannot be rebound, so it is refused rather than dying at run time (ouroboros#162).")
+                throw of ("AOT: `" + _pan[k] + " is ...` inside function '" + (G_CUR_FN[0]) + "' assigns the name of a compiled module function. On the VM that rebinds the module binding outward (the function is gone afterwards); a C function cannot be rebound, so it is refused rather than dying at run time (ouroboros#162).")
     # tensor (nested-list) layer for this scope: tensor locals (assigned from a
     # tensor RHS) + tensor/dict params.
     g_dict is {}
@@ -10477,14 +10482,14 @@ define emit_function(fn, finfo, gnm, gbt) as:
     local pdefs is (finfo["defaults"])
     if (fn_has_defaults of name) == 1:
         if g_observed == 1:
-            throw of ("AOT: parameter defaults in an OBSERVED function ('" + name + "') are not supported yet -- the observed prologue seeds parameters into the env before the body runs, and a default would have to be evaluated in that env order (ouroboros#139)")
+            throw of ("AOT: parameter defaults in an OBSERVED function ('" + (G_CUR_FN[0]) + "') are not supported yet -- the observed prologue seeds parameters into the env before the body runs, and a default would have to be evaluated in that env order (ouroboros#139)")
         for k in range of (len of params):
             if pdefs[k] != null:
                 local dexpr is ""
                 if (ptypes[k]) == "num":
                     dexpr is emit_num of [pdefs[k], fnm, fbt, 0]
                 elif (ptypes[k]) == "tensor":
-                    throw of ("AOT: parameter default on a tensor parameter ('" + name + "' parameter " + (str of k) + ") has no boxed calling convention")
+                    throw of ("AOT: parameter default on a tensor parameter ('" + (G_CUR_FN[0]) + "' parameter " + (str of k) + ") has no boxed calling convention")
                 else:
                     dexpr is emit_val of [pdefs[k], fnm, fbt]
                 decls is decls + "    if (__argc <= " + (str of k) + ") " + (cn of params[k]) + " = " + dexpr + ";\n"
@@ -10562,7 +10567,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 # undefined variable), the AOT materialized it in the C
                 # global and PRINTED 99, rc 0.
                 if (vg_fb == null) or ((vg_fu != null) and (vg_fb >= vg_fu)):
-                    throw of ("AOT: function '" + name + "' assigns module name '" + v + "' whose first module-level binding does not provably precede the function's first use. The VM's outward-write rule is checked at RUNTIME (a missing outer binding makes the write a function-local that dies with the call); this order cannot be answered statically, so it is refused (see the outward-write arm).")
+                    throw of ("AOT: function '" + (G_CUR_FN[0]) + "' assigns module name '" + v + "' whose first module-level binding does not provably precede the function's first use. The VM's outward-write rule is checked at RUNTIME (a missing outer binding makes the write a function-local that dies with the call); this order cannot be answered statically, so it is refused (see the outward-write arm).")
                 # (round 63) In an observed PROGRAM, module numerics are
                 # env-boxed with no C globals -- a non-observing function's
                 # gnm outward write emitted `eig_v = k` and died as a raw
@@ -10608,7 +10613,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             local f_fu is g_first_use[name]
             # >= : ties refuse -- same rationale as the gnm/gbt arm above.
             if (v_fb == null) or ((f_fu != null) and (v_fb >= f_fu)):
-                throw of ("AOT: function '" + name + "' assigns module name '" + v + "' whose first module-level binding does not provably precede the function's first use. The VM's outward-write rule is checked at RUNTIME (a missing outer binding makes the write a function-local that dies with the call); this order cannot be answered statically, so it is refused (see the outward-write arm).")
+                throw of ("AOT: function '" + (G_CUR_FN[0]) + "' assigns module name '" + v + "' whose first module-level binding does not provably precede the function's first use. The VM's outward-write rule is checked at RUNTIME (a missing outer binding makes the write a function-local that dies with the call); this order cannot be answered statically, so it is refused (see the outward-write arm).")
             # A module-bound name assigned in the body WITHOUT a `local`
             # marker is an OUTWARD write -- `is` updates the existing outer
             # binding -- even when the module binding is DEMOTED off the
@@ -13982,6 +13987,11 @@ g_module_live is {}
 G_MODULE_ENVS is {}
 G_MODULE_IMPLS is {}
 G_MODULE_OWNERS is {}
+G_MODULE_IMPL_GENSYM is [0]
+define module_impl_gensym() as:
+    local identity is "@module_fn_" + (str of G_MODULE_IMPL_GENSYM[0])
+    G_MODULE_IMPL_GENSYM[0] is G_MODULE_IMPL_GENSYM[0] + 1
+    return identity
 # Import handles and their top-level aliases can change type too. This is a
 # may-namespace census, never a module-identity shortcut for a syntactic dot.
 G_NAMESPACE_VALUES is {}
@@ -14845,7 +14855,13 @@ define splice_module(mname, base, depth, out) as:
                     if (ru[0] == "func") and ((module_public of ru[1]) == 1):
                         local public_name is ru[1]
                         local source_name is module_key of public_name
-                        local impl_name is mname + "__fnimpl__" + source_name
+                        # The implementation is not a source binding. Giving it
+                        # a source-spellable `<module>__fnimpl__<name>` identity
+                        # lets a binding named `fnimpl__<name>` capture the
+                        # wrapper assignment through module_public. A gensym is
+                        # unreachable from parsed source and unique compilation-
+                        # wide, while G_MODULE_IMPLS retains the public name.
+                        local impl_name is module_impl_gensym of null
                         ru[1] is impl_name
                         G_MODULE_IMPLS[impl_name] is [mname, source_name]
                         G_MODULE_OWNERS[impl_name] is mname
