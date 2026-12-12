@@ -1,0 +1,7 @@
+# Public module bindings remain distinct even when one uses the old generated
+# `fnimpl__<function>` spelling. The differential harness asserts these calls
+# match the VM, where both definitions retain their own behavior.
+import _fnimpl_collision
+
+print of (_fnimpl_collision.fnimpl__check of 1)
+print of (_fnimpl_collision.check of 1)

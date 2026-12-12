@@ -583,6 +583,11 @@ loop while _ck < (len of _c_libc):
 define cn(name) as:
     if (type of name) != "str":
         throw of ("AOT: cn on a non-string name: " + (str of name))
+    # Compiler gensyms live outside the source identifier alphabet. Keep their
+    # C symbols outside the eig_<source-name> namespace too, so an internal
+    # identity cannot be recreated by choosing a source spelling.
+    if (substr of [name, 0, 1]) == "@":
+        return "__aot_gensym_" + (substr of [name, 1, (len of name) - 1])
     # PREFIX EVERYTHING. The old form reserved a LIST of names — C keywords,
     # then libc identifiers when `import` made lib/complex.eigs's `div` collide
     # with stdlib.h. A blind critic then found log1p, strdup, abort, strtok,
@@ -13982,6 +13987,11 @@ g_module_live is {}
 G_MODULE_ENVS is {}
 G_MODULE_IMPLS is {}
 G_MODULE_OWNERS is {}
+G_MODULE_IMPL_GENSYM is [0]
+define module_impl_gensym() as:
+    local identity is "@module_fn_" + (str of G_MODULE_IMPL_GENSYM[0])
+    G_MODULE_IMPL_GENSYM[0] is G_MODULE_IMPL_GENSYM[0] + 1
+    return identity
 # Import handles and their top-level aliases can change type too. This is a
 # may-namespace census, never a module-identity shortcut for a syntactic dot.
 G_NAMESPACE_VALUES is {}
@@ -14845,7 +14855,13 @@ define splice_module(mname, base, depth, out) as:
                     if (ru[0] == "func") and ((module_public of ru[1]) == 1):
                         local public_name is ru[1]
                         local source_name is module_key of public_name
-                        local impl_name is mname + "__fnimpl__" + source_name
+                        # The implementation is not a source binding. Giving it
+                        # a source-spellable `<module>__fnimpl__<name>` identity
+                        # lets a binding named `fnimpl__<name>` capture the
+                        # wrapper assignment through module_public. A gensym is
+                        # unreachable from parsed source and unique compilation-
+                        # wide, while G_MODULE_IMPLS retains the public name.
+                        local impl_name is module_impl_gensym of null
                         ru[1] is impl_name
                         G_MODULE_IMPLS[impl_name] is [mname, source_name]
                         G_MODULE_OWNERS[impl_name] is mname
