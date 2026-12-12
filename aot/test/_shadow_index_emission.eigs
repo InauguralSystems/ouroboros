@@ -1,0 +1,73 @@
+# Exercise the production shadow-maintenance emitter independently of shadow
+# table inference. t279 remains the VM/AOT parity fixture; its handlers are
+# intentionally not forced into the optimizer's native signature here.
+load_file of "../compile.eigs"
+
+g_shadow_tbl["shadow_index_test"] is 1
+
+define shadow_update(index, handler) as:
+    local stmt is ["index_assign", ["ident", "shadow_index_test"], ["num", index], ["ident", handler]]
+    local emitted is sh_after_stmt of [stmt, "    ", {}, {}]
+    if emitted == "":
+        throw of ("missing shadow update for " + handler)
+    if not (contains of [emitted, "aot_idx_is_int"]):
+        throw of ("shadow update skips integer validation for " + handler)
+    if not (contains of [emitted, "aot_idx_resolve"]):
+        throw of ("shadow update skips index resolution for " + handler)
+    if not (contains of [emitted, "__sh_eig_shadow_index_test[_shk] = eig_" + handler]):
+        throw of ("shadow update does not write the marked table for " + handler)
+    return emitted
+
+neg_first is shadow_update of [0 - 4, "new_first"]
+neg_last is shadow_update of [0 - 1, "new_last"]
+positive is shadow_update of [1, "new_positive"]
+fractional is shadow_update of [1.5, "rejected_fractional"]
+high is shadow_update of [4, "rejected_high"]
+low is shadow_update of [0 - 5, "rejected_low"]
+
+# run.sh extracts everything after this marker, compiles it against the same
+# runtime archive as t279, and runs the resulting focused native assertion.
+print of "__AOT_SHADOW_INDEX_C__"
+print of "#include \"aot_rt.h\""
+print of "typedef double (*shadow_handler)(Value *);"
+print of "static double eig_guard_low(Value *ctx) { (void)ctx; return -10.0; }"
+print of "static double eig_old_first(Value *ctx) { (void)ctx; return 10.0; }"
+print of "static double eig_old_positive(Value *ctx) { (void)ctx; return 11.0; }"
+print of "static double eig_old_middle(Value *ctx) { (void)ctx; return 12.0; }"
+print of "static double eig_old_last(Value *ctx) { (void)ctx; return 13.0; }"
+print of "static double eig_guard_high(Value *ctx) { (void)ctx; return -11.0; }"
+print of "static double eig_new_first(Value *ctx) { (void)ctx; return 100.0; }"
+print of "static double eig_new_positive(Value *ctx) { (void)ctx; return 101.0; }"
+print of "static double eig_new_last(Value *ctx) { (void)ctx; return 103.0; }"
+print of "static double eig_rejected_fractional(Value *ctx) { (void)ctx; return 201.0; }"
+print of "static double eig_rejected_high(Value *ctx) { (void)ctx; return 202.0; }"
+print of "static double eig_rejected_low(Value *ctx) { (void)ctx; return 203.0; }"
+print of "static shadow_handler shadow_storage[] = { eig_guard_low, eig_old_first, eig_old_positive, eig_old_middle, eig_old_last, eig_guard_high };"
+print of "#define __sh_eig_shadow_index_test (shadow_storage + 1)"
+print of "static int __sh_eig_shadow_index_test_n = 4;"
+print of "static int dispatch_is(Value *table, double key, double expected) {"
+print of "    return aot_dispatch_sh_num_b(table, key, NULL, __sh_eig_shadow_index_test, __sh_eig_shadow_index_test_n, \"shadow index emission\") == expected;"
+print of "}"
+print of "int main(void) {"
+print of "    Value table = {0};"
+print of "    table.type = VAL_LIST;"
+print of "    table.data.list.count = 4;"
+print of neg_first
+print of "    if (__sh_eig_shadow_index_test[0] != eig_new_first) return 10;"
+print of neg_last
+print of "    if (__sh_eig_shadow_index_test[3] != eig_new_last) return 11;"
+print of positive
+print of "    if (__sh_eig_shadow_index_test[1] != eig_new_positive) return 12;"
+print of fractional
+print of "    if (__sh_eig_shadow_index_test[1] != eig_new_positive) return 13;"
+print of high
+print of "    if (shadow_storage[5] != eig_guard_high) return 14;"
+print of low
+print of "    if (shadow_storage[0] != eig_guard_low) return 15;"
+print of "    if (__sh_eig_shadow_index_test[2] != eig_old_middle) return 16;"
+print of "    if (__sh_eig_shadow_index_test_n != 4) return 17;"
+print of "    if (!dispatch_is(&table, 0.0, 100.0)) return 20;"
+print of "    if (!dispatch_is(&table, 1.0, 101.0)) return 21;"
+print of "    if (!dispatch_is(&table, 3.0, 103.0)) return 22;"
+print of "    return 0;"
+print of "}"

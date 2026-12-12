@@ -19,6 +19,12 @@ tbl[0] is h_nop
 tbl[1] is h_add
 for _j in range of 2:
     tbl[4 + _j] is h_add
+# List assignment accepts negative indexes, so the shadow must replace the
+# same first and last slots rather than retaining their previous handlers.
+first is 0 - 8
+last is 0 - 1
+tbl[first] is h_add
+tbl[last] is h_nop
 ctx is [3, 10]
 print of (dispatch of [tbl, 0, ctx])
 print of (dispatch of [tbl, 1, ctx])

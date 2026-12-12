@@ -84,6 +84,37 @@ for prog in test/*.eigs; do
   if ! bash build.sh "$prog" "$bin" >/tmp/aot_build.log 2>&1; then
     echo "BUILD FAIL: $name"; tail -3 /tmp/aot_build.log; fail=1; rm -f "$bin"; continue
   fi
+  # t279's parity output protects the language behavior, but its handlers do
+  # not infer the native signature required by sh_fn_ok. Drive sh_after_stmt
+  # directly with an explicitly marked synthetic table, then compile and run
+  # those exact updates against aot_rt.h's index and shadow-dispatch helpers.
+  # This keeps production eligibility untouched while making absent emission,
+  # negative-index desynchronization and fractional truncation fail loudly.
+  if [ "$name" = "t279_shadow_dispatch_table.eigs" ]; then
+    shadow_dir=$(mktemp -d)
+    shadow_out="$shadow_dir/driver.out"
+    shadow_c="$shadow_dir/shadow_index.c"
+    shadow_bin="$shadow_dir/shadow_index"
+    shadow_ok=1
+    if ! timeout 120 "$EIG" test/_shadow_index_emission.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" --dump-inference > "$shadow_out"; then
+      echo "FAIL: $name: shadow index emitter driver"
+      shadow_ok=0
+    elif ! awk 'found { print } $0 == "__AOT_SHADOW_INDEX_C__" { found=1 } END { if (!found) exit 1 }' "$shadow_out" > "$shadow_c"; then
+      echo "FAIL: $name: shadow index emitter produced no C harness"
+      shadow_ok=0
+    elif ! gcc -O2 -DEIGENSCRIPT_EXT_HTTP=0 -DEIGENSCRIPT_EXT_MODEL=0 -DEIGENSCRIPT_EXT_DB=0 '-DEIGENSCRIPT_VERSION="aot"' \
+        -I. -I"${EIGS_DIR:-../../EigenScript}/src" "$shadow_c" build/libeigsrt.a -lm -lpthread -o "$shadow_bin"; then
+      echo "FAIL: $name: emitted shadow index updates do not compile"
+      shadow_ok=0
+    elif ! "$shadow_bin"; then
+      echo "FAIL: $name: emitted shadow index updates violate table semantics"
+      shadow_ok=0
+    fi
+    rm -rf "$shadow_dir"
+    if [ "$shadow_ok" -ne 1 ]; then
+      fail=1; rm -f "$bin"; continue
+    fi
+  fi
   # #256: atom-vs-atom scalar comparisons cannot raise. Keep this assertion
   # against the C emitted by this compiler: runtime output alone cannot detect
   # an unnecessary source-line store on every loop back-edge.

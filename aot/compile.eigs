@@ -11710,7 +11710,8 @@ define sh_after_stmt(st, ind, nm, bt) as:
         local tg is unwrap of n[1]
         if (tg[0] == "ident") and (g_shadow_tbl[(tg[1])] == 1):
             local rhs is unwrap of n[3]
-            return ind + "{ long _shk = (long)(" + (emit_num of [n[2], nm, bt, 0]) + "); if (__sh_" + (cn of tg[1]) + "_n >= 0 && _shk >= 0 && _shk < __sh_" + (cn of tg[1]) + "_n) __sh_" + (cn of tg[1]) + "[_shk] = " + (cn of rhs[1]) + "; }\n"
+            local sn is "__sh_" + (cn of tg[1])
+            return ind + "{ double _shd = " + (emit_num of [n[2], nm, bt, 0]) + "; int _shk; if (" + sn + "_n >= 0 && aot_idx_is_int(_shd, &_shk) && aot_idx_resolve(&_shk, " + sn + "_n)) " + sn + "[_shk] = " + (cn of rhs[1]) + "; }\n"
     if n[0] == "call":
         local c is unwrap of n[1]
         local a is unwrap of n[2]
