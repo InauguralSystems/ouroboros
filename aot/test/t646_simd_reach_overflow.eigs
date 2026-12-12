@@ -1,0 +1,58 @@
+# SIMD reach guards must reject mathematical base-plus-width overflow before
+# raw pointer access.  Each hostile call reaches the checked scalar fallback,
+# whose range error is caught, while the final calls keep ordinary spans valid.
+define outvec_reach(out, src, store_base, read_base, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0
+        d is 0
+        loop while d < 1:
+            acc is acc + src[read_base + d + o]
+            d is d + 1
+        out[store_base + o] is acc
+        o is o + 1
+    return 0
+
+define rowmap_reach(out, src, store_base, read_base, n) as:
+    d is 0
+    loop while d < n:
+        out[store_base + d] is src[read_base + d] * 2
+        d is d + 1
+    return 0
+
+tiny_in is buffer of 1
+tiny_out is buffer of 1
+try:
+    outvec_reach of [tiny_out, tiny_in, 1e18, 1e18, 9e18]
+    print of "outvec overflow was not rejected"
+catch e:
+    print of e.message
+try:
+    rowmap_reach of [tiny_out, tiny_in, 1e18, 1e18, 9e18]
+    print of "rowmap overflow was not rejected"
+catch e:
+    print of e.message
+
+wide_out is buffer of 2048
+try:
+    outvec_reach of [wide_out, tiny_in, 0, 9.223372036854775e18, 2048]
+    print of "outvec read overflow was not rejected"
+catch e:
+    print of e.message
+try:
+    rowmap_reach of [wide_out, tiny_in, 0, 9.223372036854775e18, 2048]
+    print of "rowmap read overflow was not rejected"
+catch e:
+    print of e.message
+
+normal_in is buffer of 8
+normal_outvec is buffer of 8
+normal_rowmap is buffer of 8
+i is 0
+loop while i < 8:
+    normal_in[i] is i + 1
+    i is i + 1
+outvec_reach of [normal_outvec, normal_in, 0, 0, 8]
+rowmap_reach of [normal_rowmap, normal_in, 0, 0, 8]
+print of normal_outvec[7]
+print of normal_rowmap[7]
