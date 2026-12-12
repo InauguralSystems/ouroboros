@@ -106,11 +106,18 @@ reject_one() {
     echo "FAIL: C oracle accepted [$(printf '%s' "$1" | tr '\n' ';')] (reject case is stale)"; fail=1
   elif [ "$f_rc" -eq 0 ]; then
     echo "FAIL: accepted [$(printf '%s' "$1" | tr '\n' ';')] (should reject)"; fail=1
-  elif [ "$#" -eq 2 ] && {
+  elif [ "$#" -ge 2 ] && {
     ! head -n 1 "$OURO_TMP"/reject-vm.log | grep -Eq "line $2(:|$)" ||
     ! head -n 1 "$OURO_TMP"/reject-frontend.log | grep -Eq "line $2(:|$)"
   }; then
     echo "FAIL: expected rejection at line $2"
+    head -n 1 "$OURO_TMP"/reject-vm.log "$OURO_TMP"/reject-frontend.log
+    fail=1
+  elif [ "$#" -ge 3 ] && {
+    ! head -n 1 "$OURO_TMP"/reject-vm.log | grep -Fq "$3" ||
+    ! head -n 1 "$OURO_TMP"/reject-frontend.log | grep -Fq "$3"
+  }; then
+    echo "FAIL: expected diagnostic containing '$3'"
     head -n 1 "$OURO_TMP"/reject-vm.log "$OURO_TMP"/reject-frontend.log
     fail=1
   else
@@ -153,6 +160,12 @@ reject_one 'x is $5'
 reject_one 'x is 0x1p4'
 reject_one 'x is 0x.8'
 reject_one 'x is 0x'
+# EigenScript#2692: report the literal at its original source location.
+for literal in 0x10000000000000000 0x12345678901234567 0x1FFFFFFFFFFFFFFFF 0X00010000000000000000; do
+    reject_one "x is $literal" 1:6 "hex integer exceeds 64 bits: $literal"
+done
+reject_one 'x is "ok"
+print of f"{0x10000000000000000}"' 2:13 'hex integer exceeds 64 bits: 0x10000000000000000'
 # Dot-postfix on num/str/list literals: the C parser rejects these at parse
 # time (only [idx] postfix is allowed there); the front-end used to accept
 # them and fail at runtime -- a silent parse-acceptance divergence (#57).

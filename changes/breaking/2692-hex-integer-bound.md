@@ -1,0 +1,1 @@
+- Both compilers reject hexadecimal integer literals of 2^64 or more. Leading zeros are allowed and 64-bit values retain their two’s complement interpretation (EigenScript#2692).

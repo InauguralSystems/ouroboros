@@ -18,3 +18,5 @@ print of 0x80000000
 print of (0x12378086 % 0x10000)
 # arithmetic on hex, precedence unchanged
 print of (0x10 * 2 + 0x2)
+# EigenScript#2692 bounds the value, regardless of leading zeros.
+print of [0x00000000000000001, 0X0FFFFFFFFFFFFFFFF, 0x008000000000000000]
