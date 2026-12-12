@@ -1,0 +1,1 @@
+- AOT shadow dispatch tables now apply the list's integer validation and negative-index resolution before replacing optimized handlers.
