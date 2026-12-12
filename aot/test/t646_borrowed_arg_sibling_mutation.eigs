@@ -1,0 +1,26 @@
+# A call in a later argument may replace the slot supplying an earlier
+# argument. The earlier dictionary, string, or nested list must stay alive and
+# retain its pre-mutation value until pair returns; the replacement must still
+# update the source container. The final no-call case preserves ordinary
+# constant-index argument borrowing.
+define pair(a, b) as:
+    return [a, b]
+define replace(c, k, v) as:
+    c[k] is v
+    return "replaced"
+
+records is [{"value": "old record"}]
+print of (pair of [records[0], replace of [records, 0, {"value": "new record"}]])
+print of records
+
+strings is ["old string"]
+print of (pair of [strings[0], replace of [strings, 0, "new string"]])
+print of strings
+
+lists is [[1, 2]]
+print of (pair of [lists[0], replace of [lists, 0, [3, 4]]])
+print of lists
+
+stable_records is [{"value": "stable"}]
+print of (pair of [stable_records[0], "plain sibling"])
+print of stable_records

@@ -12430,6 +12430,11 @@ define elem_class_of(node, fmap) as:
 # a BORROWED emission for an argument, or "" when it must be owned: a C
 # variable, a dot read of a borrowable base, or `c[k]` on a proven list.
 define emit_borrow_arg(node, nm, bt, siblings) as:
+    # Every specialization below returns an unowned pointer into live state.
+    # A sibling call can mutate that state before the outer call consumes the
+    # pointer, so use the statement-owned fallback at the caller instead.
+    if (expr_has_call of siblings) == 1:
+        return ""
     local bw is emit_val_borrow_v of [node, nm, bt, siblings]
     if bw != "":
         return bw

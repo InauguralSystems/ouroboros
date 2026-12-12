@@ -42,7 +42,7 @@ with boxed locals, mixed-compare run-past, builtin returns) is FIXED and
 these seeds must stay green; a red here is a new finding.
 
 Open AOT issues a generator can reach are GATED, not skipped silently: each
-gate cites its ouroboros issue, and `--known 288,292,...` lets the generators
+gate cites its ouroboros issue, and `--known N[,N]` lets the generators
 emit those shapes again (a lane that should be red while the issue is open).
 Remove a gate when its issue closes.
 
@@ -364,7 +364,7 @@ def gen_observer_reads(r):
 # issues (each gate below cites its number); empty by default so the lane
 # stays green while the issue is open. Remove a gate when its issue closes.
 KNOWN = set()
-KNOWN_ISSUES = {288}
+KNOWN_ISSUES = set()
 
 def check_known_issues(offline):
     """Refuse expired generator gates; API failures are failures unless opted out."""
@@ -395,13 +395,8 @@ def gen_container_borrow_args(r):
     # are tracked so field reads only touch records and arithmetic only
     # numbers (the program stays VM-clean).
     #
-    # ouroboros#288 (OPEN): a borrowed element beside a sibling argument whose
-    # call MUTATES the same container double-frees or reads a stale value.
-    # Off by default so the lane is not permanently red; `--known 288` turns
-    # the shape on (the `mut`/`mutr` sibling calls below) and marks each such
-    # program `# fuzzdiff: known-#288`, which the report carries. With the
-    # flag off the only sibling call is the pure `idn` (invariant 12 allows
-    # it) and the generator consumes the same random stream as before.
+    # ouroboros#288 regression: a borrowed element beside a sibling argument
+    # whose call MUTATES the same container must retain the earlier value.
     use_dict = r.random() < 0.4
     if use_dict:
         keys = ["p", "q", "s"]
@@ -422,10 +417,8 @@ def gen_container_borrow_args(r):
              "define add2(a, b) as:", "    return a + b",
              "define fld(rec) as:", "    return rec.a",
              "define idn(v) as:", "    return v"]
-    if 288 in KNOWN:
-        lines = ["# fuzzdiff: known-#288"] + lines + [
-            "define mut(c, k) as:", "    c[k] is 42", "    return 7",
-            "define mutr(c, k) as:", '    c[k] is {"a": 9, "d": 9}', "    return 8"]
+    lines += ["define mut(c, k) as:", "    c[k] is 42", "    return 7",
+              "define mutr(c, k) as:", '    c[k] is {"a": 9, "d": 9}', "    return 8"]
     kinds = ["num", "num", "num"]
 
     def ops(nv, ind):
@@ -445,8 +438,7 @@ def gen_container_borrow_args(r):
         for _ in range(r.randint(5, 9)):
             i, j = r.randrange(3), r.randrange(3)
             op = r.choice(["store", "store", "call2", "call2", "call1", "cmp",
-                           "field", "arith", "copy", "local"]
-                          + (["m288", "m288"] if 288 in KNOWN else []))
+                           "field", "arith", "copy", "local", "m288", "m288"])
             if op == "store":
                 k = r.choice(["num", "num", "rec", "rec", "str"])
                 if k == "num":
@@ -940,9 +932,7 @@ def main():
                          "uniform mix, so a new arm gets its own seeds (#160)")
     ap.add_argument("--known", default="",
                     help="comma-separated OPEN ouroboros issue numbers whose shapes the "
-                         "generators may emit (288: borrowed element beside a sibling call "
-                         "that mutates the container); off by "
-                         "default so the lane stays green")
+                         "generators may emit; off by default so the lane stays green")
     ap.add_argument("--offline", action="store_true",
                     help="explicitly skip the gated-issue GitHub API check")
     args = ap.parse_args()
@@ -950,7 +940,7 @@ def main():
     requested_known = {int(x) for x in args.known.split(",") if x}
     # Fixed issues remain accepted as no-ops for their documented repro
     # commands, but are no longer generator gates or API-polled known issues.
-    retired_fixed = {292, 293}
+    retired_fixed = {288, 292, 293}
     unknown = requested_known - KNOWN_ISSUES - retired_fixed
     if unknown:
         sys.exit(f"fuzzdiff: no generator gate for issue(s): {sorted(unknown)}")
@@ -1065,15 +1055,13 @@ def main():
     print(f"  RUN_PASTS   (VM rejects, AOT exits 0):  {len(run_pasts)}")
     print(f"  AOT_GAPS    (VM ok, AOT build failed):  {len(gaps)}")
     print(f"  HANGS       (a side ran past 20s):      {len(hangs)}")
-    def tag(prog):
-        return " (known-#288 shape)" if "# fuzzdiff: known-#288" in prog else ""
     for name, prog, vm, aot in divergences[:5]:
-        print(f"\n  [DIVERGENCE in {name}{tag(prog)}]")
+        print(f"\n  [DIVERGENCE in {name}]")
         for ln in prog.strip().splitlines(): print("    | " + ln)
         print(f"    VM : {vm.strip()!r}")
         print(f"    AOT: {aot.strip()!r}")
     for name, prog, vm_out, vm_err, aot_out in run_pasts[:5]:
-        print(f"\n  [RUN_PAST in {name}{tag(prog)}] VM dies, AOT exits 0")
+        print(f"\n  [RUN_PAST in {name}] VM dies, AOT exits 0")
         for ln in prog.strip().splitlines(): print("    | " + ln)
         print(f"    VM : {(vm_out + vm_err).strip()!r}")
         print(f"    AOT: {aot_out.strip()!r}")
