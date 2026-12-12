@@ -32,10 +32,15 @@ if [ ! -f "$PROG" ]; then
   echo "build.sh: not a regular source file: $PROG" >&2
   exit 1
 fi
-# EIGENSCRIPT_VERSION must survive the eval'd gcc line as a C string: the
-# escaped inner quotes get eaten by eval, leaving a bare identifier — harmless
-# while only stringified, a build break once code compares it (trace.c #411).
-DEFS="-DEIGENSCRIPT_EXT_HTTP=0 -DEIGENSCRIPT_EXT_MODEL=0 -DEIGENSCRIPT_EXT_DB=0 -DEIGENSCRIPT_VERSION='\"aot\"'"
+# Keep every define as one compiler argument. In particular,
+# EIGENSCRIPT_VERSION must remain a C string rather than a bare identifier
+# (trace.c #411).
+DEFS=(
+    -DEIGENSCRIPT_EXT_HTTP=0
+    -DEIGENSCRIPT_EXT_MODEL=0
+    -DEIGENSCRIPT_EXT_DB=0
+    '-DEIGENSCRIPT_VERSION="aot"'
+)
 # -ffp-contract=off: the VM never fuses multiply-add, so neither may we. Without
 # it, the num_guard-elided matmul (`vadd(acc, vmul(x,w))`, no guard barrier
 # between them) gets fused into a single-rounding FMA on FMA-capable targets
@@ -49,14 +54,15 @@ DEFS="-DEIGENSCRIPT_EXT_HTTP=0 -DEIGENSCRIPT_EXT_MODEL=0 -DEIGENSCRIPT_EXT_DB=0 
 # The flags cost ~1% against the luckiest default layout and make the canary
 # a measurement of the emitted code instead of where cold code landed.
 # Rank rounds by host instructions per emulated cycle regardless.
-ALIGN="-falign-functions=64 -falign-jumps=32 -falign-loops=32"
-CFLAGS="-O3 -ffp-contract=off $ALIGN ${AOT_ARCH:--march=native}"   # widest host SIMD; AOT_ARCH overrides (e.g. -msse2 to force 2-wide)
+ALIGN=(-falign-functions=64 -falign-jumps=32 -falign-loops=32)
+read -r -a AOT_ARCH_FLAGS <<< "${AOT_ARCH:--march=native}"
+CFLAGS=(-O3 -ffp-contract=off "${ALIGN[@]}" "${AOT_ARCH_FLAGS[@]}")   # widest host SIMD; AOT_ARCH overrides (e.g. -msse2 to force 2-wide)
 BDIR="build"
 # (round 146, #136) AOT_SAN=asan: an AddressSanitizer/LeakSanitizer build of
 # the runtime library AND the program, in its own object dir so it never
 # shares a stamp with the release lib. test/leak.sh uses it; nothing else.
 if [ "${AOT_SAN:-}" = "asan" ]; then
-    CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address -ffp-contract=off ${AOT_ARCH:--march=native}"
+    CFLAGS=(-O1 -g -fno-omit-frame-pointer -fsanitize=address -ffp-contract=off "${AOT_ARCH_FLAGS[@]}")
     BDIR="build/asan"
 fi
 LIB="$BDIR/libeigsrt.a"
@@ -125,11 +131,11 @@ CORE="$(comm -23 <(printf '%s\n' "$CORE_SOURCES") <(printf '%s\n' "$CORE_CLI") |
 mkdir -p "$BDIR"
 STAMP="$BDIR/.libsrc"
 SHA="sha256sum"; command -v sha256sum >/dev/null 2>&1 || SHA="shasum -a 256"
-SIG="$(cd "$SRC" && printf '%s\n%s\n' "$(pwd -P)" "$CFLAGS $DEFS $CORE" && $SHA *.c *.h 2>/dev/null)"
+SIG="$(cd "$SRC" && printf '%s\n%s\n' "$(pwd -P)" "${CFLAGS[*]} ${DEFS[*]} $CORE" && $SHA *.c *.h 2>/dev/null)"
 if [ ! -f "$LIB" ] || [ "$SIG" != "$(cat "$STAMP" 2>/dev/null)" ]; then
     objs=""
     for f in $CORE; do
-        eval gcc $CFLAGS $DEFS -I"$SRC" -c "$SRC/$f.c" -o "$BDIR/$f.o"
+        gcc "${CFLAGS[@]}" "${DEFS[@]}" -I"$SRC" -c "$SRC/$f.c" -o "$BDIR/$f.o"
         objs="$objs $BDIR/$f.o"
     done
     # `ar r` replaces named members but does not remove members which are no
@@ -162,7 +168,19 @@ GEN="$(mktemp /tmp/aot_gen.XXXXXX.c)"
 trap 'rm -f "$GEN"' EXIT
 PROG_DIR="$(cd "$(dirname "$PROG")" && pwd -P)"
 SRC_ABS="$(cd "$SRC" && pwd -P)"
-PDEFS="-DAOT_SCRIPT_DIR='\"$PROG_DIR\"' -DAOT_EXE_DIR='\"$SRC_ABS\"'"
+# Encode every pathname byte as a fixed-width octal escape. The result is one
+# C string token regardless of quotes, backslashes, newlines, commas or other
+# C punctuation in the path, and each complete macro remains one argv item.
+c_string_literal() {
+    printf '"'
+    printf '%s' "$1" | LC_ALL=C od -An -v -t o1 |
+        awk '{ for (i = 1; i <= NF; i++) printf "\\%s", $i }'
+    printf '"'
+}
+PDEFS=(
+    "-DAOT_SCRIPT_DIR=$(c_string_literal "$PROG_DIR")"
+    "-DAOT_EXE_DIR=$(c_string_literal "$SRC_ABS")"
+)
 # argv[2] is the stdlib root, used by compile.eigs to resolve `import` of a
 # stdlib module (#121). Project-local modules resolve beside the program and
 # do not need it.
@@ -181,4 +199,4 @@ if [ -n "${AOT_TRANSPILE_CWD:-}" ]; then
 else
   "$EIG" compile.eigs "$PROG" "$EIGS_DIR" > "$GEN"
 fi
-eval gcc $CFLAGS $DEFS $PDEFS -I. -I"$SRC" "$GEN" "$LIB" -lm -lpthread -o "$OUT"
+gcc "${CFLAGS[@]}" "${DEFS[@]}" "${PDEFS[@]}" -I. -I"$SRC" "$GEN" "$LIB" -lm -lpthread -o "$OUT"
