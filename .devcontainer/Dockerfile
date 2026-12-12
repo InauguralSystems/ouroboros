@@ -74,7 +74,8 @@ RUN apt-get update \
 # ouroboros#334).
 # Pin the integer/float runtime, byte and scalar escapes (#2861), and strict
 # UTF-8 conversion and JSON encoding (#2862) from EigenScript.
-ARG EIGS_REF=cd955b4d2110bd5c03f8c13ebd87a2eecb59fe11
+# EigenScript#2906 checks hex magnitudes in the lexer and num (#2692).
+ARG EIGS_REF=d65244863637723a57bd2a635620f2f6cae08951
 RUN mkdir -p /opt/eigenscript-src && cd /opt/eigenscript-src && git init -q \
  && git remote add origin https://github.com/InauguralSystems/EigenScript.git \
  && git fetch -q --depth 1 origin "${EIGS_REF}" && git checkout -q FETCH_HEAD \
