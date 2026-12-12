@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 EIG="${EIGS:-../../EigenScript/src/eigenscript}"
 # Check orchestration/refusal/aggregate semantics with synthetic tiers before
 # any compiler builds. Missing Python, missing tests or a failed check is fatal.
+if ! PYTHONDONTWRITEBYTECODE=1 python3 test/test_build_argv.py; then
+  echo 'FAIL: build argv boundary selftests' >&2
+  exit 1
+fi
 if ! PYTHONDONTWRITEBYTECODE=1 python3 test/test_gate_tiers.py; then
   echo 'FAIL: seven-tier gate driver selftests' >&2
   exit 1
