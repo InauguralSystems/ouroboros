@@ -1611,6 +1611,13 @@ static double aot_buf_len_at(Value *b, const char *site) {
     aot_buf_expect_at(b, site);
     return (double)b->data.buffer.count;
 }
+/* A raw span is usable only when its reach can be proven without forming
+ * base + width.  Keeping the subtraction behind width <= length makes the
+ * proof defined for every signed-long input supplied to generated SIMD code. */
+static inline int aot_buf_reach_ok(long base, long width, long length) {
+    return base >= 0 && width >= 0 && length >= 0 &&
+           width <= length && base <= length - width;
+}
 /* Raw element pointer for the proven-safe (in-bounds, non-negative) loop path. */
 static double *aot_buf_data_at(Value *b, const char *site) { aot_buf_expect_at(b, site); return b->data.buffer.data; }
 

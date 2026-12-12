@@ -1,0 +1,1 @@
+- AOT compilation now accepts buffer loops with boxed offset arguments and keeps SIMD for supported integer offsets (#395).

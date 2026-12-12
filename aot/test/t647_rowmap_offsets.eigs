@@ -1,0 +1,48 @@
+# Test read and write offsets separately. A boxed argument must follow the
+# normal index path even if the other offset is a native integer.
+define read_offset(out, src, start) as:
+    d is 0
+    loop while d < 9:
+        out[1 + d] is src[start + d] * 2
+        d is d + 1
+
+define write_offset(out, src, start) as:
+    d is 0
+    loop while d < 9:
+        out[d + start] is src[2 + d] * 3
+        d is d + 1
+
+# Known offsets still select the packed loop and leave one scalar element.
+define fixed_offsets(out, src) as:
+    d is 0
+    loop while d < 9:
+        out[1 + d] is src[d + 2] * 4
+        d is d + 1
+
+# Sum adjacent columns. The parity run uses inferred types. The emitter
+# test also lowers this body with native counters and a double accumulator.
+define fixed_columns(out, src) as:
+    o is 0
+    loop while o < 9:
+        acc is 0
+        d is 0
+        loop while d < 2:
+            acc is acc + src[d + o]
+            d is d + 1
+        out[1 + o] is acc
+        o is o + 1
+
+x is buffer of 11
+y is buffer of 10
+x[0] is 5
+x[2] is 11
+x[9] is 13
+x[10] is 7
+read_offset of [y, x, 2]
+print of [y[1], y[9]]
+write_offset of [y, x, 1]
+print of [y[1], y[9]]
+fixed_offsets of [y, x]
+print of [y[1], y[9]]
+fixed_columns of [y, x]
+print of [y[1], y[9]]

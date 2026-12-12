@@ -90,6 +90,13 @@ for prog in test/*.eigs; do
       fail=1; rm -f "$bin"; continue
     fi
   fi
+  # Scalar output alone cannot establish that either SIMD emitter ran.
+  if [ "$name" = "t647_rowmap_offsets.eigs" ]; then
+    if ! timeout 120 "$EIG" test/_simd_emission.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" --dump-inference >/dev/null; then
+      echo "FAIL: $name: SIMD emission checks"
+      fail=1; rm -f "$bin"; continue
+    fi
+  fi
   # BOTH sides run under a timeout. Neither did, and on 2026-08-23 a built
   # test binary hung and was still spinning a full core 3.8 days later --
   # orphaned to init, invisible to this harness, and slowing every other job
