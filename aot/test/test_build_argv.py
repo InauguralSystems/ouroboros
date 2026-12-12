@@ -68,7 +68,7 @@ Path(sys.argv[2]).write_text("synthetic archive\\n")
         self.env = os.environ.copy()
         self.env.update(
             EIGS_DIR=str(self.runtime),
-            EIG=str(self.transpiler),
+            EIGS=str(self.transpiler),
             PATH=str(self.tools) + os.pathsep + self.env["PATH"],
             ARGV_LOG=str(self.log),
         )
