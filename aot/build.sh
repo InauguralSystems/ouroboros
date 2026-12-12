@@ -54,15 +54,37 @@ DEFS=(
 # The flags cost ~1% against the luckiest default layout and make the canary
 # a measurement of the emitted code instead of where cold code landed.
 # Rank rounds by host instructions per emulated cycle regardless.
-ALIGN=(-falign-functions=64 -falign-jumps=32 -falign-loops=32)
-read -r -a AOT_ARCH_FLAGS <<< "${AOT_ARCH:--march=native}"
-CFLAGS=(-O3 -ffp-contract=off "${ALIGN[@]}" "${AOT_ARCH_FLAGS[@]}")   # widest host SIMD; AOT_ARCH overrides (e.g. -msse2 to force 2-wide)
+ALIGN=("-falign-functions=64" "-falign-jumps=32" "-falign-loops=32")
+# AOT_ARCH is intentionally limited to GCC machine options. Splitting it once
+# supports combinations such as "-march=x86-64-v3 -mno-avx", while rejecting
+# compiler plugins, response files, shell syntax and other unrelated flags.
+ARCH_FLAGS=("-march=native")
+if [ -n "${AOT_ARCH:-}" ]; then
+    case "$AOT_ARCH" in
+        *$'\n'*|*$'\r'*)
+            echo "build.sh: AOT_ARCH must be a space-separated list of -m options" >&2
+            exit 2
+            ;;
+    esac
+    read -r -a ARCH_FLAGS <<< "$AOT_ARCH"
+    if [ "${#ARCH_FLAGS[@]}" -eq 0 ]; then
+        echo "build.sh: AOT_ARCH must contain at least one -m option" >&2
+        exit 2
+    fi
+    for flag in "${ARCH_FLAGS[@]}"; do
+        if [[ ! "$flag" =~ ^-m[A-Za-z0-9][A-Za-z0-9._+-]*(=[A-Za-z0-9][A-Za-z0-9._,+-]*)?$ ]]; then
+            echo "build.sh: unsupported AOT_ARCH option: $flag" >&2
+            exit 2
+        fi
+    done
+fi
+CFLAGS=("-O3" "-ffp-contract=off" "${ALIGN[@]}" "${ARCH_FLAGS[@]}")   # widest host SIMD; e.g. AOT_ARCH=-msse2 forces 2-wide
 BDIR="build"
 # (round 146, #136) AOT_SAN=asan: an AddressSanitizer/LeakSanitizer build of
 # the runtime library AND the program, in its own object dir so it never
 # shares a stamp with the release lib. test/leak.sh uses it; nothing else.
 if [ "${AOT_SAN:-}" = "asan" ]; then
-    CFLAGS=(-O1 -g -fno-omit-frame-pointer -fsanitize=address -ffp-contract=off "${AOT_ARCH_FLAGS[@]}")
+    CFLAGS=("-O1" "-g" "-fno-omit-frame-pointer" "-fsanitize=address" "-ffp-contract=off" "${ARCH_FLAGS[@]}")
     BDIR="build/asan"
 fi
 LIB="$BDIR/libeigsrt.a"
@@ -130,13 +152,17 @@ CORE="$(comm -23 <(printf '%s\n' "$CORE_SOURCES") <(printf '%s\n' "$CORE_CLI") |
 # recency fallback for good: a bare touch is not a new identity.
 mkdir -p "$BDIR"
 STAMP="$BDIR/.libsrc"
-SHA="sha256sum"; command -v sha256sum >/dev/null 2>&1 || SHA="shasum -a 256"
-SIG="$(cd "$SRC" && printf '%s\n%s\n' "$(pwd -P)" "${CFLAGS[*]} ${DEFS[*]} $CORE" && $SHA *.c *.h 2>/dev/null)"
+SHA=("sha256sum"); command -v sha256sum >/dev/null 2>&1 || SHA=("shasum" "-a" "256")
+SIG="$(cd "$SRC" && {
+    pwd -P
+    printf '%s\n' "${CFLAGS[@]}" "${DEFS[@]}" "$CORE"
+    "${SHA[@]}" *.c *.h 2>/dev/null
+})"
 if [ ! -f "$LIB" ] || [ "$SIG" != "$(cat "$STAMP" 2>/dev/null)" ]; then
-    objs=""
+    objs=()
     for f in $CORE; do
         gcc "${CFLAGS[@]}" "${DEFS[@]}" -I"$SRC" -c "$SRC/$f.c" -o "$BDIR/$f.o"
-        objs="$objs $BDIR/$f.o"
+        objs+=("$BDIR/$f.o")
     done
     # `ar r` replaces named members but does not remove members which are no
     # longer named.  That matters when EIGS_DIR moves across a runtime change
@@ -148,7 +174,7 @@ if [ ! -f "$LIB" ] || [ "$SIG" != "$(cat "$STAMP" 2>/dev/null)" ]; then
     LIB_TMP=$(mktemp "$BDIR/.libeigsrt.a.XXXXXX")
     rm -f "$LIB_TMP"                 # ar must create, not update, the archive
     trap 'rm -f "$LIB_TMP"' EXIT HUP INT TERM
-    ar rcs "$LIB_TMP" $objs
+    ar rcs "$LIB_TMP" "${objs[@]}"
     mv -f "$LIB_TMP" "$LIB"
     trap - EXIT HUP INT TERM
     printf '%s' "$SIG" > "$STAMP"
