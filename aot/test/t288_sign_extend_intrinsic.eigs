@@ -1,7 +1,6 @@
-# (round 175) sign_extend of [val, bits] with numeric operands is the VM's
-# builtin body inline; a boxed operand (list element) still takes the
-# builtin. Edge rows: bit widths 0 and 33 (identity), 8/16/32, values on
-# both sides of the sign bit, and a loop the JR family runs.
+# sign_extend goes through the VM builtin for both scalar and boxed
+# arguments. Cover values on both sides of the sign bit, a hot loop and
+# round-trip formatting of nonintegral arguments.
 define se8(v) as:
     return sign_extend of [v, 8]
 local rows is [[128, 8], [127, 8], [255, 8], [0, 8], [65535, 16], [32768, 16], [5, 0], [5, 33], [2147483648, 32], [200, 8], [200, 9]]
@@ -16,3 +15,8 @@ loop while i < 100000:
     i is i + 1
 print of acc
 print of (se8 of 254)
+for bad in [[0.1, 8], [255, 8.1]]:
+    try:
+        print of (sign_extend of bad)
+    catch err:
+        print of [err.kind, err.message]

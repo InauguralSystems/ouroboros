@@ -3868,20 +3868,6 @@ static inline double aot_dispatch_sh_num_b(Value *table, double d, Value *ctx,
     val_incref(table); if (ctx) val_incref(ctx);
     return aot_dispatch_sh_num(table, make_float(d), ctx, sh, shn, site);
 }
-/* Called for a proven unboxed result. General sign_extend calls retain their
- * integer representation through the normal builtin path. */
-static inline double aot_sign_extend(double val, double bitsd) {
-    int64_t value, bits;
-    if (!num_to_i64_exact(val, &value))
-        rt_error(EK_VALUE, g_trace_current_line, EIGS_NO_INT_REP_FMT, "sign_extend", val);
-    if (!num_to_i64_exact(bitsd, &bits))
-        rt_error(EK_VALUE, g_trace_current_line, EIGS_NO_INT_REP_FMT, "sign_extend", bitsd);
-    if (bits <= 0 || bits >= 64) return (double)value;
-    uint64_t mask = (UINT64_C(1) << bits) - 1;
-    uint64_t sign = UINT64_C(1) << (bits - 1);
-    uint64_t extended = (((uint64_t)value & mask) ^ sign) - sign;
-    return (double)(extended <= INT64_MAX ? (int64_t)extended : -1 - (int64_t)(UINT64_MAX - extended));
-}
 static inline Value *aot_dispatch_sh(Value *table, Value *keyv, Value *ctx,
                                      double (**sh)(Value*), int shn) {
     if (shn >= 0 && keyv && val_is_number(keyv) && table && table->type == VAL_LIST) {
