@@ -21,6 +21,6 @@ lists is [[1, 2]]
 print of (pair of [lists[0], replace of [lists, 0, [3, 4]]])
 print of lists
 
-stable is [{"value": "stable"}]
-print of (pair of [stable[0], "plain sibling"])
-print of stable
+stable_records is [{"value": "stable"}]
+print of (pair of [stable_records[0], "plain sibling"])
+print of stable_records
