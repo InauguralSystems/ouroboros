@@ -90,11 +90,10 @@ for prog in test/*.eigs; do
       fail=1; rm -f "$bin"; continue
     fi
   fi
-  # Parity alone also passes when all three offset loops stay scalar.
+  # Scalar output alone cannot establish that either SIMD emitter ran.
   if [ "$name" = "t647_rowmap_offsets.eigs" ]; then
-    if ! offset_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}") ||
-       [ "$(grep -Fc 'aot_vstore(' <<< "$offset_gen")" -ne 1 ]; then
-      echo "FAIL: $name: expected one packed store for the fixed-offset loop"
+    if ! timeout 120 "$EIG" test/_simd_emission.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" --dump-inference >/dev/null; then
+      echo "FAIL: $name: SIMD emission checks"
       fail=1; rm -f "$bin"; continue
     fi
   fi

@@ -1,0 +1,37 @@
+# Load the production driver with t647 as its input. Its normal generated C
+# is available in gen_c and its parsed fixture in ast.
+load_file of "../compile.eigs"
+
+define require_emission(code, expected) as:
+    if not (contains of [code, expected]):
+        throw of ("missing SIMD emission: " + expected)
+
+# Check both the source and destination of the fixed-offset rowmap.
+if (len of (split of [gen_c, "aot_vstore("])) != 2:
+    throw of "expected one packed store in the inferred program"
+require_emission of [gen_c, "!aot_buf_reach_ok(_sb, _rbn, (long)aot_buf_len(eig_out))) _rmok = 0"]
+require_emission of [gen_c, "!aot_buf_reach_ok(_b, _rbn, (long)aot_buf_len(eig_src))) _rmok = 0"]
+require_emission of [gen_c, "_rbn - eig_d >= AOT_VW"]
+require_emission of [gen_c, "aot_vload_probe(_pv_eig_src"]
+require_emission of [gen_c, "aot_vstore(_pv_eig_out + ((long)1) + eig_d, _vs)"]
+
+# Ordinary inference boxes the reduction accumulator and inner counter.
+# Exercise the native outvec recognizer and emitter directly on the same
+# parsed body, leaving production inference and the VM parity run intact.
+columns is null
+for row in ast[1]:
+    fn is unwrap of row
+    if fn[0] == "func" and fn[1] == "fixed_columns":
+        columns is fn
+if columns == null:
+    throw of "missing fixed_columns fixture"
+body is columns[3]
+nm is {"o": 1, "d": 1, "acc": 1}
+bt is {"out": 1, "src": 1}
+g_int is infer_int of [body, columns[2], nm, bt]
+code is emit_stmts of [body, "", nm, bt, module_inits of body, {}]
+require_emission of [code, "!aot_buf_reach_ok(_sb, _obn, (long)aot_buf_len(eig_out))) _ovok = 0"]
+require_emission of [code, "!aot_buf_reach_ok(_bhi, _obn, (long)aot_buf_len(eig_src))) _ovok = 0"]
+require_emission of [code, "_obn - eig_o >= AOT_VW"]
+require_emission of [code, "aot_vload_probe(_pv_eig_src"]
+require_emission of [code, "aot_vstore(_pv_eig_out + ((long)1) + eig_o, _acc)"]
