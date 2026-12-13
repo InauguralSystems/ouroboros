@@ -1,0 +1,1 @@
+- Capture native frames before unwinding and retain the origin when an error is rethrown or wrapped.

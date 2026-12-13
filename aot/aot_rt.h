@@ -300,6 +300,39 @@ static void aot_print_frames(int frame_n) {
         fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
                 aot_error_frames[i].file, aot_error_frames[i].line);
 }
+/* The linked VM sees a synthetic handler while native code is running.
+ * Replace its placeholder location before unwinding. Already located errors
+ * retain the original frames on a later throw. */
+static void aot_capture_error(int count) {
+    if (!g_error_value && g_error_kind != EK_USER)
+        g_error_value = aot_take_error_value();
+    Value *d = g_error_value;
+    if (!d || d->type != VAL_DICT) return;
+    EIGS_VIEW(location);
+    Value *file = dict_get_view(d, "file", &location);
+    if (g_error_kind == EK_USER) {
+        EIGS_VIEW(cause);
+        Value *inner = dict_get_view(d, "cause", &cause);
+        if (!inner || inner->type != VAL_DICT || !file || file->type != VAL_STR ||
+            strcmp(file->data.str, "<native>")) return;
+    } else if (file && file->type == VAL_STR && strcmp(file->data.str, "<native>")) {
+        int found;
+        dict_get_slot(d, "frames", &found);
+        if (found) return;
+    }
+    Value *frames = make_list(count);
+    for (int i = count - 1; i >= 0; --i) {
+        AotErrorFrame f = aot_error_frames[i];
+        Value *row = make_dict(3);
+        dict_set_owned(row, "file", make_str(f.file));
+        dict_set_owned(row, "line", make_int(i == count - 1 ? g_error_line : f.line));
+        dict_set_owned(row, "function", make_str(f.name));
+        list_append_owned(frames, row);
+    }
+    dict_set_owned(d, "file", make_str(g_error_file));
+    dict_set_owned(d, "frames", frames);
+}
+
 static void aot_error_exit(void) {
     if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0)
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
@@ -311,6 +344,8 @@ static void aot_error_exit(void) {
             aot_error_silence_end(aot_silence_top);
         longjmp(cb->handler, 1);
     }
+    if (aot_try_n || g_error_kind == EK_USER)
+        aot_capture_error(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
         aot_pending_frame_n = 0;
@@ -325,7 +360,8 @@ static void aot_error_exit(void) {
     }
     /* User `throw` preserves and prints its payload; ordinary structured
      * runtime errors receive the location-bearing Error header. */
-    if (g_error_value) fprintf(stderr, "%s\n", g_error_msg);
+    if (g_error_kind == EK_USER && vm_print_error_chain(stderr, g_error_value)) exit(1);
+    if (g_error_kind == EK_USER && g_error_value) fprintf(stderr, "%s\n", g_error_msg);
     else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file,
                  g_error_line, g_error_raw);
     aot_print_frames(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);

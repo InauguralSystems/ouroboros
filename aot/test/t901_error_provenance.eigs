@@ -1,0 +1,12 @@
+define origin() as:
+    items is [1]
+    print of items[9]
+define boundary() as:
+    try:
+        origin of null
+    catch e:
+        throw of {"kind": "service", "message": "request failed", "cause": e}
+try:
+    boundary of null
+catch outer:
+    print of [outer.frames[0].function, outer.cause.kind, outer.cause.frames[0].function, outer.cause.frames[0].line]

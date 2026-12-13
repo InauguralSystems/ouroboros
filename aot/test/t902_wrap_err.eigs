@@ -1,0 +1,9 @@
+define origin() as:
+    items is [1]
+    print of items[9]
+define boundary() as:
+    try:
+        origin of null
+    catch e:
+        throw of {"kind": "service", "message": "request failed", "cause": e}
+boundary of null
