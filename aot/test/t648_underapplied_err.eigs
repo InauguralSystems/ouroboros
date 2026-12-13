@@ -1,0 +1,4 @@
+# #353: uncaught short calls must report the VM's message and exit status.
+define add(a, b, c is 1) as:
+    return a + b + c
+print of (add of 7)

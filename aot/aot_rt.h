@@ -208,6 +208,7 @@ static inline void aot_for_owned_unwind(int handler_depth) {
  * catch in the builtin's caller can take control. */
 typedef struct AotCallback {
     struct AotCallback *prev;
+    int single_list;
     jmp_buf handler;
     int try_depth;
     AotForOwned *loop_mark;
@@ -2967,9 +2968,22 @@ static __attribute__((noinline)) void aot_tmp_drain_slow(int m) {
 static inline __attribute__((always_inline)) void aot_tmp_drain_to(int m) {
     if (__builtin_expect(aot_tmp_n > m, 0)) aot_tmp_drain_slow(m);
 }
-static Value *aot_run_callback(BuiltinFn fn, Value *arg) {
+/* A compiled native receives the same Value* for f of [x, y] and
+ * f of ([x, y]). Carry the syntactic distinction across the builtin ABI
+ * only for the latter. Match the actual wrapper so callbacks invoked by
+ * an intervening builtin cannot inherit its argument shape. Consume this
+ * flag before running any user code, including nested or recursive calls. */
+static _Thread_local BuiltinFn aot_single_list_target;
+static inline Value *aot_single_arg(Value *fn, Value *arg) {
+    if (arg && arg->type == VAL_LIST && fn && fn->type == VAL_BUILTIN)
+        aot_single_list_target = fn->data.builtin;
+    return arg;
+}
+static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
                       .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
+    cb.single_list = wrapper == aot_single_list_target;
+    aot_single_list_target = NULL;
     int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
     long tensor_mark = aot_tframe_enter();
     int runtime_try_depth = g_try_depth;
@@ -3000,7 +3014,7 @@ static Value *aot_run_callback(BuiltinFn fn, Value *arg) {
 }
 #define AOT_CALLBACK(name) \
     static Value *name##_body(Value *); \
-    static Value *name(Value *arg) { return aot_run_callback(name##_body, arg); } \
+    static Value *name(Value *arg) { return aot_run_callback(name, name##_body, arg); } \
     static Value *name##_body(Value *__a)
 
 /* A BORROWED Value* for a container slot (#1665 arm D). A reference slot is
@@ -3961,18 +3975,15 @@ static inline int aot_match_eq(Value *subj, Value *pat) {
     return e;
 }
 
-/* Borrowed element k of a value-wrapper's argument list (#140). For arity 1
- * the builtin convention hands the value itself as __a; for arity > 1 it hands
- * a LIST, and user functions take boxed parameters BORROWED (see emit_args),
- * so this must not incref. Out of range answers NULL, which the callee's own
- * checks then report — the VM likewise sees a missing argument as null. */
-/* (round 142, #175) The argument value of a call THROUGH A VALUE (the
- * __wrap_ path). A bare list is the argument list (element k); anything
- * else is the single argument, so k == 0 yields it -- the old form
- * returned NULL for every k of a non-list, so `fn of "x"` bound a to NULL
- * (silent null) and a numeric parameter's unbox dereferenced it
- * (segfault, rc 139). An unsupplied slot is the VM's null: a shared null
- * Value, never NULL, so the parameter's own check raises. */
+/* #353: OP_CALL checks the required prefix before binding any slots. */
+static void aot_raise_arity(int argc, int required, int pc) {
+    rt_error(EK_VALUE, g_trace_current_line,
+             "call passes %d argument%s but the callee takes %s%d",
+             argc, argc == 1 ? "" : "s", required < pc ? "at least " : "", required);
+}
+
+/* Defensive fallback for a boxed parameter read outside the argument list.
+ * Required arguments are checked first. Omitted defaults skip this read. */
 static Value *aot_arg_missing(void) {
     static Value *nul = NULL;
     if (!nul) nul = make_null();
@@ -3984,8 +3995,11 @@ static Value *aot_arg_missing(void) {
  * literal list is re-collected WHOLE (`g of [1, 2]` binds the list, argc 1)
  * except the empty one (`g of []` is a zero-argument call, argc 0); a null
  * value is a SUPPLIED null (argc 1). */
+static inline int aot_args_spread(Value *a) {
+    return a && a->type == VAL_LIST && !(aot_callback_top && aot_callback_top->single_list);
+}
 static inline int aot_argc(Value *a, int nparams) {
-    if (a && a->type == VAL_LIST) {
+    if (aot_args_spread(a)) {
         if (nparams == 1) return a->data.list.count == 0 ? 0 : 1;
         return a->data.list.count;
     }
@@ -3997,7 +4011,7 @@ static inline int aot_argc(Value *a, int nparams) {
  * aot_tmp_mark / aot_tmp_drain_to. A NUMERIC parameter reads the slot's
  * double through aot_arg_num_at instead and never boxes. */
 static inline Value *aot_arg_at(Value *a, int k) {
-    if (a && a->type == VAL_LIST) {
+    if (aot_args_spread(a)) {
         if (k >= 0 && k < a->data.list.count) return aot_slot_borrow(list_slot(a, k));
         return aot_arg_missing();
     }
@@ -4006,7 +4020,7 @@ static inline Value *aot_arg_at(Value *a, int k) {
 }
 static inline double aot_arg_num_at(Value *a, int k, const char *site) {
     double d;
-    if (a && a->type == VAL_LIST && k >= 0 && k < a->data.list.count
+    if (aot_args_spread(a) && k >= 0 && k < a->data.list.count
         && aot_slot_num_if(list_slot(a, k), &d)) return d;
     return aot_num_ck_bat(aot_arg_at(a, k), site);
 }
@@ -4027,8 +4041,12 @@ static Value *aot_call_value(Value *fn, Value *arg) {
         rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", type);
     }
     Value *res;
-    if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
-    else                         res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
+    if (fn->type == VAL_BUILTIN) {
+        res = aot_call_vm_builtin(fn, arg);
+        aot_single_list_target = NULL;  /* a builtin may have no callback */
+    } else {
+        res = AOT_FOREIGN(aot_call_eigs_fn(fn, arg));
+    }
     return aot_finish_call(fn, arg, res);
 }
 
@@ -4188,7 +4206,7 @@ static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) 
     }
     Value *arg = aot_copy_slice(target, bounds.start, bounds.end);
     val_decref(target);
-    return aot_call_dispatch(fn, arg);
+    return aot_call_dispatch(fn, aot_single_arg(fn, arg));
 }
 
 static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *c) {

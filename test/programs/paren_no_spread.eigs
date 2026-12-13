@@ -4,9 +4,15 @@ define fst(a, b) as:
     return a
 define one(a) as:
     return a
-print of (fst of ([10, 20]))
+try:
+    print of (fst of ([10, 20]))
+catch err:
+    print of [err.kind, err.message]
 print of (fst of [10, 20])
 print of (one of ([1, 2, 3]))
 print of (len of (one of ([])))
 xs is [7, 8]
-print of (fst of (xs))
+try:
+    print of (fst of (xs))
+catch err:
+    print of [err.kind, err.message]

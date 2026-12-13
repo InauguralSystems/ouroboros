@@ -1,7 +1,11 @@
-# The omitted third argument is null. The guarded return still sees both
-# supplied arguments at the native call boundary.
+# #353: a null guard can see an explicit null, never a missing argument.
 define third(a, b, c) as:
     if c == null:
         return a + b
     return a + b + c
-print of (third of [1, 2])
+try:
+    print of (third of [1, 2])
+catch err:
+    print of [err.kind, err.message]
+print of (third of [1, 2, null])
+print of (third of [1, 2, 3])

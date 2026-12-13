@@ -1,0 +1,1 @@
+- Compiled calls with missing required arguments now raise the same catchable value error as EigenScript, while omitted defaults, explicit nulls and single-parameter list calls keep their distinct behavior.
