@@ -1,0 +1,21 @@
+s is "a\07b"
+print of [len of s, ord of s[1], s[-1], s[1:4], s == "a\x007b", s == "a"]
+print of s
+print of f"\0{s}\u{0}"
+print of (index_of of [s, "b", 2])
+for i in range of (len of s):
+    print of (ord of s[i])
+d is {"a": 42}
+try:
+    print of d[s]
+catch e:
+    print of e.kind
+try:
+    d[s] is 2
+catch e:
+    print of e.kind
+try:
+    print of {"a\0": 1}
+catch e:
+    print of e.kind
+print of d["a"]

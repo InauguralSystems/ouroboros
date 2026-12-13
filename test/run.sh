@@ -228,17 +228,15 @@ reject_one 'print of (report of converged)'
 # Unknown escapes, including a backslash immediately followed by a newline,
 # are lexer errors (EigenScript#2108).
 reject_one 'print of "plain\q"'
-reject_one 'print of "plain\0"'
 reject_one 'print of "plain\u"'
 reject_one 'print of "plain\
 continued"'
 reject_one 'print of f"fstr\q"'
-reject_one 'print of f"fstr\0"'
 reject_one 'print of f"fstr\u"'
 reject_one 'print of f"fstr\
 continued"'
-# Byte escapes require two hex digits and Unicode escapes a nonzero scalar.
-for escape in '\x4' '\xg0' '\x00' '\u{}' '\u{0}' '\u{D800}' '\u{DFFF}' '\u{110000}' '\u{123' '\u{ffg}'; do
+# Byte escapes require two hex digits and Unicode escapes a scalar.
+for escape in '\x4' '\xg0' '\u{}' '\u{D800}' '\u{DFFF}' '\u{110000}' '\u{123' '\u{ffg}'; do
     reject_one "print of \"$escape\""
     reject_one "print of f\"$escape\""
 done
