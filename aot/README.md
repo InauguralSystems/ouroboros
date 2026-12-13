@@ -634,15 +634,12 @@ work. A call `f of (x)` / `f of [a, b]` in numeric context emits `f(x)` / `f(a, 
 (use `f of (x)`, not `f of [x]`, for one arg — the 1-element list doesn't spread).
 `test/t12_func`; `fib(32)` runs **~37× over the VM** (native recursion).
 
-**Buffer params.** A param is a **buffer** (`Value*`) if used as one in the body
-(indexed or `len of`), else a numeric `double`; the return is `double` if the body
-returns, else `void` (a mutating kernel). So you can write reusable vectorized
-kernels — `define scale(out, src, k) as: loop while i < len of out: out[i] is
-src[i] * k; …` compiles to `static void scale(Value*, Value*, double)` whose loop
-**vectorizes** (the map machinery works over buffer params), and `define
-dot_sum(a, m) as: … return s` is a `double` reduction. Calls pass buffer args by
-`Value*` and numeric args as doubles (`scale(ys, xs, 3); dot_sum(ys, n)`).
-`test/t15_buffunc`.
+**Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
+receive their buffers as `Value*`. The compiler can also keep `k` boxed, even
+when the caller passes a number. For `out[i] is src[i] * k`, the row-map and
+output-column SIMD emitters can broadcast `k` directly only when it has native
+numeric storage. With a boxed factor the loop uses ordinary scalar arithmetic.
+`test/t647_rowmap_offsets` and `test/_simd_emission` check both cases.
 
 **Buffer-returning functions + local buffers.** A function may create a local
 buffer (`g` is now a file-global `Env*`) and return it — the return type is

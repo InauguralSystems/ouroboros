@@ -6,13 +6,16 @@ define require_emission(code, expected) as:
     if not (contains of [code, expected]):
         throw of ("missing SIMD emission: " + expected)
 
-# Check both the source and destination of the fixed-offset rowmap.
+# Only the fixed-offset rowmap with a native gain should pack. The other
+# loops have boxed offsets, a boxed factor or a boxed accumulator.
+require_emission of [gen_c, "(eig_scale)(Value* eig_out, Value* eig_src, Value* eig_factor)"]
 if (len of (split of [gen_c, "aot_vstore("])) != 2:
     throw of "expected one packed store in the inferred program"
 require_emission of [gen_c, "!aot_buf_reach_ok(_sb, _rbn, (long)aot_buf_len(eig_out))) _rmok = 0"]
 require_emission of [gen_c, "!aot_buf_reach_ok(_b, _rbn, (long)aot_buf_len(eig_src))) _rmok = 0"]
 require_emission of [gen_c, "_rbn - eig_d >= AOT_VW"]
 require_emission of [gen_c, "aot_vload_probe(_pv_eig_src"]
+require_emission of [gen_c, "aot_vset_probe((double)eig_gain)"]
 require_emission of [gen_c, "aot_vstore(_pv_eig_out + ((long)1) + eig_d, _vs)"]
 
 # Ordinary inference boxes the reduction accumulator and inner counter.
@@ -29,9 +32,16 @@ body is columns[3]
 nm is {"o": 1, "d": 1, "acc": 1}
 bt is {"out": 1, "src": 1}
 g_int is infer_int of [body, columns[2], nm, bt]
+# Hold the counters, accumulator and offsets fixed. Only a native factor
+# may be broadcast directly by the output-column emitter.
+boxed_code is emit_stmts of [body, "", nm, bt, module_inits of body, {}]
+if contains of [boxed_code, "aot_vstore("]:
+    throw of "packed a boxed scalar in the output-column loop"
+nm["factor"] is 1
 code is emit_stmts of [body, "", nm, bt, module_inits of body, {}]
 require_emission of [code, "!aot_buf_reach_ok(_sb, _obn, (long)aot_buf_len(eig_out))) _ovok = 0"]
 require_emission of [code, "!aot_buf_reach_ok(_bhi, _obn, (long)aot_buf_len(eig_src))) _ovok = 0"]
 require_emission of [code, "_obn - eig_o >= AOT_VW"]
 require_emission of [code, "aot_vload_probe(_pv_eig_src"]
+require_emission of [code, "aot_vset_probe((double)eig_factor)"]
 require_emission of [code, "aot_vstore(_pv_eig_out + ((long)1) + eig_o, _acc)"]
