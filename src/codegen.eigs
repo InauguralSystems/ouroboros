@@ -200,6 +200,9 @@ define cg_emit_u32(c, val) as:
 # `str of` a number is exact for the values a literal produces.
 define cg_const(c, val) as:
     local k is (type of val) + ":" + (str of val)
+    # Keep arbitrary string bytes out of the C-string key namespace.
+    if contains of [k, (chr of 0)]:
+        k is "bytes:" + (json_encode of val)
     local hit is c.const_idx[k]
     if hit != null:
         return hit

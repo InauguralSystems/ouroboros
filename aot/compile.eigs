@@ -15,6 +15,9 @@ define c_escape(s) as:
             out is out + "\\\""
         elif ch == "\\":
             out is out + "\\\\"
+        elif ch == (chr of 0):
+            # Three octal digits keep a following digit separate.
+            out is out + "\\000"
         elif ch == "\n":
             out is out + "\\n"
         elif ch == "\r":
@@ -1205,7 +1208,8 @@ define dict_key_str(kn) as:
 define dict_lit_static(dictnode) as:
     local prs is dictnode[1]
     for pk in range of (len of prs):
-        if (dict_key_str of ((prs[pk])[0])) == null:
+        local key is dict_key_str of ((prs[pk])[0])
+        if (key == null) or (contains of [key, (chr of 0)]):
             return 0
     return 1
 
@@ -2907,7 +2911,7 @@ define emit_val(node, nm, bt) as:
                 local dks is dict_key_str of dpr[0]
                 local dke is ""
                 if dks != null:
-                    dke is "make_str(\"" + (c_escape of dks) + "\")"
+                    dke is "aot_str(\"" + (c_escape of dks) + "\")"
                 else:
                     dke is emit_val of [dpr[0], nm, bt]
                 dd is dd + " _dk[" + (str of k) + "] = " + dke + "; _dv[" + (str of k) + "] = " + (emit_val of [dpr[1], nm, bt]) + ";"
@@ -11793,7 +11797,7 @@ define fc_walk(node, lb, pbuf, assigns, acc) as:
         for pk in range of (len of prs):
             local pr is prs[pk]
             local kn is dict_key_str of pr[0]
-            if kn == null:
+            if (kn == null) or (contains of [kn, (chr of 0)]):
                 fc_walk of [pr, lb, pbuf, assigns, acc]
                 continue
             if acc[kn] == null:
@@ -11918,7 +11922,7 @@ define fw_collect(node, out) as:
         for pk in range of (len of prs):
             local pr is prs[pk]
             local ks is dict_key_str of pr[0]
-            if ks != null:
+            if (ks != null) and not (contains of [ks, (chr of 0)]):
                 append of [out, [ks, pr[1], null, null]]
             else:
                 append of [out, [null, pr[1], pr[0], null]]
