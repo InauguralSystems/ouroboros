@@ -685,7 +685,7 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["block", [stmts]]
 #   ["dict", [[key, val], ...]]
 #   ["dot", target, "field"]
-#   ["dot_assign", target, "field", expr, optional_base_op]
+#   ["dot_assign", target, "field", expr, optional_base_op, rhs_line]
 #   ["index_assign", target, index, expr]          (5th elem: compound base op)
 #   ["destructure", [names], expr]
 #   ["func", name, [params], body, [defaults]]     (defaults: expr or null per param)
@@ -1214,7 +1214,12 @@ define _p_parse_statement(p) as:
                 if cbase != "":
                     _p_advance of p
                     cexpr is _p_parse_expr of p
-                    cop_line is (_p_cur of p)[2]
+                    # Closing parentheses do not emit instructions. The VM
+                    # still has the last evaluated operand's line on a raise.
+                    local last_rhs is p[1] - 1
+                    loop while p[0][last_rhs][0] == "rparen":
+                        last_rhs -= 1
+                    cop_line is p[0][last_rhs][2]
                     _p_end_statement of p
                     return ["_line", _stmt_line, [tag, target[1], target[2], cexpr, cbase, cop_line]]
     _p_end_statement of p

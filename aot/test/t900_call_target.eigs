@@ -17,3 +17,10 @@ print of [obj, xs]
 (identity of obj).n += 2
 (identity of xs)[0] += 3
 print of [obj, xs, calls]
+d is {"x": 1}
+try:
+    d.x -= (
+        "bad"
+    )
+catch e:
+    print of e.line

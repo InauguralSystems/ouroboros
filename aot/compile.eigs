@@ -4174,7 +4174,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local dic is ic_new of node[2]
             local dkey is "\"" + (c_escape of node[2]) + "\""
             local dop is binfn of node[4]
-            return ind + "{ " + dic[0] + "Value* _cat = " + (emit_val of [node[1], nm, bt]) + "; Value* _cal = aot_dot_get_tb_ic(_cat, " + dkey + ", " + dic[1] + "); Value* _car = " + (emit_val of [node[3], nm, bt]) + "; Value* _cav = " + dop + "(_cal, _car); aot_dot_set_ic(_cat, " + dkey + ", _cav, " + dic[1] + ", 0); }\n"
+            local dval is dop + "(_cal, _car)"
+            if (len of node) > 5:
+                if node[5] != g_emit_stmt_line[0]:
+                    dval is "AOT_BINARY_LINE(" + (str of node[5]) + ", " + (str of node[5]) + ", " + dval + ")"
+            return ind + "{ " + dic[0] + "Value* _cat = " + (emit_val of [node[1], nm, bt]) + "; Value* _cal = aot_dot_get_tb_ic(_cat, " + dkey + ", " + dic[1] + "); Value* _car = " + (emit_val of [node[3], nm, bt]) + "; Value* _cav = " + dval + "; aot_dot_set_ic(_cat, " + dkey + ", _cav, " + dic[1] + ", 0); }\n"
         # Inline-cached (#130). A rhs the numeric inference can prove scalar
         # goes through the double-taking setter, which reuses the slot's
         # existing box instead of allocating and freeing one per write.
