@@ -109,17 +109,25 @@ static void check_number_boundaries(void) {
         slot_decref(list);
     }
 
-    /* Lists preserve IEEE values, but reading a nonfinite buffer element
-     * raises. Check the real AOT handler transition and diagnostics. */
+    /* Plain cells preserve IEEE values without raising or setting flags.
+     * Converting a cell to a finite-only representation still traps. */
     Value *buffer = aot_make_buffer(1, 0, 0, NULL);
     const double cells[] = {INFINITY, NAN};
     for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); ++i) {
         jmp_buf handler;
-        buffer->data.buffer.data[0] = cells[i];
+        g_math_flags = 0;
+        aot_buffer_store(buffer, 0, cells[i]);
+        double got = aot_buffer_read_num(buffer, 0);
+        assert(isnan(cells[i]) ? isnan(got) : got == cells[i]);
+        assert(!g_has_error && !g_math_flags);
         aot_try_push(&handler);
         if (setjmp(handler) == 0) {
-            aot_buffer_read_num(buffer, 0);
-            assert(!"expected a nonfinite buffer read to raise");
+            AotErrorSilence caller;
+            aot_error_silence_begin(&caller);
+            (void)buffer_conversion_f64(buffer, 0);
+            aot_error_silence_end(&caller);
+            if (g_has_error) aot_error_exit();
+            assert(!"expected a nonfinite conversion to raise");
         }
         aot_try_pop();
         assert(g_error_kind == EK_VALUE);
