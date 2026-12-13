@@ -1052,15 +1052,15 @@ define cg_func(c, node) as:
     # default, OP_DEFAULT_PARAM <slot> <skip>; <default expr>; OP_SET_LOCAL;
     # OP_POP. The opcode compares slot vs frame->call_argc — if the caller
     # supplied the arg it skips the default (an explicit null stays null).
-    # The descriptor format has no first_default field (the pinned
-    # vm_run_bytecode sets it to param_count), but OP_DEFAULT_PARAM reads
-    # only call_argc, so the hand-emitted prologue is sufficient.
-    local has_defaults is 0
+    # OP_CALL checks the required prefix before entering the prologue.
+    # Supply the first default slot in the nested descriptor (#353).
+    local first_default is len of params
     if (len of node) >= 5:
         local defaults is node[4]
         for i in range of (len of defaults):
             if defaults[i] != null:
-                has_defaults is 1
+                if i < first_default:
+                    first_default is i
                 cg_emit of [fc, OP_DEFAULT_PARAM]
                 cg_emit_u16 of [fc, i]
                 local dhole is len of fc.code
@@ -1082,10 +1082,12 @@ define cg_func(c, node) as:
     # Padding one never-read local slot forces the reserve, so every param
     # slot exists (null) before the prologue runs — the same placeholder
     # state the C compiler's native path produces.
-    if (has_defaults == 1) and (fc.next_slot == (len of params)):
+    if (first_default < (len of params)) and (fc.next_slot == (len of params)):
         cg_add_local of [fc, "__defaults_pad"]
     cg_emit of [fc, OP_RETURN_NULL]                   # fall-through return
     local desc is [fc.code, fc.consts, fc.functions, len of params, fname, fc.local_names]
+    if first_default < (len of params):
+        append of [desc, first_default]
     local fn_idx is len of c.functions
     append of [c.functions, desc]
     cg_emit of [c, OP_CLOSURE]

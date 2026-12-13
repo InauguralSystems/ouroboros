@@ -178,16 +178,20 @@ define fn_defaults(fn) as:
     if (len of fn) >= 5:
         return fn[4]
     return null
+# Like EigsChunk.first_default, this counts the required prefix.
+define fn_required(name) as:
+    local fi is g_funcs[name]
+    local d is fi["defaults"]
+    if d != null:
+        for k in range of (len of d):
+            if d[k] != null:
+                return k
+    return len of fi["ptypes"]
+
 define fn_has_defaults(name) as:
     local fi is g_funcs[name]
-    if fi == null:
-        return 0
-    local d is fi["defaults"]
-    if d == null:
-        return 0
-    for k in range of (len of d):
-        if d[k] != null:
-            return 1
+    if fi != null and (fn_required of name) < (len of fi["ptypes"]):
+        return 1
     return 0
 
 define uses_observer(ast) as:
@@ -1115,7 +1119,7 @@ define param_unread(body, name) as:
         local st is unwrap of body[i]
         if (st[0] == "assign") and (st[1] == name) and ((len of st) <= 4):
             # #1637: a comparison is a bool now; this helper's 1/0 is a
-            # numeric flag its callers compare (deadp), so keep it a number.
+            # numeric flag its callers compare, so keep it a number.
             if (uses_ident of [st[2], name]) == 0:
                 return 1
             return 0
@@ -2638,9 +2642,13 @@ define ordered_operands(left, ltype, right, rtype, owns_left, rhs, use) as:
 # A bare one-element literal list passes its element under the call ABI.
 define ordered_dynamic_call(fn, arg, nm, bt, dispatch) as:
     local x is unwrap of arg
-    if x[0] == "list" and (len of x) == 2 and (len of x[1]) == 1:
-        x is (x[1])[0]
-    return ordered_operands of [fn, "Value*", (emit_val of [x, nm, bt]), "Value*", 1, x, dispatch + "(_sql, _sqr)"]
+    local arg_value is "aot_single_arg(_sql, _sqr)"
+    if x[0] == "list" and (len of x) == 2:
+        if (len of x[1]) == 1:
+            x is (x[1])[0]
+        else:
+            arg_value is "_sqr"
+    return ordered_operands of [fn, "Value*", (emit_val of [x, nm, bt]), "Value*", 1, x, dispatch + "(_sql, " + arg_value + ")"]
 
 define emit_val(node, nm, bt) as:
     local binding_node is unwrap of node
@@ -7905,10 +7913,10 @@ define param_assigned_nonnum(node, name) as:
 #   2. the argument must be PROVABLY non-numeric.
 #
 # Provably non-numeric means: a str or dict LITERAL, or an ident that the
-# caller already classifies dict/gen. Deliberately NOT: `null` (that is
-# the zero-arg `f of null` idiom, #69 — it means "no argument", not "a
-# null value") and NOT a bare `list` argument node (that is the argument
-# list itself under the #405 one-call rule). Misreading those two broke
+# caller already classifies dict/gen. The whole `f of null` argument is
+# deliberately excluded as widening evidence (the #69 dead-slot idiom)
+# even though it supplies one value. A bare `list` argument node is the
+# argument list itself under the #405 rule. Misreading those two broke
 # t51_nullcall / t54_generic_params / t56_forvar_unbox on the first
 # attempt; they are the reason this pass is conservative by construction.
 #
@@ -8817,7 +8825,15 @@ define widen_ptypes(funcs, rest) as:
         round is round + 1
     return 0
 
-# args for a call, each emitted per its param type (buffer var name | numeric)
+# Evaluate actuals before a short-call error or a dead parameter's dummy.
+# Keep the source order and release each owned result, even for invalid calls.
+define discard_actuals(elems, nm, bt) as:
+    local pre is ""
+    for k in range of (len of elems):
+        pre is pre + "val_decref(" + (emit_val of [elems[k], nm, bt]) + "); "
+    return pre
+
+# Args for a call, each emitted per its parameter type.
 define emit_args(node, fname, nm, bt) as:
     local arg is unwrap of node[2]
     if g_funcs[fname] == null:
@@ -8825,115 +8841,44 @@ define emit_args(node, fname, nm, bt) as:
         # numeric — a silent wrong-emission generator. Loud beats silent.
         throw of ("AOT: emit_args on non-user function '" + fname + "' (builtin calls take the boxed path)")
     local ptypes is (g_funcs[fname])["ptypes"]
-    local elems is []
-    if arg[0] == "null":
-        elems is []
-    elif (arg[0] == "list") and ((len of arg) == 3):
-        # #355: parenthesized literal list — ONE argument, never spread.
-        elems is [arg]
-    elif arg[0] == "list":
-        # #405 (v0.27.0): a bare literal list is ALWAYS the argument list, at
-        # every count — `f of [x]` is one arg (the element), so it is now
-        # in-envelope for the AOT (the old whole-list binding threw here).
+    # Only a bare list spreads. A null, a list variable and a parenthesized
+    # list each supply one argument. A one-parameter function re-collects
+    # a spread of zero or several arguments, except when its default fires.
+    local elems is [arg]
+    if arg[0] == "list" and (len of arg) == 2:
         elems is arg[1]
-    else:
-        elems is [arg]
-    # (round 118, #181) the VM's arity rule, MEASURED (the critic's
-    # p40_vm_rule): a 1-param callee re-collects a bare literal list WHOLE at
-    # every count other than one -- `g of []` binds [] and `g of [a, b]`
-    # binds [a, b] (EigenScript#733); a 2+-param callee given `[]` binds
-    # every parameter null; `f of null` binds null; more args than a
-    # 2+-param callee takes raises "call passes N arguments but the callee
-    # takes M". The old block said "the VM binds null" for `g of []` and
-    # "the VM drops extras" for the overflow -- both false, the #181 class.
-    local lit_list is 0
-    if (arg[0] == "list") and ((len of arg) == 2):
-        lit_list is 1
-    local dead is 0
-    if ((g_funcs[fname])["nullok"]) == 1:
-        dead is 1
-    # (round 193) an empty spread (`f of []` or `f of null`) when EVERY
-    # parameter has a default: argc 0, every default fires.  The VM treats
-    # bare null as the zero-argument spread, not as one supplied null.
-    if ((len of elems) == 0) and ((fn_has_defaults of fname) == 1):
-        local alld is 1
-        local zdefs is (g_funcs[fname])["defaults"]
-        for zk in range of (len of ptypes):
-            if zdefs[zk] == null:
-                alld is 0
-        if alld == 1:
-            local zl is []
-            for zk in range of (len of ptypes):
-                if (ptypes[zk]) == "num":
-                    zl is (append of [zl, "0"])
-                else:
-                    zl is (append of [zl, "NULL"])
-            return ["", (join of [zl, ", "]) + ", 0"]
-    if (len of ptypes) == 1:
-        if lit_list == 1:
-            if (len of elems) != 1:
-                # the single parameter holds the LIST (or [] at count 0)
-                if dead == 1:
-                    # the parameter is never read: any incoming value matches
-                    return ["", "0"]
-                # (round 152, #181) the PACK: when the single parameter is a
-                # Value* class (gen/dict/buf -- the body indexes or passes it
-                # whole, utf8's `_u8_decode_at of [s, i]` with `n[0]`/`n[1]`),
-                # build the list the VM re-collects and pass it as the one
-                # argument. A numeric parameter still refuses below.
-                if ((ptypes[0]) == "gen") or ((ptypes[0]) == "dict") or ((ptypes[0]) == "buf"):
-                    local _pk is "({ Value* _pl = make_list(" + (str of (len of elems)) + ");"
-                    for _pi in range of (len of elems):
-                        _pk is _pk + " list_append_owned(_pl, " + (emit_val of [elems[_pi], nm, bt]) + ");"
-                    return ["", _pk + " _pl; })"]
-                throw of ("AOT: call to '" + fname + "' passes a " + (str of (len of elems)) + "-element literal list to its single parameter -- the VM re-collects the list WHOLE into that parameter (EigenScript#733: [] at count 0, [a, b] at count 2), and the parameter's C class was inferred from its body, so the call-site pack is not emitted yet (ouroboros#181). Parenthesize the list to pass it as one argument on both sides, or give the callee the parameters it reads.")
-    if (len of elems) == 0:
-        # `f of null` (or `[]` to a 2+-param callee): the incoming value is
-        # null on every parameter. Dead parameters take a dummy 0 (#69);
-        # otherwise the body would read 0 where the VM reads null.
-        if dead == 1:
-            return ["", "0"]
-        # (round 193) `f of null` -- ONE supplied null -- to a callee whose
-        # first parameter is a boxed (generic) class: null is a value it
-        # holds on the VM too (the round-121 rule for under-applied generic
-        # slots), and every further parameter is under-applied: a defaulted
-        # one takes a dummy (the prologue assigns), a generic one make_null(),
-        # a dead one a dummy, any other keeps the by-name refusal below.
-        if (lit_list == 0) and ((ptypes[0]) == "gen"):
-            local ndefs is (g_funcs[fname])["defaults"]
-            local ndead is (g_funcs[fname])["deadp"]
-            local nl is ["make_null()"]
-            local nok is 1
-            for nk in range of (len of ptypes):
-                if nk == 0:
-                    continue
-                local ncls is ptypes[nk]
-                if (ndefs != null) and (ndefs[nk] != null):
-                    if ncls == "num":
-                        nl is (append of [nl, "0"])
-                    elif ncls == "tensor":
-                        nl is (append of [nl, "aot_tensor_null()"])
-                    else:
-                        nl is (append of [nl, "NULL"])
-                elif ncls == "gen":
-                    nl is (append of [nl, "make_null()"])
-                elif (ndead != null) and (ndead[nk] == 1):
-                    if ncls == "num":
-                        nl is (append of [nl, "0"])
-                    else:
-                        nl is (append of [nl, "make_null()"])
-                else:
-                    nok is 0
-            if nok == 1:
-                local nsfx is ""
-                if (fn_has_defaults of fname) == 1:
-                    nsfx is ", 1"
-                return ["", (join of [nl, ", "]) + nsfx]
-        if lit_list == 1:
-            throw of ("AOT: zero-arg call to '" + fname + "' with `[]` -- the VM binds every one of its " + (str of (len of ptypes)) + " parameters null, and the callee reads them (no C equivalent for a null in a typed parameter); only a dead single parameter takes the dummy path (#69).")
-        throw of ("AOT: zero-arg call to '" + fname + "' -- the VM binds its parameter null, and the callee reads it (no C equivalent for a null in a typed parameter); only a dead single parameter takes the dummy path (#69).")
-    if (len of elems) > (len of ptypes):
-        throw of ("AOT: call to '" + fname + "' passes " + (str of (len of elems)) + " arguments but the callee takes " + (str of (len of ptypes)) + " -- the VM raises exactly that at run time (EigenScript#733 arity rule; ouroboros#181); refused at build time instead.")
+    local argc is len of elems
+    local pc is len of ptypes
+    local required is fn_required of fname
+    if pc >= 2 and argc < required:
+        # Evaluate actuals left-to-right, before checking arity but without
+        # unboxing for a callee that will never run. All callers emit this
+        # prelude before the (unreachable, but still type-checked) C call.
+        local short_pre is discard_actuals of [elems, nm, bt]
+        short_pre is short_pre + "aot_raise_arity(" + (str of argc) + ", " + (str of required) + ", " + (str of pc) + "); "
+        local dummy is []
+        for k in range of pc:
+            dummy is append of [dummy, "0"]
+        if required < pc:
+            dummy is append of [dummy, (str of argc)]
+        return [short_pre, (join of [dummy, ", "])]
+    if pc == 1:
+        if argc == 0 and required == 0:
+            return ["", "0, 0"]
+        local one_suffix is ""
+        if required == 0:
+            one_suffix is ", 1"
+        # A dead numeric parameter (including define f()'s implicit n)
+        # needs no conversion of null or the re-collected list.
+        if (g_funcs[fname])["nullok"] == 1 and (argc != 1 or (unwrap of elems[0])[0] == "null"):
+            return [(discard_actuals of [elems, nm, bt]), "0" + one_suffix]
+        if argc != 1:
+            if (ptypes[0] == "gen") or (ptypes[0] == "dict") or (ptypes[0] == "buf"):
+                g_stmt_tmp_used is 1
+                return ["", "aot_tmp(" + (emit_val of [arg, nm, bt]) + ")" + one_suffix]
+            throw of ("AOT: call to '" + fname + "' passes a " + (str of argc) + "-element literal list to its single parameter -- the VM re-collects the list WHOLE into that parameter (ouroboros#181).")
+    if argc > pc:
+        throw of ("AOT: call to '" + fname + "' passes " + (str of argc) + " arguments but the callee takes " + (str of pc) + " -- the VM raises exactly that at run time (EigenScript#733 arity rule; ouroboros#181); refused at build time instead.")
     # (round 89) per-arg strings, then SEQUENCING under hazard: bare C
     # argument lists evaluate in unspecified order, and gcc ran a sibling
     # argument's outward-rebinding call BEFORE a global read (VM 105, AOT
@@ -8943,7 +8888,7 @@ define emit_args(node, fname, nm, bt) as:
     # typed temp in the VM's left-to-right push order inside a statement
     # expression (callers compose the prelude).
     local argl is []
-    for k in range of (len of elems):
+    for k in range of argc:
         local s is ""
         local actual is unwrap of elems[k]
         if (ptypes[k] != "num") and (actual[0] == "ident") and ((g_fn_rebinds[actual[1]] == 1) or (g_native_int[actual[1]] == 1)):
@@ -9063,52 +9008,20 @@ define emit_args(node, fname, nm, bt) as:
             catch e:
                 throw of ("in call to '" + fname + "' arg " + (str of k) + ": " + e)
         argl is (append of [argl, s])
-    # (round 121, #182) UNDER-applied by name: the VM binds null to every
-    # unsupplied parameter (`two of [7]` -> b = null). A generic (Value*)
-    # parameter takes make_null() -- null is a value it holds on the VM
-    # too; a parameter the body never reads takes a dummy on either C
-    # type (the #69 rule, per slot); a READ parameter of a typed class has
-    # no C null, so the call is refused BY NAME instead of leaking gcc's
-    # "too few arguments" to the user.
-    if (len of elems) < (len of ptypes):
-        local udead is (g_funcs[fname])["deadp"]
-        local upn is (g_funcs[fname])["pnames"]
-        local udefs is (g_funcs[fname])["defaults"]
-        for uk in range of (len of ptypes):
-            if uk < (len of elems):
-                continue
-            local ucls is ptypes[uk]
-            if (udefs != null) and (udefs[uk] != null):
-                # (round 193) a defaulted slot: any dummy of the C class, the
-                # callee's prologue assigns the default (__argc <= slot).
-                if ucls == "num":
-                    argl is (append of [argl, "0"])
-                elif ucls == "tensor":
-                    argl is (append of [argl, "aot_tensor_null()"])
-                else:
-                    argl is (append of [argl, "NULL"])
-            elif ucls == "gen":
-                argl is (append of [argl, "make_null()"])
-            elif (udead != null) and (udead[uk] == 1):
-                if ucls == "num":
-                    argl is (append of [argl, "0"])
-                elif ucls == "tensor":
-                    argl is (append of [argl, "aot_tensor_null()"])
-                else:
-                    argl is (append of [argl, "make_null()"])
-            else:
-                throw of ("AOT: call to '" + fname + "' passes " + (str of (len of elems)) + " argument(s) but the callee takes " + (str of (len of ptypes)) + " -- the VM binds null to parameter '" + (str of (upn[uk])) + "' and the callee reads it, and its inferred C class (" + ucls + ") has no null; refused at build time (ouroboros#182). Pass the argument on both sides, or make the callee tolerate a missing one through a generic parameter.")
+    # The arity check leaves only defaulted slots to fill. Zero is the
+    # dummy for both numeric and pointer parameters until the prologue.
+    if argc < pc:
+        for uk in range of (pc - argc):
+            argl is append of [argl, "0"]
     local hazard is 0
-    if (len of elems) >= 2:
-        for hk in range of (len of elems):
+    if argc >= 2:
+        for hk in range of argc:
             if (has_call_node of [elems[hk]]) == 1:
                 hazard is 1
     # (round 193) a callee with defaults takes the static argument count last.
     local argc_sfx is ""
-    if (fn_has_defaults of fname) == 1:
-        argc_sfx is ", " + (str of (len of elems))
-        if (len of argl) == 0:
-            argc_sfx is str of (len of elems)
+    if required < pc:
+        argc_sfx is ", " + (str of argc)
     if hazard == 0:
         local plain is ""
         for pk in range of (len of argl):
@@ -12986,21 +12899,12 @@ define emit_program(ast) as:
         local flbn is keys of flb
         for j in range of (len of flbn):
             ffbt[flbn[j]] is 1
-        # A zero-arg call (`f of null` / `f of []`) is emittable only when the
-        # single parameter's INCOMING value is dead — never read, or rebound
-        # before any read (the zero-param `define f()` idiom binds an implicit
-        # `n`); the call site then passes a dummy 0 (#69).
+        # A dead single parameter can take a dummy for null or a re-collected list (#69).
         local nullok is 0
         if (len of fn[2]) == 1:
             if (param_unread of [fn[3], (fn[2])[0]]) == 1:
                 nullok is 1
-        # (round 121, #182) per-parameter deadness, for the under-applied
-        # call site: an unsupplied parameter the body never reads takes a
-        # dummy on either C type; one it reads is a null in a typed slot.
-        local deadp is []
-        for dp in range of (len of fn[2]):
-            deadp is (append of [deadp, (param_unread of [fn[3], (fn[2])[dp]])])
-        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of fn), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "observed": (func_observed of fn), "nullok": nullok, "deadp": deadp, "pnames": fn[2], "defaults": (fn_defaults of fn)}
+        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of fn), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "observed": (func_observed of fn), "nullok": nullok, "defaults": (fn_defaults of fn)}
     # Fixpoint rounds (#86): the pass-through signal (find_gen_param_use)
     # reads CALLEES' ptypes, which are definition-order
     # dependent on the first pass. Re-derive ptypes until stable (chains are
@@ -13645,7 +13549,9 @@ define emit_program(ast) as:
             local wmulti is ""
             local wdefs is wi["defaults"]
             local whas is fn_has_defaults of wn
-            local wargc is "aot_argc(__a, " + (str of (len of wpt)) + ")"
+            local wpc is str of (len of wpt)
+            local wreq is str of (fn_required of wn)
+            local wargc is "__supplied"
             for wk in range of (len of wpt):
                 if wk > 0:
                     wmulti is wmulti + ", "
@@ -13679,6 +13585,8 @@ define emit_program(ast) as:
             # is bracketed by a mark and a drain back to it. The callee keeps
             # what it keeps with its own reference.
             local wpre is "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; int __wtm = aot_tmp_mark(); "
+            # Reject before any typed parameter is unboxed, even if unused.
+            wpre is wpre + "int __supplied = aot_argc(__a, " + wpc + "); if (__supplied < " + wreq + ") aot_raise_arity(__supplied, " + wreq + ", " + wpc + "); "
             if (wi["ret"]) == "double":
                 wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_float(__wr); }\n"
             elif (wi["ret"]) == "Value*":

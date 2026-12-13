@@ -75,7 +75,9 @@ RUN apt-get update \
 # Pin the integer/float runtime, byte and scalar escapes (#2861), and strict
 # UTF-8 conversion and JSON encoding (#2862) from EigenScript.
 # EigenScript#2906 checks hex magnitudes in the lexer and num (#2692).
-ARG EIGS_REF=d65244863637723a57bd2a635620f2f6cae08951
+# EigenScript#2423 checks the required argument count before function entry.
+# EigenScript#2935 accepts the first default slot in bytecode descriptors.
+ARG EIGS_REF=d7745edbdd270e5fe1142a01cb7e215a123faf8a
 RUN mkdir -p /opt/eigenscript-src && cd /opt/eigenscript-src && git init -q \
  && git remote add origin https://github.com/InauguralSystems/EigenScript.git \
  && git fetch -q --depth 1 origin "${EIGS_REF}" && git checkout -q FETCH_HEAD \

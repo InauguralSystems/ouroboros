@@ -2,19 +2,27 @@
 # VM counts arguments (frame->call_argc), so a default fires only for an
 # UNSUPPLIED argument -- `g of null` binds null; `g of []` is a zero-argument
 # call; a 1-parameter callee given a 2-element literal list binds the LIST.
-# (`g of null` and `g of [1, 2]` on a NUMERIC parameter are the pre-existing
-# typed-null / list-into-number refusals, unrelated to defaults; the
-# explicit-null and whole-list cases are covered on `k`, a boxed parameter.)
 define g(x is 3) as:
     return x
 print of (g of [])
+print of (g of null)
+print of (g of [1, 2])
 define k(p, q is "d", r is 100) as:
     return [p, q, r]
 kk is k
 print of (kk of "a")
 print of (kk of ["a", "b"])
 print of (kk of ["a", "b", 5])
-print of (kk of [])
+try:
+    print of (kk of [])
+catch err:
+    print of [err.kind, err.message]
+try:
+    print of (k of [])
+catch err:
+    print of [err.kind, err.message]
+print of (kk of null)
+print of (kk of ([1, 2]))
 print of (k of null)
 define twice(f, v is 2) as:
     return f of [v, v]
@@ -23,3 +31,12 @@ define add(a, b is 10) as:
 print of (twice of [add])
 print of (twice of [add, 7])
 print of (add of 1)
+# One parameter re-collects a bare list. Only an empty *spread* omits it.
+define one(x is "default") as:
+    return x
+oo is one
+print of (one of [1, 2])
+print of (oo of [1, 2])
+print of (oo of [])
+print of (oo of ([]))
+print of (oo of null)

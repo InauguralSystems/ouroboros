@@ -15,9 +15,7 @@ test_concurrent.eigs DIVERGE class:harness-exit-status ouroboros#343
 test_control_flow_interactions.eigs REFUSE class:list-argument-packing ouroboros#344
 test_coverage_v2.eigs REFUSE class:binding-order ouroboros#335
 test_db.eigs DIVERGE class:runtime-profile-builtins ouroboros#349
-test_default_params.eigs REFUSE class:underarity-null-binding ouroboros#353
 test_desc_unrecorded_read.eigs DIVERGE class:observer-history ouroboros#356
-test_dict.eigs REFUSE class:underarity-null-binding ouroboros#353
 test_dict_write_keys.eigs REFUSE class:binding-order ouroboros#335
 test_dispatch_rebind.eigs REFUSE class:function-rebinding ouroboros#341
 test_dispatch_rebind_eval.eigs REFUSE class:eval-unwind-bridge ouroboros#330 #330

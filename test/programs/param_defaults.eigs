@@ -34,3 +34,13 @@ define q(a, b is 20, k is 9) as:
 print of (q of (1))
 print of (q of [1, 2])
 print of (q of [1, 2, 3])
+# #353: the descriptor records the first default, not just the presence
+# of a defaults prologue. A required prefix still applies at call time.
+try:
+    print of (q of [])
+catch err:
+    print of [err.kind, err.message]
+define both(a is 1, b is 2) as:
+    return [a, b]
+print of (both of [])
+print of (both of null)
