@@ -1,1 +1,2 @@
 - Capture native frames before unwinding and retain the origin when an error is rethrown or wrapped.
+- Match the pinned VM default call depth and preserve IEEE values in native buffer stores.

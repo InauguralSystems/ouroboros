@@ -1,5 +1,5 @@
 # (#1361) A NaN read at lane 1 must preserve lane zero's stores. Check both
-# the one-store and the two-store loop and their untouched suffixes.
+# the one-store and two-store loops, including the suffix after a strict trap.
 load_file of "data/strict_nan_seed.eigs"
 define h(a, z, o1, o2, n) as:
     i is 0
@@ -42,8 +42,8 @@ catch e:
     print of e.line
 print of f"{o3[0]} {o3[1]} {o3[2]} {o3[3]}"
 
-# A finite multiplication can overflow at lane one. The VM rejects the
-# resulting infinite buffer store after committing lane zero in either mode.
+# A finite multiplication can overflow at lane one. Strict arithmetic traps
+# there. Soft arithmetic stores infinity and continues through the suffix.
 a[1] is 1e300
 z[1] is 1e300
 o4 is buffer of 8

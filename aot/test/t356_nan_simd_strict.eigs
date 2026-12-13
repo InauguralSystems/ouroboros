@@ -1,5 +1,5 @@
 # (#1361) Dot, ranged dot, vector maps, matmul and rowmap consume a raw NaN.
-# vmap's finite first store at lane 5 must survive the failing second read.
+# vmap's finite first store at lane 5 survives a strict trap in the next operation.
 define vmap(a, c, o1, o2, n) as:
     i is 0
     loop while i < n:

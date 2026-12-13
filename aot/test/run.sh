@@ -189,33 +189,15 @@ PY
       got_out=$(timeout "$AOT_TEST_TIMEOUT" "$bin" 2>/dev/null)
       [ "$ref_out" = "$got_out" ] && match=1
       ;;
+    t902_wrap_err.eigs|t903_rethrow_err.eigs)
+      # Preserved errors carry their own frames. Check the entire diagnostic,
+      # including each function, file, line and cause boundary.
+      [ "$ref" = "$got" ] && match=1
+      ;;
     *_err.eigs)
-      # Programs that RAISE. The AOT cannot reproduce the VM's uncaught-error
-      # diagnostic: the source excerpt + column caret are added by the VM's
-      # CHECK_ERROR from the failing instruction's bytecode offset (#407), and
-      # the `at <frame>` trace comes from vm_print_stack_trace walking VM
-      # frames — neither exists in a native binary. The AOT also has no line
-      # info unless the program is traced (the emitter stamps
-      # g_trace_current_line only under g_traced), so it reports line 0.
-      #
-      # What must still match EXACTLY is the part that is semantics rather
-      # than presentation: everything the program printed before it died, and
-      # the error's kind and message text. That is the property this class
-      # exists to defend — an AOT that RUNS PAST a line the VM stops at is the
-      # silent-wrong-answer bug (ouroboros#96), and it is caught here.
-      #
-      # Normalization: drop the VM-only excerpt/caret/`at ...` lines and blank
-      # the line number in the `Error path:N:` frame. Nothing else is touched,
-      # so a divergence in message text, error kind, ordering, or any stdout
-      # line still fails. Diagnostic parity itself is tracked separately —
-      # when the AOT can site its errors, delete this class and re-diff.
-      # (round 140, #201; unconditional since the round-147 pin bump) the
-      # LINE NUMBER is compared: every program stamps g_trace_current_line
-      # per statement, every AOT helper reports through it, and since
-      # EigenScript#1082 a builtin's line-0 raise with no live VM frame
-      # reports that stamp too. The VM's source excerpt and its
-      # `at <frame> (path:N)` trace lines are dropped (the AOT does not
-      # print them).
+      # Live VM errors can include source excerpts and column carets derived
+      # from bytecode offsets. Native calls use statement stamps. Compare the
+      # error location, message and preceding output across these renderers.
       norm() {
         printf '%s\n' "$1" \
           | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^|^  at '
