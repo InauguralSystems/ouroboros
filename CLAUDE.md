@@ -139,7 +139,8 @@ stub checks; the same command runs those checks alone from the repository root.
   satisfied forever once crossed.** The bar for DMG used to be "at least as
   fast as a real Game Boy", and DMG passed it long ago at 17.3 MHz against
   hardware's 4.19 — after which the oracle could not distinguish 4× from
-  25×, and in fact the binary sits at ~18% of what this box can run. The
+  25×, and in fact the binary sits at ~18% of what the worst-case target
+  (ASUS X540NA, 2-core Celeron N3350, 4 GB) can run. The
   replacement declares K, per origin, in `aot/k_budget.txt`, and fails a row
   that moves. Declare in **K, not MHz**: K is machine-independent for a
   given binary (perf on a Goldmont gave 254, cachegrind on a Xeon 255.9),
