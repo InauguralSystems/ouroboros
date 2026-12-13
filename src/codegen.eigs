@@ -741,9 +741,16 @@ define cg_node(c, node) as:
         return null
     if t == "dot_assign":
         cg_node of [c, node[1]]                        # target
-        cg_node of [c, node[3]]                        # value (kept on stack)
+        local field_id is cg_const of [c, node[2]]
+        if (len of node) >= 5:
+            cg_emit of [c, OP_DUP]
+            cg_emit of [c, OP_DOT_GET]
+            cg_emit_u16 of [c, field_id]
+        cg_node of [c, node[3]]
+        if (len of node) >= 5:
+            cg_emit of [c, cg_binop_code of node[4]]
         cg_emit of [c, OP_DOT_SET]
-        cg_emit_u16 of [c, cg_const of [c, node[2]]]   # field name
+        cg_emit_u16 of [c, field_id]
         return null
     if t == "listcomp":
         # ["listcomp", expr, var, iter_expr, filter_or_null]

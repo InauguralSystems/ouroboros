@@ -4168,11 +4168,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             cbs is cbs + ind + "aot_closure_bind(__fnv_" + fnc + ", \"" + (cpairs[ck])[1] + "\", " + (emit_val of [["ident", (cpairs[ck])[0]], nm, bt]) + ");\n"
         return cbs
     if t == "dot_assign":
-        # ["dot_assign", target, field, rhs] (#86). The frontend desugars
-        # compound dot-assigns (d.f += e) into this node with a binop rhs,
-        # so one case covers both. aot_dot_set consumes the owned target and
-        # adopts the owned rhs, mirroring the VM's set-field semantics (null
-        # target -> silent no-op; non-dict -> EK_TYPE).
+        # Hold an owned receiver through the RHS, which can rebind it.
+        # The getter borrows the receiver and returns an owned operand.
+        if (len of node) >= 5:
+            local dic is ic_new of node[2]
+            local dkey is "\"" + (c_escape of node[2]) + "\""
+            local dop is binfn of node[4]
+            return ind + "{ " + dic[0] + "Value* _cat = " + (emit_val of [node[1], nm, bt]) + "; Value* _cal = aot_dot_get_tb_ic(_cat, " + dkey + ", " + dic[1] + "); Value* _car = " + (emit_val of [node[3], nm, bt]) + "; Value* _cav = " + dop + "(_cal, _car); aot_dot_set_ic(_cat, " + dkey + ", _cav, " + dic[1] + ", 0); }\n"
         # Inline-cached (#130). A rhs the numeric inference can prove scalar
         # goes through the double-taking setter, which reuses the slot's
         # existing box instead of allocating and freeing one per write.
