@@ -1129,7 +1129,8 @@ static inline Value *aot_index_get_ib(Value *target, double d) {
 static int aot_truthy(Value *v) { int t = is_truthy(v); val_decref(v); return t; }
 
 /* ---- string literal ---- */
-static Value *aot_str(const char *s) { return make_str(s); }
+/* Only emitted C literals reach this macro. */
+#define aot_str(literal) make_str_len((literal), sizeof(literal) - 1)
 
 /* ---- arithmetic / compare: consume operands, return owned ---- */
 /* (#1637, round 4) a dict literal with a computed key, as vm.c's OP_DICT:
@@ -1140,11 +1141,18 @@ static Value *aot_str(const char *s) { return make_str(s); }
 static Value *aot_dict_lit_dyn(int n, Value **ks, Value **vs) {
     Value *d = make_dict(n);
     const char *bad = NULL;
+    int nul = 0;
     for (int i = 0; i < n; i++) {
-        if (ks[i]->type != VAL_STR) bad = val_type_name(ks[i]->type);
+        if (ks[i]->type != VAL_STR) { bad = val_type_name(ks[i]->type); nul = 0; }
+        else if (val_str_has_nul(ks[i])) nul = 1;
         else dict_set(d, ks[i]->data.str, vs[i]);
     }
     for (int i = 0; i < n; i++) { val_decref(ks[i]); val_decref(vs[i]); }
+    if (nul) {
+        val_decref(d);
+        rt_error(EK_VALUE, g_trace_current_line, "dict key contains NUL");
+        return make_null();
+    }
     if (bad) {
         val_decref(d);
         rt_error(EK_TYPE, g_trace_current_line, "dict key must be a string, got %s", bad);
@@ -1607,7 +1615,7 @@ static double aot_buf_maxabs(Value *b) {
 static double aot_buf_len_at(Value *b, const char *site) {
     /* the buf class is a string/buffer union (checksum's `_blen of "abc"`,
      * EigenMiniSat's `_is_int_token`, #86): mirror the VM's `len` on both. */
-    if (b && b->type == VAL_STR) return (double)strlen(b->data.str);
+    if (b && b->type == VAL_STR) return (double)val_str_len(b);
     if (b && b->type == VAL_LIST) return (double)b->data.list.count;
     aot_buf_expect_at(b, site);
     return (double)b->data.buffer.count;
@@ -1831,7 +1839,7 @@ static Value *aot_copy_slice(Value *A, int start, int end) {
         char *buf = (char *)xmalloc((size_t)n + 1);
         if (n > 0) memcpy(buf, A->data.str + start, (size_t)n);
         buf[n] = '\0';
-        return make_str_owned(buf);
+        return make_str_owned_len(buf, (size_t)n);
     }
     return aot_make_buffer(n, 0, 0, A->data.buffer.data + start);
 }
@@ -1905,7 +1913,7 @@ static Value *aot_slice_any(Value *A, double sa, double ea) {
     }
     int len;
     if (A->type == VAL_LIST)        len = A->data.list.count;
-    else if (A->type == VAL_STR)    len = (int)strlen(A->data.str);
+    else if (A->type == VAL_STR)    len = (int)val_str_len(A);
     else if (A->type == VAL_BUFFER) len = A->data.buffer.count;
     else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
@@ -2880,10 +2888,10 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
     } else if (target && target->type == VAL_STR) {
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
-        else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
-            char b[2] = { target->data.str[i], 0 }; result = make_str(b);
+        else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
+            result = make_str_len(target->data.str + i, 1);
         } else
-            aot_raise_index_range("string index", d, "length", (int)strlen(target->data.str));
+            aot_raise_index_range("string index", d, "length", (int)val_str_len(target));
     } else if (target && target->type == VAL_BUFFER) {
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
@@ -3125,10 +3133,10 @@ static Value *aot_index_get_i(Value *target, double d) {
     } else if (target->type == VAL_STR) {
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
-        else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
-            char b[2] = { target->data.str[i], 0 }; result = make_str(b);
+        else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
+            result = make_str_len(target->data.str + i, 1);
         } else
-            aot_raise_index_range("string index", d, "length", (int)strlen(target->data.str));
+            aot_raise_index_range("string index", d, "length", (int)val_str_len(target));
     } else if (target->type == VAL_BUFFER) {
         if (!aot_idx_is_int(d, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
@@ -3160,18 +3168,21 @@ static Value *aot_index_get(Value *target, Value *idx) {
         } else
             aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target->type == VAL_DICT && idx->type == VAL_STR) {
-        int found;
-        EigsSlot v = dict_get_slot(target, idx->data.str, &found);
-        if (found) result = slot_to_value(v);
+        if (val_str_has_nul(idx)) rt_error(EK_VALUE, g_trace_current_line, "dict key contains NUL");
+        else {
+            int found;
+            EigsSlot v = dict_get_slot(target, idx->data.str, &found);
+            if (found) result = slot_to_value(v);
+        }
     } else if (target->type == VAL_STR && val_is_number(idx)) {
         EigsNum index = aot_subscript_number(idx);
         int i;
         if (!aot_index_number(index, &i))
             rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
-        else if (aot_idx_resolve(&i, (int)strlen(target->data.str))) {
-            char b[2] = { target->data.str[i], 0 }; result = make_str(b);
+        else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
+            result = make_str_len(target->data.str + i, 1);
         } else
-            aot_raise_typed_index_range("string index", index, "length", (int)strlen(target->data.str));
+            aot_raise_typed_index_range("string index", index, "length", (int)val_str_len(target));
     } else if (target->type == VAL_BUFFER && val_is_number(idx)) {
         EigsNum index = aot_subscript_number(idx);
         int i;
@@ -3433,7 +3444,8 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
         } else
             aot_raise_typed_index_range("index", index, "list length", target->data.list.count);
     } else if (target && target->type == VAL_DICT && idx && idx->type == VAL_STR) {
-        dict_set_owned(target, idx->data.str, val); val = NULL;
+        if (val_str_has_nul(idx)) rt_error(EK_VALUE, g_trace_current_line, "dict key contains NUL");
+        else { dict_set_owned(target, idx->data.str, val); val = NULL; }
     } else if (target && target->type == VAL_BUFFER && idx && val_is_number(idx)) {
         aot_buf_store_val(target, aot_subscript_number(idx), val);
     } else {

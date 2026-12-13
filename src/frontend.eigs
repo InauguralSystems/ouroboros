@@ -93,9 +93,7 @@ define _string_escape(source, slash, fstring, original, offset) as:
             local b is char_at of [source, pos + 2]
             if (_is_hex_digit of a) and (_is_hex_digit of b):
                 local byte is 16 * (_hex_val of a) + (_hex_val of b)
-                if byte != 0:
-                    return [(chr of byte), pos + 3]
-                msg is "a string cannot hold a NUL byte yet"
+                return [(chr of byte), pos + 3]
     elif esc == "u":
         msg is "expected hex digits in '\\u{...}'"
         if ((pos + 1) < size) and ((char_at of [source, pos + 1]) == "{"):
@@ -108,14 +106,12 @@ define _string_escape(source, slash, fstring, original, offset) as:
                     cp is cp * 16 + (_hex_val of (char_at of [source, pos]))
                 pos is pos + 1
             if (pos > start) and (pos < size) and ((char_at of [source, pos]) == "}"):
-                if cp == 0:
-                    msg is "a string cannot hold a NUL byte yet"
-                elif (cp > 0x10FFFF) or ((cp >= 0xD800) and (cp <= 0xDFFF)):
+                if (cp > 0x10FFFF) or ((cp >= 0xD800) and (cp <= 0xDFFF)):
                     msg is "expected a Unicode scalar value in '\\u{...}'"
                 else:
                     return [(utf8.utf8_encode of cp), pos + 1]
     elif esc == "0":
-        msg is "a string cannot hold a NUL byte yet"
+        return [(chr of 0), pos + 1]
 
     _lexer_error of [msg, original, offset + slash]
 
