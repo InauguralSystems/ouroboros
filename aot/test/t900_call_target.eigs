@@ -1,0 +1,26 @@
+calls is 0
+rows is [{"x": 1}, {"x": 10}]
+define nxt() as:
+    calls += 1
+    return calls - 1
+rows[nxt of null].x += 2
+print of calls
+print of rows
+define identity(v) as:
+    calls += 1
+    return v
+obj is {"n": 1}
+xs is [1]
+(identity of obj).n is 5
+(identity of xs)[0] is 5
+print of [obj, xs]
+(identity of obj).n += 2
+(identity of xs)[0] += 3
+print of [obj, xs, calls]
+d is {"x": 1}
+try:
+    d.x -= (
+        "bad"
+    )
+catch e:
+    print of e.line

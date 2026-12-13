@@ -77,7 +77,7 @@ RUN apt-get update \
 # EigenScript#2906 checks hex magnitudes in the lexer and num (#2692).
 # EigenScript#2423 checks the required argument count before function entry.
 # EigenScript#2935 accepts the first default slot in bytecode descriptors.
-ARG EIGS_REF=13cf25148ed843f7acbc827bb0d1f49293aff1af
+ARG EIGS_REF=25c1832f2af44146972d917b9d79fa73310bfffa
 RUN mkdir -p /opt/eigenscript-src && cd /opt/eigenscript-src && git init -q \
  && git remote add origin https://github.com/InauguralSystems/EigenScript.git \
  && git fetch -q --depth 1 origin "${EIGS_REF}" && git checkout -q FETCH_HEAD \
