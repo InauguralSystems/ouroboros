@@ -681,7 +681,7 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["block", [stmts]]
 #   ["dict", [[key, val], ...]]
 #   ["dot", target, "field"]
-#   ["dot_assign", target, "field", expr]
+#   ["dot_assign", target, "field", expr, optional_base_op, rhs_line]
 #   ["index_assign", target, index, expr]          (5th elem: compound base op)
 #   ["destructure", [names], expr]
 #   ["func", name, [params], body, [defaults]]     (defaults: expr or null per param)
@@ -1168,60 +1168,6 @@ define _p_parse_statement(p) as:
             _p_end_statement of p
             return ["_line", _stmt_line, ["destructure", d_names, d_rhs]]
 
-    # Dot-/index-assignment: PLAIN-ident targets only (C gates this lookahead
-    # on TOK_IDENT). A soft-keyword base with postfix (`prev[0] is e`) parses
-    # as an expression statement whose leftover `is` then hits the #326
-    # terminator check — a parse error at the v0.23.0 pin, verified vs the
-    # oracle. `is` and the compound family are both accepted; C
-    # desugars dot compounds by re-reading the target and keeps index
-    # compounds once-evaluated (OP_DUP2), mirrored here via a 5th
-    # index_assign element carrying the base op.
-    if tt == "ident":
-        peek1 is _p_peek_at of [p, 1]
-        if (peek1[0] == "dot") or (peek1[0] == "lbracket"):
-            saved_pos is p[1]
-            target is _p_parse_postfix of p
-            if target[0] == "dot":
-                if (_p_peek_type of p) == "kw":
-                    if (_p_peek_val of p) == "is":
-                        _p_advance of p
-                        expr is _p_parse_expr of p
-                        # v0.24.0 pin: upstream #351 closed the #326 gap on
-                        # dot/index-assign — the oracle now enforces the
-                        # terminator here, so we do too.
-                        _p_end_statement of p
-                        return ["_line", _stmt_line, ["dot_assign", target[1], target[2], expr]]
-                if (_p_peek_type of p) == "op":
-                    cbase is _compound_base_op of (_p_peek_val of p)
-                    if cbase != "":
-                        _p_advance of p
-                        cexpr is _p_parse_expr of p
-                        cop_line is (_p_cur of p)[2]
-                        # obj.f += e  →  obj.f is obj.f + e (C clones the
-                        # target subtree — it is evaluated twice). #351
-                        # closed: terminator enforced (see dot_assign note).
-                        _p_end_statement of p
-                        return ["_line", _stmt_line, ["dot_assign", target[1], target[2], ["binop", cbase, ["dot", target[1], target[2]], cexpr, cop_line, cop_line]]]
-            if target[0] == "index":
-                if (_p_peek_type of p) == "kw":
-                    if (_p_peek_val of p) == "is":
-                        _p_advance of p
-                        expr is _p_parse_expr of p
-                        # #351 closed: terminator enforced (see dot_assign note).
-                        _p_end_statement of p
-                        return ["_line", _stmt_line, ["index_assign", target[1], target[2], expr]]
-                if (_p_peek_type of p) == "op":
-                    cbase is _compound_base_op of (_p_peek_val of p)
-                    if cbase != "":
-                        _p_advance of p
-                        cexpr is _p_parse_expr of p
-                        cop_line is (_p_cur of p)[2]
-                        # #351 closed: terminator enforced (see dot_assign note).
-                        _p_end_statement of p
-                        return ["_line", _stmt_line, ["index_assign", target[1], target[2], cexpr, cbase, cop_line]]
-            # Not an assignment — restore and fall through
-            set_at of [p, 1, saved_pos]
-
     # Plain assignment `X is e` (identifier-like minus the question words —
     # `what is e` is the interrogative form; prev/at qualify) and compound
     # `X += e` (the FULL identifier-like set including question words —
@@ -1249,10 +1195,31 @@ define _p_parse_statement(p) as:
                 _p_end_statement of p
                 return ["_line", _stmt_line, ["assign", cur_tok[1], ["binop", cbase, ["ident", cur_tok[1]], cexpr, cop_line, cop_line]]]
 
-    # Expression statement
-    expr is _p_parse_expr of p
+    # Keep the operator separate so the read and write share one target.
+    target is _p_parse_expr of p
+    if (tt == "ident") or (tt == "lparen"):
+        if (target[0] == "dot") or (target[0] == "index"):
+            local tag is target[0] + "_assign"
+            if ((_p_peek_type of p) == "kw") and ((_p_peek_val of p) == "is"):
+                _p_advance of p
+                expr is _p_parse_expr of p
+                _p_end_statement of p
+                return ["_line", _stmt_line, [tag, target[1], target[2], expr]]
+            if (_p_peek_type of p) == "op":
+                cbase is _compound_base_op of (_p_peek_val of p)
+                if cbase != "":
+                    _p_advance of p
+                    cexpr is _p_parse_expr of p
+                    # Closing parentheses do not emit instructions. The VM
+                    # still has the last evaluated operand's line on a raise.
+                    local last_rhs is p[1] - 1
+                    loop while p[0][last_rhs][0] == "rparen":
+                        last_rhs -= 1
+                    cop_line is p[0][last_rhs][2]
+                    _p_end_statement of p
+                    return ["_line", _stmt_line, [tag, target[1], target[2], cexpr, cbase, cop_line]]
     _p_end_statement of p
-    return ["_line", _stmt_line, expr]
+    return ["_line", _stmt_line, target]
 
 # ---- Bracket parser: index `t[i]` or half-open slice `t[start:end]` ----
 # The opening `[` is already consumed. `start`/`end` may be omitted (`t[:e]`,
@@ -1270,22 +1237,6 @@ define _p_parse_bracket(p, target) as:
         return ["slice", target, start, last]
     _p_expect of [p, "rbracket"]
     return ["index", target, start]
-
-# ---- Postfix parser for dot/index chains (used by assignment detection) ----
-
-define _p_parse_postfix(p) as:
-    tok is _p_cur of p
-    _p_advance of p
-    node is ["ident", tok[1]]
-    loop while ((_p_peek_type of p) == "dot") or ((_p_peek_type of p) == "lbracket"):
-        if (_p_peek_type of p) == "dot":
-            _p_advance of p
-            local dkey is _p_expect_dot_key of p
-            node is ["dot", node, dkey]
-        else:
-            _p_advance of p
-            node is _p_parse_bracket of [p, node]
-    return node
 
 # ---- Expression parser (precedence climbing) ----
 
@@ -2133,7 +2084,10 @@ define eigen_eval(node, env) as:
     if ntype == "dot_assign":
         target is eigen_eval of [node[1], env]
         key is node[2]
-        val is eigen_eval of [node[3], env]
+        if (len of node) >= 5:
+            val is _apply_binop of [node[4], target[key], eigen_eval of [node[3], env]]
+        else:
+            val is eigen_eval of [node[3], env]
         if (type of target) == "dict":
             dict_set of [target, key, val]
             return val
