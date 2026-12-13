@@ -5585,13 +5585,16 @@ define extract_o_base(idxnode, O) as:
     return null
 
 # TERM is vectorizable over O if every read is O-independent or `base+O`.
-define term_ov_ok(node, O) as:
+define term_ov_ok(node, O, nm) as:
     local n is unwrap of node
     local t is n[0]
     if t == "num":
         return 1
     if t == "ident":
-        if n[1] == O:
+        # emit_term_ov broadcasts the C variable directly as a double.
+        # As in is_vec_expr, a boxed parameter needs the scalar path
+        # even when every caller passes a number.
+        if (n[1] == O) or (nm[n[1]] != 1):
             return 0
         return 1
     if t == "index":
@@ -5604,9 +5607,9 @@ define term_ov_ok(node, O) as:
         local op is n[1]
         if (op != "+") and (op != "-") and (op != "*"):
             return 0
-        if (term_ov_ok of [n[2], O]) == 0:
+        if (term_ov_ok of [n[2], O, nm]) == 0:
             return 0
-        return term_ov_ok of [n[3], O]
+        return term_ov_ok of [n[3], O, nm]
     return 0
 
 define reads_buf_any(node, name) as:
@@ -5881,7 +5884,7 @@ define outvec_loop(node, nm, bt) as:
         return null
     if (name_in_expr of [TERM, O]) == 0:
         return null
-    if (term_ov_ok of [TERM, O]) == 0:
+    if (term_ov_ok of [TERM, O, nm]) == 0:
         return null
     local ovb is {}
     collect_ov_bufs of [TERM, O, ovb]
@@ -6240,7 +6243,7 @@ define rowmap_loop(node, nm, bt) as:
         return null
     if (name_in_expr of [VEXPR, D]) == 0:
         return null
-    if (term_ov_ok of [VEXPR, D]) == 0:
+    if (term_ov_ok of [VEXPR, D, nm]) == 0:
         return null
     local vb is {}
     collect_ov_bufs of [VEXPR, D, vb]
