@@ -1,8 +1,8 @@
 # (#1361) the AOT's own matmul kernel (aot_tensor_matmul) leaves inf - inf as
 # a raw NaN. The VM's builtin scans its result: strict raises "matmul: result
 # is not a number", naming matmul, on the buffer and the list path alike.
-# The soft halves are not printed here: the buffer NaN read (VM null, AOT 0)
-# and a 1x1 list result's shape are older, separate divergences.
+# In soft mode the buffer preserves NaN. Keep the result and diagnostic
+# probes at the same source locations in both modes.
 ab is buffer of 4
 ab[0] is 1e300
 ab[1] is 1e300

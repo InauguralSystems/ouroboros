@@ -1,5 +1,5 @@
 # (#1361) Large finite operands select the guarded matmul shape. A NaN at
-# W[1] exposes the failing read, output prefix and loop counters.
+# W[1] exposes the strict trap, output prefix and loop counters.
 define mm(out, X, W, S, Din, Dout) as:
     i is 0
     o is 0

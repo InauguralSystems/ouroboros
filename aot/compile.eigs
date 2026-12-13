@@ -5537,8 +5537,8 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
         for a in range of (len of assigns):
             s is s + i4 + "aot_vstore(_p_" + (cn of (assigns[a])["buf"]) + " + _vi, _vs" + (str of a) + ");\n"
         s is s + i3 + "}\n"
-    # A replayed chunk may contain a nonfinite read or store, even though all
-    # its indices are in bounds. Use the same checked cells as the boundaries.
+    # Scalar replay preserves IEEE cells and applies arithmetic flags in
+    # source order, just like the boundary loops.
     s is s + i3 + "for (; _vi < _hi; _vi++) {\n"
     s is s + i4 + vctr
     for a in range of (len of assigns):

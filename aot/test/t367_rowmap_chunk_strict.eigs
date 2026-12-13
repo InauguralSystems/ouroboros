@@ -1,5 +1,5 @@
 # (#1361) Place NaN at row 1, lane 1. The rowmap must preserve out[4] and
-# report the counter and source position at the failing read.
+# report the counter and source position before a strict arithmetic trap.
 load_file of "data/strict_nan_seed.eigs"
 define rm(out, x, g, S, D) as:
     i is 0

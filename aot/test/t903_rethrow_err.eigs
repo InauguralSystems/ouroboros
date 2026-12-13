@@ -1,0 +1,9 @@
+define origin() as:
+    items is [1]
+    print of items[9]
+define boundary() as:
+    try:
+        origin of null
+    catch e:
+        throw of e
+boundary of null

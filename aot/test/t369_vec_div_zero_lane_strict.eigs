@@ -1,5 +1,5 @@
-# (#1361) A nonzero numerator divided by zero yields infinity. The
-# buffer store raises in both strict modes after writing the earlier lanes.
+# A nonzero numerator divided by zero produces infinity in soft mode.
+# Strict arithmetic traps before writing that lane, preserving earlier stores.
 # n = 9: the zero sits mid-chunk (6), in the last lane of a chunk (7), and
 # in the scalar tail (8), at both SSE2 (2-wide) and AVX2 (4-wide).
 define f(a, z, o, n) as:
@@ -27,9 +27,8 @@ define trial(zi) as:
 trial of 6
 trial of 7
 trial of 8
-# The strict-dependent half, still NaN-free: sqrt's domain check tests x < 0
-# before any sqrt is taken. The infinite buffer store raises in both modes. This line
-# is what moves between EIGS_STRICT=1 and =0.
+# Exercise a separate domain check in both modes. The negative argument
+# reaches the strict check before sqrt runs.
 define g(x) as:
     return sqrt of (x - 5)
 try:

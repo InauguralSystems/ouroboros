@@ -93,7 +93,7 @@ static inline double aot_slot_num_proven(EigsSlot s) {
  * and same message frame as the VM. */
 /* (round 153) try/catch. The VM's OP_TRY_BEGIN pushes a handler; an error
  * raised inside unwinds to it and the catch binds the error value (a dict
- * {kind, message, line}, or the Value a `throw of` carried). The AOT keeps
+ * with a frame snapshot, or the Value a `throw of` carried). The AOT keeps
  * a stack of jmp_bufs: every error path funnels through aot_error_exit --
  * the rt_error macro below and the `if (g_has_error)` checks after builtin
  * calls -- which longjmps to the innermost handler when one is active and
@@ -103,7 +103,7 @@ static inline double aot_slot_num_proven(EigsSlot s) {
  * so its C locals keep their values across the longjmp, which the C
  * standard guarantees only for volatile ones. */
 enum { AOT_TRY_MAX = 64 };
-enum { AOT_FRAMES_MAX = 4096 };
+enum { AOT_FRAMES_MAX = VM_DEFAULT_FRAMES };
 typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
 /* Native call frames, catch targets and cleanup records point into the
  * running worker's C stack. Each spawned worker owns its unwind state. */
@@ -246,16 +246,10 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
     dict_set_owned(d, "file", make_str(g_error_file));
     return d;
 }
-/* (round 154) the VM's call-depth cap is a semantic: the 4096th nested
- * frame raises EK_LIMIT "call stack overflow" at the CALL site's line
- * (VM_FRAMES_MAX, frame 0 being the module). Compiled code had no cap:
- * `down of 100000` printed 100000 where the VM dies at depth 4096, and an
- * unbounded self-call was tail-call-optimised into an infinite loop
- * (rc 124). Every compiled function enters through aot_depth_enter and
- * leaves through a cleanup-attribute local, so every C return path
- * decrements; a catch restores the depth it saved (longjmp runs no
- * cleanups). The check runs BEFORE the callee's first line stamp, so the
- * reported line is the caller's, as on the VM. */
+/* Native entry uses the VM default, including frame zero for the module.
+ * The hosted reservation ceiling only applies to explicitly enlarged VMs.
+ * Raise at the call site before the callee installs its first line stamp.
+ * Cleanup locals restore depth on return and catches restore it on longjmp. */
 /* (#1361 r5/r6) Every AOT-owned raise names g_trace_current_line, the last
  * statement stamp, and so does a runtime builtin's raise (line 0 -> the
  * stamp). Code a call runs stamps that global too, so `(side of "B") +
@@ -300,6 +294,39 @@ static void aot_print_frames(int frame_n) {
         fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
                 aot_error_frames[i].file, aot_error_frames[i].line);
 }
+/* The linked VM sees a synthetic handler while native code is running.
+ * Replace its placeholder location before unwinding. Already located errors
+ * retain the original frames on a later throw. */
+static void aot_capture_error(int count) {
+    if (!g_error_value && g_error_kind != EK_USER)
+        g_error_value = aot_take_error_value();
+    Value *d = g_error_value;
+    if (!d || d->type != VAL_DICT) return;
+    EIGS_VIEW(location);
+    Value *file = dict_get_view(d, "file", &location);
+    if (g_error_kind == EK_USER) {
+        EIGS_VIEW(cause);
+        Value *inner = dict_get_view(d, "cause", &cause);
+        if (!inner || inner->type != VAL_DICT || !file || file->type != VAL_STR ||
+            strcmp(file->data.str, "<native>")) return;
+    } else if (file && file->type == VAL_STR && strcmp(file->data.str, "<native>")) {
+        int found;
+        dict_get_slot(d, "frames", &found);
+        if (found) return;
+    }
+    Value *frames = make_list(count);
+    for (int i = count - 1; i >= 0; --i) {
+        AotErrorFrame f = aot_error_frames[i];
+        Value *row = make_dict(3);
+        dict_set_owned(row, "file", make_str(f.file));
+        dict_set_owned(row, "line", make_int(i == count - 1 ? g_error_line : f.line));
+        dict_set_owned(row, "function", make_str(f.name));
+        list_append_owned(frames, row);
+    }
+    dict_set_owned(d, "file", make_str(g_error_file));
+    dict_set_owned(d, "frames", frames);
+}
+
 static void aot_error_exit(void) {
     if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0)
         snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file);
@@ -311,6 +338,8 @@ static void aot_error_exit(void) {
             aot_error_silence_end(aot_silence_top);
         longjmp(cb->handler, 1);
     }
+    if (aot_try_n || g_error_kind == EK_USER)
+        aot_capture_error(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
     aot_for_owned_unwind(aot_try_n);
     if (aot_try_n > 0) {
         aot_pending_frame_n = 0;
@@ -325,7 +354,8 @@ static void aot_error_exit(void) {
     }
     /* User `throw` preserves and prints its payload; ordinary structured
      * runtime errors receive the location-bearing Error header. */
-    if (g_error_value) fprintf(stderr, "%s\n", g_error_msg);
+    if (g_error_kind == EK_USER && vm_print_error_chain(stderr, g_error_value)) exit(1);
+    if (g_error_kind == EK_USER && g_error_value) fprintf(stderr, "%s\n", g_error_msg);
     else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file,
                  g_error_line, g_error_raw);
     aot_print_frames(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
@@ -433,7 +463,7 @@ static void __attribute__((noinline, cold)) aot_depth_overflow(void) {
 static inline int aot_depth_enter(void) {
     /* inc / cmp / jcc on the hot path; the raise is out of line and cold
      * (the inlined rt_error cost 4.5% on the DMG canary, n=5 vs n=5). */
-    if (__builtin_expect(++aot_depth >= VM_FRAMES_MAX, 0)) aot_depth_overflow();
+    if (__builtin_expect(++aot_depth >= AOT_FRAMES_MAX, 0)) aot_depth_overflow();
     return 0;
 }
 static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
@@ -451,13 +481,7 @@ static inline double aot_result_named(double x, const char *who) {
 #define num_guard(x) aot_result_named((x), NULL)
 
 static inline double aot_buffer_read_num(const Value *buffer, int64_t index) {
-    double cell = buffer->data.buffer.data[index];
-    if (__builtin_expect(isfinite(cell), 1)) return cell;
-    AotErrorSilence silence; aot_error_silence_begin(&silence);
-    double result = buffer_read_f64(buffer, index);
-    aot_error_silence_end(&silence);
-    if (g_has_error) aot_error_exit();
-    return result;
+    return buffer->data.buffer.data[index];
 }
 /* A NaN reached a packed (SIMD) computation: raise under strict, return
  * under EIGS_STRICT=0 so the caller recomputes with the soft guard. */
@@ -478,7 +502,7 @@ static inline double aot_sqrt(double x) {
 }
 
 /* Packed float arithmetic uses the VM's IEEE result. Each nonfinite lane
- * must still set the arithmetic flags and, under strict mode, raise. */
+ * passes through the runtime arithmetic policy for flags and traps. */
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
 #endif
@@ -502,7 +526,7 @@ static inline aot_vec aot_vguard(aot_vec x) {
     return x;
 }
 /* Speculative loop chunks carry a NaN marker into later operations. Only
- * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+ * scalar replay applies arithmetic flags and commits lanes in source order. */
 static inline aot_vec aot_vprobe(aot_vec x) {
     aot_vec absx = _mm256_andnot_pd(_mm256_set1_pd(-0.0), x);
     return _mm256_or_pd(x, _mm256_cmp_pd(absx, _mm256_set1_pd(INFINITY), _CMP_NLT_UQ));
@@ -539,7 +563,7 @@ static inline aot_vec aot_vguard(aot_vec x) {
     return x;
 }
 /* Speculative loop chunks carry a NaN marker into later operations. Only
- * scalar replay may report a nonfinite read/result or partially commit a chunk. */
+ * scalar replay applies arithmetic flags and commits lanes in source order. */
 static inline aot_vec aot_vprobe(aot_vec x) {
     aot_vec absx = _mm_andnot_pd(_mm_set1_pd(-0.0), x);
     return _mm_or_pd(x, _mm_cmpnlt_pd(absx, _mm_set1_pd(INFINITY)));
@@ -1555,8 +1579,7 @@ static double aot_buf_get_at(Value *b, double idx, const char *site) {
     aot_buf_expect_at(b, site); return aot_buffer_read_num(b, aot_idx(idx, b->data.buffer.count));
 }
 static inline void aot_buffer_store(Value *buffer, int i, double value) {
-    if (__builtin_expect(!isfinite(value), 0))
-        rt_error(EK_VALUE, g_trace_current_line, "buffer store: expected a finite number");
+    /* Storage preserves IEEE values. Arithmetic and conversions own traps. */
     buffer->data.buffer.data[i] = value;
 }
 static void   aot_buf_set_at(Value *b, double idx, double v, const char *site) {
@@ -4200,7 +4223,7 @@ static Value *aot_call_dispatch(Value *fn, Value *arg) {
 }
 /* A buffer slice passed immediately to a reduction is read-only. Its view
  * lives for this synchronous builtin call only. The VM implementation owns
- * the finite-read checks, result kind, reduction order and error contract. */
+ * the arithmetic flags, result kind, reduction order and error contract. */
 extern Value *builtin_tensor_sum(Value *arg);
 extern Value *builtin_tensor_norm(Value *arg);
 static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) {
