@@ -1020,17 +1020,6 @@ static inline Value *aot_slot_owned(EigsSlot s) {
     if (__builtin_expect(slot_is_heap(s), 1)) { Value *v = slot_as_ptr(s); val_incref(v); return v; }
     return slot_to_value(s);
 }
-/* (#1665 arm D) rewrite a container slot ALREADY PROVEN to hold a number,
- * with an already-guarded double. This is container.h's *_rewrite_num minus
- * its release of the old occupant, which for a number is a no-op -- but on
- * this TU (DMG emits ~20k lines) gcc keeps slot_decref out of line, so the
- * library form costs a real call per store: 2.1M calls, +6.3 host
- * instructions per emulated cycle on the DMG canary at 2M cycles. The only
- * raw storage write in this header; both callers test slot_is_f64 on the
- * same slot immediately before, with nothing stored in between. */
-static inline __attribute__((always_inline)) void aot_num_slot_rewrite(EigsSlot *storage, int i, double guarded) {
-    storage[i] = slot_from_f64(guarded);
-}
 static inline Value *aot_dot_get_tb_ic(Value *target, const char *key,
                                        int *ic, const char **ick) {
     if (__builtin_expect(target != NULL && target->type == VAL_DICT
@@ -1126,12 +1115,10 @@ static inline void aot_dot_set_num_tb_ic(Value *target, const char *key, double 
         int i = *ic;
         if (__builtin_expect(i >= 0 && i < target->data.dict.count
                              && target->data.dict.keys[i] == *ick, 1)) {
-            /* A numeric slot is an immediate: rewrite it in place. Guard
-             * FIRST, so nothing is stored between this read of the slot and
-             * the rewrite's own read of it: the compiler then sees the old
-             * occupant is a number and drops the rewrite's release. */
+            /* The immediate float guard and store must stay adjacent.
+             * A general number check would also accept boxed integers. */
             if (slot_is_f64(dict_value_slot(target, i))) {
-                aot_num_slot_rewrite(dict_values_storage(target), i, d);
+                dict_value_rewrite_f64_over_f64(target, i, d);
                 return;
             }
         }
@@ -3123,10 +3110,9 @@ static inline void aot_index_set_num_ib(Value *target, double d, double v) {
         int i;
         if (target->type == VAL_LIST && aot_idx_is_int(d, &i)
             && aot_idx_resolve(&i, target->data.list.count)) {
-            /* A numeric slot is an immediate: rewrite it in place (guard
-             * first; see aot_dot_set_num_tb_ic). */
+            /* No intervening write after proving the float is immediate. */
             if (slot_is_f64(list_slot(target, i))) {
-                aot_num_slot_rewrite(list_values_storage(target), i, v);
+                list_rewrite_f64_over_f64(target, i, v);
                 return;
             }
         }
