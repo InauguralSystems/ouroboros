@@ -593,8 +593,8 @@ define cn(name) as:
     # Compiler gensyms live outside the source identifier alphabet. Keep their
     # C symbols outside the eig_<source-name> namespace too, so an internal
     # identity cannot be recreated by choosing a source spelling.
-    if (substr of [name, 0, 1]) == "@":
-        return "__aot_gensym_" + (substr of [name, 1, (len of name) - 1])
+    if (char_at of [name, 0]) == "@":
+        return "__aot_gensym_" + (name[1:])
     # PREFIX EVERYTHING. The old form reserved a LIST of names — C keywords,
     # then libc identifiers when `import` made lib/complex.eigs's `div` collide
     # with stdlib.h. A blind critic then found log1p, strdup, abort, strtok,
@@ -13650,7 +13650,7 @@ define _lf_dirname(p) as:
     local i is (len of p) - 1
     loop while i >= 0:
         if (char_at of [p, i]) == "/":
-            return substr of [p, 0, i + 1]
+            return p[:i + 1]
         i is i - 1
     return ""
 
@@ -13695,7 +13695,7 @@ define _lf_is_file(p) as:
 # trailing slash ("/" for the root).
 define _lf_abs_dir(base) as:
     local d is _lf_dirname of base
-    if (substr of [d, 0, 1]) != "/":
+    if (char_at of [d, 0]) != "/":
         d is (getcwd of []) + "/" + d
     local parts is split of [d, "/"]
     local out is []
@@ -13719,7 +13719,7 @@ define _lf_parent(d) as:
     local i is (len of d) - 1
     loop while i > 0:
         if (char_at of [d, i]) == "/":
-            return substr of [d, 0, i]
+            return d[:i]
         i is i - 1
     return "/"
 
@@ -13737,12 +13737,12 @@ define _lf_ends_with(s, suf) as:
     local m is len of suf
     if n < m:
         return false
-    return (substr of [s, n - m, m]) == suf
+    return (s[n - m:]) == suf
 
 # [full_path, "static"] to splice, [full_path, "stdlib"] to keep as a
 # runtime call, null when no step answers.
 define _lf_resolve(base, path) as:
-    if (substr of [path, 0, 1]) == "/":
+    if (char_at of [path, 0]) == "/":
         if (_lf_is_file of path) == 1:
             return [path, "static"]
         return null
@@ -13752,7 +13752,7 @@ define _lf_resolve(base, path) as:
         return [cand, "static"]
     # (3) eigs_modules walk: bare <name>.eigs only, stops at the project root
     if ((index_of of [path, "/"]) < 0) and ((_lf_ends_with of [path, ".eigs"])) and ((len of path) > 5):
-        local mname is substr of [path, 0, (len of path) - 5]
+        local mname is path[:(len of path) - 5]
         local cur is absdir
         local steps is 0
         loop while (cur != null) and (steps < 64):
@@ -13783,16 +13783,16 @@ define _lf_resolve(base, path) as:
         return [sd + "/" + path, "stdlib"]
     if (_lf_is_file of (sd + "/lib/eigenscript/" + path)) == 1:
         return [sd + "/lib/eigenscript/" + path, "stdlib"]
-    if (substr of [path, 0, 4]) == "lib/":
-        if (_lf_is_file of (sd + "/lib/eigenscript/" + (substr of [path, 4, (len of path) - 4]))) == 1:
-            return [sd + "/lib/eigenscript/" + (substr of [path, 4, (len of path) - 4]), "stdlib"]
+    if (path[:min of [4, len of path]]) == "lib/":
+        if (_lf_is_file of (sd + "/lib/eigenscript/" + (path[4:]))) == 1:
+            return [sd + "/lib/eigenscript/" + (path[4:]), "stdlib"]
     local home is env_get of "HOME"
     if (home != null) and (home != ""):
         if (_lf_is_file of (home + "/.local/lib/eigenscript/" + path)) == 1:
             return [home + "/.local/lib/eigenscript/" + path, "stdlib"]
-        if (substr of [path, 0, 4]) == "lib/":
-            if (_lf_is_file of (home + "/.local/lib/eigenscript/" + (substr of [path, 4, (len of path) - 4]))) == 1:
-                return [home + "/.local/lib/eigenscript/" + (substr of [path, 4, (len of path) - 4]), "stdlib"]
+        if (path[:min of [4, len of path]]) == "lib/":
+            if (_lf_is_file of (home + "/.local/lib/eigenscript/" + (path[4:]))) == 1:
+                return [home + "/.local/lib/eigenscript/" + (path[4:]), "stdlib"]
     return null
 
 # The literal path if `st` is `load_file of "<str>"`, else null.
@@ -14739,7 +14739,7 @@ define splice_module(mname, base, depth, out) as:
             local dynamic_scope is (mentions_ident of [mast, "eval"]) or (mentions_ident of [mast, "vm_run_bytecode"])
             for ri in range of (len of rtop):
                 local rtn is rtop[ri]
-                if dynamic_scope or ((substr of [rtn, 0, 1]) != "_"):
+                if dynamic_scope or ((char_at of [rtn, 0]) != "_"):
                     g_module_live[(ren[rtn])] is [mname, rtn]
             append of [out, ["_module_begin", mname, mpath]]
             # Mark BEFORE recursing so an import cycle terminates.
@@ -14879,7 +14879,7 @@ define _lf_rewrite_nested(node, base) as:
                     local lr is _lf_resolve of [base, a[1]]
                     if lr == null:
                         throw of ("AOT: load_file target '" + (a[1]) + "' (from '" + base + "') resolves nowhere on the VM's chain from that file's directory -- containing directory, eigs_modules walk, eigs.json project root, stdlib roots (EigenScript#1056). Left as a runtime call inside the native program it would resolve from the MAIN program's directory instead, a base the VM never uses; refused rather than guessed (ouroboros#147). Add an eigs.json at the project root or fix the path.")
-                    if (substr of [(lr[0]), 0, 1]) != "/":
+                    if (char_at of [lr[0], 0]) != "/":
                         throw of ("AOT: load_file target '" + (a[1]) + "' (from '" + base + "') is not answered by the file's directory, the eigs_modules walk or an eigs.json project root, and the stdlib step could not be checked (no EIGS_DIR handed to the transpiler). Left as a runtime call inside the native program it would resolve from the MAIN program's directory, whose own lib/ shadows the stdlib on the VM's chain; refused rather than guessed (ouroboros#147). Build through aot/build.sh (it passes EIGS_DIR).")
                     a[1] is lr[0]
                 return 0

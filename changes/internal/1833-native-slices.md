@@ -1,0 +1,1 @@
+- Use native slicing and character probes for paths, source text and trace payloads.
