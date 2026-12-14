@@ -934,7 +934,8 @@ static void aot_module_cache_key(const char *path, char key[AOT_MODULE_CACHE_KEY
 static Env *aot_module_begin(Env *g, const char *hold_name, const char *name) {
     Env *e = env_new(g_builtin_env);
 #ifdef EIGS_MODULE_MEMBER_ERRORS
-    e->module_name = env_intern_name(name);
+    /* The module root owns the name and can outlive the importing worker. */
+    e->module_name = xstrdup(name);
 #else
     (void)name;
 #endif
