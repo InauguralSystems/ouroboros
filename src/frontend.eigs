@@ -1925,8 +1925,7 @@ define eigen_eval(node, env) as:
     if ntype == "ident":
         val is _env_get of [env, node[1]]
         if val == null:
-            # Check if it might actually be null vs undefined
-            # For now, return null (same as C evaluator for undefined)
+            # Lookup represents both an absent binding and a bound null as null.
             return null
         return val
 
@@ -2405,7 +2404,6 @@ define _make_default_env as:
     _env_set_local of [env, "str_lower", str_lower]
     _env_set_local of [env, "str_upper", str_upper]
     _env_set_local of [env, "char_at", char_at]
-    _env_set_local of [env, "substr", substr]
     _env_set_local of [env, "index_of", index_of]
     _env_set_local of [env, "join", join]
     _env_set_local of [env, "concat", concat]
