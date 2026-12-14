@@ -368,7 +368,7 @@ define _tokenize_at(source, original, offset, nesting) as:
                             expr_end is _fstr_interp_end of [source, pos, nesting, original, offset]
                             if expr_end == src_len:
                                 throw of ("ouroboros: unterminated f-string expression at line " + (str of fstr_line))
-                            expr_buf is substr of [source, expr_start, expr_end - expr_start]
+                            expr_buf is source[expr_start:expr_end]
                             pos is expr_end + 1
                             inner_tokens is _tokenize_at of [expr_buf, original, offset + expr_start, nesting + 1]
                             for iti in range of (len of inner_tokens):
@@ -465,7 +465,7 @@ define _tokenize_at(source, original, offset, nesting) as:
                     # The pinned num parser checks the same 64-bit bound
                     # as the lexer (EigenScript#2692). Report any overflow
                     # at the literal in the original source, even in f-strings.
-                    local hex_text is substr of [source, hex_start, pos - hex_start]
+                    local hex_text is source[hex_start:pos]
                     try:
                         local hex_value is num of hex_text
                     catch err:

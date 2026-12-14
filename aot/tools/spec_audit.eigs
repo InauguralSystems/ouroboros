@@ -59,23 +59,23 @@ loop while ti < (len of tlines):
     if (len of tl) > 2:
         tk is char_at of [tl, 0]
         if tk == "L":
-            lrest is substr of [tl, 2, (len of tl) - 2]
+            lrest is tl[2:]
             lsp is index_of of [lrest, " "]
             if lsp > 0:
-                lstream is substr of [lrest, 0, lsp]
-                tline[lstream] is num of (substr of [lrest, lsp + 1, (len of lrest) - lsp - 1])
+                lstream is lrest[:lsp]
+                tline[lstream] is num of (lrest[lsp + 1:])
         if tk == "A":
-            arest is substr of [tl, 2, (len of tl) - 2]
+            arest is tl[2:]
             asp is index_of of [arest, " "]
             if asp > 0:
-                astream is substr of [arest, 0, asp]
-                apayload is substr of [arest, asp + 1, (len of arest) - asp - 1]
+                astream is arest[:asp]
+                apayload is arest[asp + 1:]
                 eqp is index_of of [apayload, "="]
             else:
                 eqp is 0 - 1
             if eqp > 0:
-                an is substr of [apayload, 0, eqp]
-                av is substr of [apayload, eqp + 1, (len of apayload) - eqp - 1]
+                an is apayload[:eqp]
+                av is apayload[eqp + 1:]
                 if acount[an] == null:
                     append of [tnames, an]
                     acount[an] is 0
