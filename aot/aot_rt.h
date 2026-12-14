@@ -934,7 +934,8 @@ static void aot_module_cache_key(const char *path, char key[AOT_MODULE_CACHE_KEY
 static Env *aot_module_begin(Env *g, const char *hold_name, const char *name) {
     Env *e = env_new(g_builtin_env);
 #ifdef EIGS_MODULE_MEMBER_ERRORS
-    e->module_name = env_intern_name(name);
+    /* The module root owns the name and can outlive the importing worker. */
+    e->module_name = xstrdup(name);
 #else
     (void)name;
 #endif
@@ -1019,17 +1020,6 @@ static Value *aot_index_get_ib_slow(Value *target, double d);
 static inline Value *aot_slot_owned(EigsSlot s) {
     if (__builtin_expect(slot_is_heap(s), 1)) { Value *v = slot_as_ptr(s); val_incref(v); return v; }
     return slot_to_value(s);
-}
-/* (#1665 arm D) rewrite a container slot ALREADY PROVEN to hold a number,
- * with an already-guarded double. This is container.h's *_rewrite_num minus
- * its release of the old occupant, which for a number is a no-op -- but on
- * this TU (DMG emits ~20k lines) gcc keeps slot_decref out of line, so the
- * library form costs a real call per store: 2.1M calls, +6.3 host
- * instructions per emulated cycle on the DMG canary at 2M cycles. The only
- * raw storage write in this header; both callers test slot_is_f64 on the
- * same slot immediately before, with nothing stored in between. */
-static inline __attribute__((always_inline)) void aot_num_slot_rewrite(EigsSlot *storage, int i, double guarded) {
-    storage[i] = slot_from_f64(guarded);
 }
 static inline Value *aot_dot_get_tb_ic(Value *target, const char *key,
                                        int *ic, const char **ick) {
@@ -1126,12 +1116,10 @@ static inline void aot_dot_set_num_tb_ic(Value *target, const char *key, double 
         int i = *ic;
         if (__builtin_expect(i >= 0 && i < target->data.dict.count
                              && target->data.dict.keys[i] == *ick, 1)) {
-            /* A numeric slot is an immediate: rewrite it in place. Guard
-             * FIRST, so nothing is stored between this read of the slot and
-             * the rewrite's own read of it: the compiler then sees the old
-             * occupant is a number and drops the rewrite's release. */
+            /* The immediate float guard and store must stay adjacent.
+             * A general number check would also accept boxed integers. */
             if (slot_is_f64(dict_value_slot(target, i))) {
-                aot_num_slot_rewrite(dict_values_storage(target), i, d);
+                dict_value_rewrite_f64_over_f64(target, i, d);
                 return;
             }
         }
@@ -2919,6 +2907,18 @@ static inline EigsSlot aot_member_slot(Value *target, const char *key, int *foun
     return value;
 }
 
+/* Mirror vm_bad_index on every read path. Numeric specializations have
+ * already unboxed the key, so pass its type without allocating a box. */
+static void aot_bad_index(const Value *target, ValType key) {
+    ValType receiver = target ? target->type : VAL_NULL;
+    if (receiver == VAL_DICT)
+        rt_error(EK_TYPE, g_trace_current_line, "dict key must be a string, got %s", val_type_name(key));
+    else if (receiver == VAL_LIST)
+        rt_error(EK_TYPE, g_trace_current_line, "list index must be an integer, got %s", val_type_name(key));
+    else
+        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(receiver));
+}
+
 static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, double d) {
     Value *result = NULL;
     int i;
@@ -2944,8 +2944,7 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s",
-                 target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_FLOAT);
     }
     return result ? result : make_null();
 }
@@ -3104,7 +3103,7 @@ static inline Value *aot_index_borrow_base_ib(Value *target, long k) {
     if (target && target->type == VAL_LIST)
         aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_INT);
     return NULL;
 }
 static inline Value *aot_index_borrow_ib(Value *target, long k) {
@@ -3114,7 +3113,7 @@ static inline Value *aot_index_borrow_ib(Value *target, long k) {
     if (target && target->type == VAL_LIST)
         aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_INT);
     return NULL;
 }
 static void aot_index_set_ib(Value *target, double d, Value *val);
@@ -3123,10 +3122,9 @@ static inline void aot_index_set_num_ib(Value *target, double d, double v) {
         int i;
         if (target->type == VAL_LIST && aot_idx_is_int(d, &i)
             && aot_idx_resolve(&i, target->data.list.count)) {
-            /* A numeric slot is an immediate: rewrite it in place (guard
-             * first; see aot_dot_set_num_tb_ic). */
+            /* No intervening write after proving the float is immediate. */
             if (slot_is_f64(list_slot(target, i))) {
-                aot_num_slot_rewrite(list_values_storage(target), i, v);
+                list_rewrite_f64_over_f64(target, i, v);
                 return;
             }
         }
@@ -3189,9 +3187,7 @@ static Value *aot_index_get_i(Value *target, double d) {
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
-        /* A VAL_DICT with a numeric index falls here in the oracle too: its
-         * dict arm requires VAL_STR, so the final else raises. */
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
+        aot_bad_index(target, VAL_FLOAT);
     }
     aot_for_owned_end(&owned_target);
     return result ? result : make_null();
@@ -3237,10 +3233,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         else
             aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     } else {
-        /* The oracle's final else (vm.c ~2018). Missing here, an unindexable
-         * target — `null["k"]` above all, the index-side twin of the #898 dot
-         * read — answered null instead of raising. */
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
+        aot_bad_index(target, idx->type);
     }
     aot_for_owned_end(&owned_index);
     aot_for_owned_end(&owned_target);
