@@ -2906,6 +2906,18 @@ static inline EigsSlot aot_member_slot(Value *target, const char *key, int *foun
     return value;
 }
 
+/* Mirror vm_bad_index on every read path. Numeric specializations have
+ * already unboxed the key, so pass its type without allocating a box. */
+static void aot_bad_index(const Value *target, ValType key) {
+    ValType receiver = target ? target->type : VAL_NULL;
+    if (receiver == VAL_DICT)
+        rt_error(EK_TYPE, g_trace_current_line, "dict key must be a string, got %s", val_type_name(key));
+    else if (receiver == VAL_LIST)
+        rt_error(EK_TYPE, g_trace_current_line, "list index must be an integer, got %s", val_type_name(key));
+    else
+        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(receiver));
+}
+
 static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, double d) {
     Value *result = NULL;
     int i;
@@ -2931,8 +2943,7 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s",
-                 target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_FLOAT);
     }
     return result ? result : make_null();
 }
@@ -3091,7 +3102,7 @@ static inline Value *aot_index_borrow_base_ib(Value *target, long k) {
     if (target && target->type == VAL_LIST)
         aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_INT);
     return NULL;
 }
 static inline Value *aot_index_borrow_ib(Value *target, long k) {
@@ -3101,7 +3112,7 @@ static inline Value *aot_index_borrow_ib(Value *target, long k) {
     if (target && target->type == VAL_LIST)
         aot_raise_typed_index_range("index", (EigsNum){.is_int = 1, .value.i64 = k}, "list length", target->data.list.count);
     else
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", target ? val_type_name(target->type) : "null");
+        aot_bad_index(target, VAL_INT);
     return NULL;
 }
 static void aot_index_set_ib(Value *target, double d, Value *val);
@@ -3175,9 +3186,7 @@ static Value *aot_index_get_i(Value *target, double d) {
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
     } else {
-        /* A VAL_DICT with a numeric index falls here in the oracle too: its
-         * dict arm requires VAL_STR, so the final else raises. */
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
+        aot_bad_index(target, VAL_FLOAT);
     }
     aot_for_owned_end(&owned_target);
     return result ? result : make_null();
@@ -3223,10 +3232,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         else
             aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     } else {
-        /* The oracle's final else (vm.c ~2018). Missing here, an unindexable
-         * target — `null["k"]` above all, the index-side twin of the #898 dot
-         * read — answered null instead of raising. */
-        rt_error(EK_TYPE, g_trace_current_line, "cannot index %s", val_type_name(target->type));
+        aot_bad_index(target, idx->type);
     }
     aot_for_owned_end(&owned_index);
     aot_for_owned_end(&owned_target);
