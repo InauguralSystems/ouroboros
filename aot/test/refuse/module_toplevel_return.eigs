@@ -8,7 +8,7 @@
 # `return` became a bare `return 0` in main -- returning from the WHOLE PROGRAM,
 # before the module dict was even constructed. Both halves were silent:
 #
-#   VM   ["a"] / 1 / null          AOT   NO OUTPUT AT ALL, rc 0, empty build log
+#   VM   ["a"] / 1 / false          AOT   NO OUTPUT AT ALL, rc 0, empty build log
 #
 # and the dict the code would have built invents `b`, which is the round-10 bug
 # reached by a second road. `if` and `return` are each individually emittable,
@@ -23,4 +23,4 @@
 import _r1_mod
 print of (keys of _r1_mod)
 print of _r1_mod.a
-print of _r1_mod.b
+print of (has_key of [_r1_mod, "b"])

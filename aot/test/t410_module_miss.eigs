@@ -1,0 +1,14 @@
+import _t100mod
+try:
+    print of _t100mod.qv
+catch e:
+    print of e.kind
+    print of e.message
+try:
+    print of _t100mod["_hidden"]
+catch e:
+    print of e.kind
+    print of e.message
+_t100mod.present is null
+print of _t100mod.present
+print of (has_key of [_t100mod, "present"])

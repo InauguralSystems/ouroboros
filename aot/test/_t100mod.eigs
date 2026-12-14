@@ -6,7 +6,7 @@ a is 1
 # refuse tier (test/refuse/for_body_fresh_binding.eigs). What stays accepted:
 # a `for` body that RE-ASSIGNS an already-bound top-level name (the dict is
 # the same either way) and one that writes its own BINDER (loop-scoped on
-# every road: `keys of M` has no `qv`, and `M.qv` is null).
+# every road: `keys of M` has no `qv`).
 floop is 4
 for qv in range of 2:
     floop is floop + 1

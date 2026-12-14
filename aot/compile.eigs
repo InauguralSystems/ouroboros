@@ -3805,7 +3805,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local me is "__modenv_" + (cn of node[1])
         local mh is "__modcached_" + (cn of node[1])
         local mk is "__modkey_" + (cn of node[1])
-        return ind + "{ char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n"
+        return ind + "{ char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\", \"" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n"
     if t == "_module_pause":
         return ind + "}\n"
     if t == "_module_resume":
