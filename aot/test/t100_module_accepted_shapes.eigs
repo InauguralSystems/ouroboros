@@ -18,5 +18,5 @@ print of _t100mod.a
 print of _t100mod.b
 print of _t100mod.u1
 print of _t100mod.floop
-print of _t100mod.qv
+print of (has_key of [_t100mod, "qv"])
 print of (_t100mod.g of null)

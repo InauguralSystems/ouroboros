@@ -931,8 +931,13 @@ static void aot_module_cache_key(const char *path, char key[AOT_MODULE_CACHE_KEY
     if (!realpath(path, key))
         snprintf(key, AOT_MODULE_CACHE_KEY_CAP, "%s", path);
 }
-static Env *aot_module_begin(Env *g, const char *hold_name) {
+static Env *aot_module_begin(Env *g, const char *hold_name, const char *name) {
     Env *e = env_new(g_builtin_env);
+#ifdef EIGS_MODULE_MEMBER_ERRORS
+    e->module_name = env_intern_name(name);
+#else
+    (void)name;
+#endif
     Value *holder = make_dict(0);
     eigs_module_ns_attach(holder, e);
     aot_set(g, hold_name, holder); /* hidden root, including failed initializers */
@@ -2898,6 +2903,22 @@ static void aot_buf_store_val(Value *target, EigsNum index, Value *val) {
  * emulator's single commonest expression, and the container it indexes is a
  * dict slot that outlives the expression. Borrowing it removes the last
  * refcount pair on that path. Result ownership is unchanged. */
+/* Only language reads raise. Keep the presence bit separate from the
+ * slot so a present null survives, including through a borrowed base. */
+static inline EigsSlot aot_member_slot(Value *target, const char *key, int *found) {
+    EigsSlot value = dict_get_slot(target, key, found);
+#ifdef EIGS_MODULE_MEMBER_ERRORS
+    if (!*found && target->module_ns) {
+        AotErrorSilence silence;
+        aot_error_silence_begin(&silence);
+        eigs_module_member_error(target, key, g_trace_current_line);
+        aot_error_silence_end(&silence);
+        aot_error_exit();
+    }
+#endif
+    return value;
+}
+
 static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, double d) {
     Value *result = NULL;
     int i;
@@ -3194,7 +3215,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         if (val_str_has_nul(idx)) rt_error(EK_VALUE, g_trace_current_line, "dict key contains NUL");
         else {
             int found;
-            EigsSlot v = dict_get_slot(target, idx->data.str, &found);
+            EigsSlot v = aot_member_slot(target, idx->data.str, &found);
             if (found) result = slot_to_value(v);
         }
     } else if (target->type == VAL_STR && val_is_number(idx)) {
@@ -3495,7 +3516,7 @@ static Value *aot_dot_get(Value *target, const char *key) {
     Value *result = NULL;
     if (target && target->type == VAL_DICT) {
         int found;
-        EigsSlot v = dict_get_slot(target, key, &found);
+        EigsSlot v = aot_member_slot(target, key, &found);
         if (found) result = slot_to_value(v);
     } else if (target) {
         rt_error(EK_TYPE, g_trace_current_line, "cannot access field '%s' on %s",
@@ -3548,7 +3569,7 @@ static inline int aot_ic_slot(Value *target, const char *key,
 typedef struct { EigsSlot slot; int found; } AotFieldRead;
 static __attribute__((noinline)) AotFieldRead aot_dot_ns_read(Value *target, const char *key) {
     AotFieldRead r;
-    r.slot = dict_get_slot(target, key, &r.found);
+    r.slot = aot_member_slot(target, key, &r.found);
     return r;
 }
 static inline AotFieldRead aot_dot_value_ic(Value *target, const char *key,
