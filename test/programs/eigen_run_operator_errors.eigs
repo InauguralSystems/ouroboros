@@ -17,3 +17,5 @@ print of ["return 1 / 0", division_by_zero]
 raises of ["return 1 % 0", "value"]
 raises of ["return \"x\" + 1", "type_mismatch"]
 raises of ["return 1 + \"x\"", "type_mismatch"]
+# Building the evaluator environment must work without a host slice helper.
+assert of [(eigen_run of "return substr") == null, "unexpected slice binding"]
