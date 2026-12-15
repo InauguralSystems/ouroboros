@@ -1,8 +1,8 @@
 # Self-contained dev/CI image for ouroboros.
 #
 # ouroboros is the self-hosting EigenScript compiler — written in EigenScript,
-# run against the runtime. This image builds EigenScript at a pinned tag and
-# puts it on PATH, so the tag below IS the version pin — bump EIGS_REF to move
+# run against the runtime. This image builds EigenScript at a pinned revision and
+# puts it on PATH, so bump EIGS_REF to move
 # the runtime under the compiler.
 #
 # The same image backs Codespaces AND CI (.github/workflows/tests.yml runs the
@@ -77,7 +77,7 @@ RUN apt-get update \
 # EigenScript#2906 checks hex magnitudes in the lexer and num (#2692).
 # EigenScript#2423 checks the required argument count before function entry.
 # EigenScript#2935 accepts the first default slot in bytecode descriptors.
-ARG EIGS_REF=a7daca0f1e6f445fb17ebd99459b4e7353eac2b9
+ARG EIGS_REF=b613c44619a42a5b531a0d3e524b4e4fa8ac3215
 RUN mkdir -p /opt/eigenscript-src && cd /opt/eigenscript-src && git init -q \
  && git remote add origin https://github.com/InauguralSystems/EigenScript.git \
  && git fetch -q --depth 1 origin "${EIGS_REF}" && git checkout -q FETCH_HEAD \

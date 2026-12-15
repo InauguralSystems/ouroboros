@@ -216,16 +216,10 @@ define uses_observer(ast) as:
 # `total` everywhere. Over-approximating is the safe direction -- a name in
 # the census keeps today's byte-exact bookkeeping unchanged.
 #
-# WHY IT IS SOUND (issue #126 comment 2, re-derived against the v0.43.0
-# runtime): a verdict is determined by a BOUNDED SUFFIX of a name's
-# assignments. ObserverSlot carries scalars plus three OBSERVER_WINDOW_N
-# rings; the six classifiers read none of its one cumulative field
-# (obs_age), which observer_slot_from_trajectory already SYNTHESISES when it
-# rebuilds a classifiable slot from bounded state. So a name no read can name
-# has no observable measurement at all, and declining to maintain its slot
-# changes nothing a program can print. Values stay byte-exact either way;
-# `g_traced` stays a SEPARATE gate, because per-assignment entropy IS
-# observable on the tape.
+# A name no observer read can select needs no trajectory. For selected
+# names keep the whole assignment stream, including the prefix that sets
+# the running best and the numeric history used by chaotic. Tape recording
+# has its own gate because assignments are observable on the tape.
 #
 # g_obs_all is the fallback: when the reachable set cannot be enumerated the
 # census answers "every name", which is exactly today's behaviour.

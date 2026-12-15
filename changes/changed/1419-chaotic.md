@@ -1,0 +1,2 @@
+- Both compilers recognize bare and named `chaotic` and use the runtime recurrence detector (EigenScript#1419).
+- Native undefined-variable errors distinguish main from imported scopes when both inherit builtins.
