@@ -1,5 +1,5 @@
-load_file of "data/t530/load_bcd.eigs"
+load_file of "data/t530/load_utf8.eigs"
 try:
-    from_bcd of 0x1A
+    utf8_encode of 0x110000
 catch err:
     print of "caught"

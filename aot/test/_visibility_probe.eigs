@@ -1,0 +1,5 @@
+define _private_length(s) as:
+    return len of s
+
+define public_length(s) as:
+    return _private_length of s

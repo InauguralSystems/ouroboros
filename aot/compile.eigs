@@ -13669,7 +13669,7 @@ define _lf_dirname(p) as:
 # stdlib step. At depth 0 that base is the VM's own, so the literal stands;
 # in a spliced child the literal is rewritten to the ABSOLUTE stdlib path
 # the child's chain answered (step 1 on both sides, t307: main-dir
-# lib/bcd.eigs shadowed the stdlib's and the child printed the shadow --
+# lib/utf8.eigs shadowed the stdlib's and the child printed the shadow --
 # both rc 0, the #147 class again). A path no step answers is left as a
 # runtime call ONLY at depth 0, where the baked g_script_dir is the same
 # base the VM would raise from; in a spliced child the runtime call would
