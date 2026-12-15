@@ -1,0 +1,1 @@
+- Check channel delivery before summing producer values in the native differential generator.
