@@ -802,10 +802,14 @@ def gen_spawn_join(r):
                   f"for p in range of {nprod}:",
                   f"    append of [ps, spawn of [prod, ch, {cnt}, p * 100]]",
                   "tot is 0", f"for i in range of {cnt * nprod}:"]
+        # Producers send only numbers. A list here is the delivery pair
+        # on runtimes with explicit channel status. Never sum a failed poll.
+        lines += ["    v is recv of ch", '    if type of v == "list":',
+                  '        assert of [v[0], "missing producer value"]',
+                  "        v is v[1]"]
         if nprod == 1:
-            lines += ["    v is recv of ch", "    print of v", "    tot is tot + v"]
-        else:
-            lines += ["    tot is tot + (recv of ch)"]
+            lines += ["    print of v"]
+        lines += ["    tot is tot + v"]
         lines += ["print of tot", "for p in ps:", "    print of (thread_join of p)"]
     return "\n".join(lines) + "\n"
 
