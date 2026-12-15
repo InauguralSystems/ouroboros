@@ -426,9 +426,8 @@ lever, cleanly isolated by the audit). Measured n=5: verbatim checksum
 
 ## Observer system (the founding feature)
 
-EigenScript observes every assignment — it tracks each variable's entropy/dH
-*trajectory* in a per-slot window, and bare predicates (`converged`, `stable`,
-`improving`, `oscillating`, `diverging`, `equilibrium`) read the last-observed
+EigenScript tracks selected bindings in per-slot windows. Bare predicates (`converged`, `stable`,
+`improving`, `oscillating`, `diverging`, `equilibrium`, `chaotic`) read the last-observed
 variable's slot. This is fundamentally at odds with the AOT's unboxing: a `double`
 in a register has no slot, so it can't be observed. The resolution: when a
 program uses observer predicates, numeric variables are **kept in the env**
@@ -441,7 +440,7 @@ int-typing switch off for observed programs — observation needs the slot, and 
 observer program is about the observer, not raw arithmetic speed.
 
 `t27_observer` (a diverging trajectory) and `t28_observer_conv` (converging) match
-the VM byte-for-byte. This is **slice 1** — the six bare predicates over observed
+the VM byte-for-byte. This is **slice 1** — the bare predicates over observed
 numeric assignments.
 
 `break` / `continue` are emitted (they map straight to C — the recognizers bail
@@ -464,7 +463,7 @@ not diverging` over a constant — whose condition never goes false — halts at
 `report of x` — the most-specific predicate of x's slot, as a string — is
 recognized (`aot_report` mirrors `CASE(REPORT_NAME)`: resolve the slot →
 `observer_slot_report`, else `"equilibrium"`). A program using `report` is marked
-observed even without a bare predicate (the VM observes every assignment, so x's
+observed even without a bare predicate (the query selects x, so x's
 trajectory must be tracked); `t32_report` matches the VM byte-for-byte.
 
 **Temporal interrogatives** read the trace tape, a *different* subsystem from the

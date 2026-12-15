@@ -345,7 +345,7 @@ def gen_observer_reads(r):
             lines.append(f"{n} is {n} + {_pint(r)}")
         else:
             lines.append(f"{n} is {n} * 0.5")
-    pred = r.choice(["converged", "stable", "improving", "oscillating", "diverging", "equilibrium"])
+    pred = r.choice(["converged", "stable", "improving", "oscillating", "diverging", "equilibrium", "chaotic"])
     lines += [f"print of (report of {n})", f"print of ({pred} of {n})"]
     if r.random() < 0.5:
         lines.append(f"print of (prev of {n})")

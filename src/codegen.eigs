@@ -11,11 +11,8 @@
 #   is_function              — 0 at module scope, 1 inside a function
 #   locals, local_names, next_slot — local-slot allocation (params + body locals)
 #
-# Slice 3 adds functions and locals: define, parameters, `return`, local
-# variables (slot-allocated), calls with EigenScript's `f of [a,b]` arg-spread
-# convention, and recursion. The `local` keyword and the observer opcodes are
-# still out of scope (the vendored front-end doesn't parse `local`; observers
-# are a later slice).
+# Function locals use slots. Observer predicates take their kind from
+# the frontend, in the same order as the VM's predicate dispatch.
 
 # --- opcodes (src/vm.h enum order) ---------------------------------------
 OP_CONST is 0
@@ -93,7 +90,7 @@ OP_DESTRUCTURE_UNPACK is 79
 # #262 Phase-3 slot model: re-observe a name binding AFTER its SET (the binding
 # now exists), so the per-binding Env slot — not the Value object — carries the
 # trajectory the predicates/report/interrogatives read. The C compiler emits
-# this after every name `is` assignment; on the slot-default runtime it is
+# this after each selected name assignment; on the slot-default runtime it is
 # load-bearing — without it a name is never observed (nums are now immediates).
 OP_OBSERVE_NAME_POST is 82
 # #106: `report of <ident>` and `<predicate> of <ident>` name the BINDING whose
@@ -473,11 +470,10 @@ define cg_load_name(c, name) as:
         cg_emit of [c, OP_GET_NAME]
         cg_emit_u16 of [c, cg_const of [c, name]]
 
-# Store TOS into `name` (value stays on the stack — all SET_* keep TOS). Each
-# `is` assignment is preceded by the matching OBSERVE op, which updates the
-# observer state (entropy / dH window) on the assigned value and sets it as the
-# last observer — the foundation the predicates read. (Slot-based locals use the
-# _LOCAL variants; name-based stores use OBSERVE_ASSIGN with the name index.)
+# Store TOS into `name` without popping it. This descriptor producer keeps
+# all observer writes. A slot samples before SET, but a name may have no
+# slot until SET creates one, so OBSERVE_NAME_POST samples it afterwards.
+# OBSERVE_ASSIGN alone only consumes the name index.
 #
 # Active lexical binders and existing slots take precedence. For a new
 # assignment, an outside binding determines the destination independently of

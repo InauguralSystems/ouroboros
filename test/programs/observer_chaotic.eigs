@@ -1,0 +1,12 @@
+define orbit(rate) as:
+    local x is 0.2
+    local i is 0
+    loop while i < 1000:
+        i is i + 1
+        x is rate * x * (1 - x)
+    print of chaotic
+    print of (chaotic of x)
+    print of (report of x)
+
+orbit of 3.83
+orbit of 3.9
