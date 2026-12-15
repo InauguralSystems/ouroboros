@@ -771,10 +771,17 @@ static inline Value *aot_slot_value(EigsSlot *sp) {
     return v;
 }
 
-/* Imported namespaces inherit only the pristine builtin layer. Send their
- * lookup misses through the same cold diagnostic as the bytecode VM. */
+/* Match vm_missing_module. Both roots inherit the builtins, but only
+ * main and its nested scopes reach the global environment first. */
 static void aot_missing_name(Env *env, const char *name) {
-    const char *module = (env && env->parent == g_builtin_env) ? aot_current_file : NULL;
+    const char *module = NULL;
+    for (Env *e = env; e; e = e->parent) {
+        if (e == g_global_env) break;
+        if (e == g_builtin_env) {
+            module = aot_current_file;
+            break;
+        }
+    }
     AotErrorSilence saved; aot_error_silence_begin(&saved);
     eigs_raise_missing_name(name, g_trace_current_line, module);
     aot_error_silence_end(&saved);
