@@ -3,8 +3,8 @@
 # <module>` and its length diverged and a program could reach private
 # helpers through the dict. Filtered at the dict build only (the rename
 # set still covers private names, which the public functions call).
-import visibility_probe
-print of (keys of visibility_probe)
-print of (len of (keys of visibility_probe))
-print of (visibility_probe.public_length of "abc")
-print of (has_key of [visibility_probe, "_private_length"])
+import _visibility_probe
+print of (keys of _visibility_probe)
+print of (len of (keys of _visibility_probe))
+print of (_visibility_probe.public_length of "abc")
+print of (has_key of [_visibility_probe, "_private_length"])
