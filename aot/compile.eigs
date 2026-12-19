@@ -2611,7 +2611,10 @@ define emit_num(node, nm, bt, raw) as:
         local tgt is unwrap of node[1]
         if (tgt[0] == "ident") and (g_tensor_buf[tgt[1]] == 1) and (g_cur_params[tgt[1]] != 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
             # (round 187, #203) raw tensor element, see aot_tensor_num_at.
-            return "aot_tensor_num_at(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", \"" + (c_escape of (G_CUR_FN[0])) + ": index read of " + (c_escape of tgt[1]) + "\")"
+            # Evaluate the target before even a side-effecting index.
+            local target_expr is read_cvar of tgt[1]
+            local index_expr is emit_num of [node[2], nm, bt, 0]
+            return "({ AotTensor _target = " + target_expr + "; aot_tensor_num_at(_target, " + index_expr + ", \"" + (c_escape of (G_CUR_FN[0])) + ": index read of " + (c_escape of tgt[1]) + "\"); })"
         # a buffer C var -> aot_buf_get; anything else (a boxed list local,
         # or a non-ident target like `store.offsets[ci]`, #86) -> boxed
         # index then extract the number.
@@ -3246,10 +3249,11 @@ define emit_tensor(node, nm, bt) as:
             elems is arg[1]
         else:
             elems is [arg]
-        if fnname == "matmul":
-            return "aot_treg(aot_tensor_matmul(" + (emit_tensor of [elems[0], nm, bt]) + ", " + (emit_tensor of [elems[1], nm, bt]) + "))"
-        if fnname == "add":
-            return "aot_treg(aot_tensor_add(" + (emit_tensor of [elems[0], nm, bt]) + ", " + (emit_tensor of [elems[1], nm, bt]) + "))"
+        if (fnname == "matmul") or (fnname == "add"):
+            # Either operand may raise while resolving a conditional local.
+            local lhs is emit_tensor of [elems[0], nm, bt]
+            local rhs is emit_tensor of [elems[1], nm, bt]
+            return "({ AotTensor _lhs = " + lhs + "; AotTensor _rhs = " + rhs + "; aot_treg(aot_tensor_" + fnname + "(_lhs, _rhs)); })"
         if fnname == "relu":
             # (round 126) relu takes ONE parameter, so a bare literal list
             # of any count but one is re-collected WHOLE into it (the
@@ -4979,6 +4983,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         tb is tb + ind + "    aot_try_pop(); aot_depth = _tdepth; g_has_error = 0; g_error_print_pending = 0;\n"
         if node[2] != null:
             tb is tb + ind + "    aot_set(" + (envc of node[2]) + ", \"" + node[2] + "\", aot_take_error_value());\n"
+            # A catch introduces a binding only in this handler. Shadow the
+            # outer bit for reads and writes, including nested catch bodies.
+            if g_cur_bound_bit[node[2]] == 1:
+                tb is tb + ind + "    int " + (cn of node[2]) + "_b = 1;\n"
         else:
             tb is tb + ind + "    { Value* _ev = aot_take_error_value(); val_decref(_ev); }\n"
         tb is tb + (emit_stmts of [node[3], ind + "    ", nm, bt, minits, gf])
