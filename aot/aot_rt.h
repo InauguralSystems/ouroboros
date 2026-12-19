@@ -667,15 +667,10 @@ static void aot_shutdown(Env *g) {
 }
 
 /* ---- variable access ----
- * Two tiers, mirroring the VM's two read opcodes:
- *   aot_get       — GET_LOCAL semantics: a miss is an UNSET slot -> null
- *                   (used for the per-call local env __eigs_l; a function
- *                   local read before its branch-conditional first assignment
- *                   answers null in the VM, never an error).
- *   aot_get_named — GET_NAME semantics: a miss RAISES "undefined variable"
- *                   (used for the global env __eigs_g; the VM raises there —
- *                   the old silent make_null let a program print `null` where
- *                   the VM stops, the #100 item-2 leak probe). */
+ * Generated local reads check per-call binding presence before accessing
+ * storage when a branch may have skipped the store. Internal loop snapshots
+ * can still use aot_get's null placeholder and save the bit separately.
+ * Global name reads use aot_get_named and raise on a miss. */
 /* ---- per-SITE inline cache for env NAME resolution (#130) -----------------
  * Every boxed read of a global or frame-local compiles to a name lookup: a
  * hash, a chain walk, and a strcmp per access. On DMG's dispatch that is two
@@ -2568,15 +2563,15 @@ static double aot_num_ck(Value *v) {
  * register-allocates, so the representation is preserved exactly and only the
  * lookup disappears.
  *
- * GET_LOCAL semantics are preserved: an unset local is slot_null(), and
- * slot_to_value turns that into a fresh null Value — the same answer aot_get
- * gave for a miss. Lowering is refused for any function carrying a boxed
+ * slot_null() initializes storage only. A separate per-call bit distinguishes
+ * a skipped binding from an explicit null before any user read (#420).
+ * Lowering is refused for any function carrying a boxed
  * module shadow, because #86's aot_get_sh dispatches on binding PRESENCE in
  * __eigs_l and a C variable has no presence to test. `when is x` reads
  * assign_counts, which a C local does not have — but a `when` qualifier parses
  * to an interrogate node, and env-locals only exist when the body has none
  * (g_traced == 0), so no lowered function can observe it. */
-static inline Value *aot_lv_get(EigsSlot *s) {      /* owned; miss -> null */
+static inline Value *aot_lv_get(EigsSlot *s) {      /* owned */
     return slot_to_value(*s);
 }
 static inline Value *aot_lv_getb(EigsSlot *s) {     /* borrowed, like env_get */

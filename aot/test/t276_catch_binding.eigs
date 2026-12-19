@@ -1,0 +1,12 @@
+# A handler can read its own binding when the outer store was skipped.
+define handle(flag) as:
+    if flag > 0:
+        err is "outer"
+    try:
+        throw of "caught"
+    catch err:
+        print of err
+    if flag > 0:
+        print of err
+    return report_value of flag
+print of (handle of 0)

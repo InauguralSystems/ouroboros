@@ -1,0 +1,10 @@
+# The target read raises before the index has any effect.
+define index_helper(n) as:
+    print of "index ran"
+    return n
+define read_tensor(flag) as:
+    shaped is buffer of [2, 2]
+    if flag > 0:
+        t is matmul of [shaped, shaped]
+    return t[index_helper of 0] * 2
+print of (read_tensor of 0)

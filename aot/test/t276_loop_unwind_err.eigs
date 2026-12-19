@@ -1,0 +1,12 @@
+# A caught exit from the loop must preserve the skipped outer binding.
+define after_loop(flag) as:
+    if flag > 0:
+        x is [0]
+    try:
+        for x in [[1]]:
+            x is [2]
+            throw of "stop"
+    catch err:
+        print of err
+    return x
+print of (after_loop of 0)

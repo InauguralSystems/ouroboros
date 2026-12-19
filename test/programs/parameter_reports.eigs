@@ -1,0 +1,10 @@
+# #419. Both reports precede any assignment in the function body.
+define g(w) as:
+    print of (report of w)
+    return report_value of w
+print of (g of 9)
+define with_default(n is 9) as:
+    return report_value of n
+print of (with_default of [])
+probe is (x) => report_value of x
+print of (probe of 9)

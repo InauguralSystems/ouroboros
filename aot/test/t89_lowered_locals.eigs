@@ -16,7 +16,7 @@
 #   aot_lv_getb     a BORROWED read, which is the call-argument path;
 #   teardown        on several distinct return paths, plus fallthrough;
 #   for-loop vars   which are lowered too;
-#   an UNSET local, which must read null (GET_LOCAL semantics), not raise.
+#   a branch-local read after a successful binding (see t89_unset_err for the miss).
 
 define takes(v) as:
     # a borrowed call-argument read of the caller's lowered local
@@ -47,7 +47,7 @@ define many_returns(k) as:
     return 0 - 1
 
 define unset_reads(k) as:
-    # `u` is only bound on one branch; the other path must read null
+    # The skipped path raises and runs separately so the loop stress still runs.
     if k > 0:
         u is "bound"
     return u
@@ -105,7 +105,6 @@ print of (many_returns of 1)
 print of (many_returns of 2)
 print of (many_returns of 7)
 print of (unset_reads of 1)
-print of (unset_reads of 0)
 print of (loopvar of 6)
 
 # hammer the reassignment path so a refcount error shows as a crash or a wrong
