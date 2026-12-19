@@ -475,19 +475,29 @@ define bound_bit_of(name, nmap) as:
         return 0
     return bound_bit_common of [name, nmap]
 
-# The READ-side predicate: MODULE bits only. A plain read of a never-assigned
-# FUNCTION local answers null on the VM (only `prev of` dies there), so the
-# function-scope bit guards `prev of` alone; a numeric read of such a local
-# stays the pre-existing 0-vs-null residual (ouroboros#196) rather than a
-# death the VM does not have (round-117 critic: p_m4 `return z` -> VM null).
+# Function locals with a possible skipped store use the same per-call
+# bit as prev. A live lexical loop binder supplies its own value.
+define needs_local_check(name) as:
+    if (g_cur_bound_bit[name] == 1) and (g_cur_active_for[name] != 1):
+        if (G_DBR_EMIT[0])[name] != 1:
+            return 1
+    return 0
+
+# Keep the guard at the read, inside any short-circuit expression. Check
+# before boxing, borrowing or dereferencing the backing storage (#420).
+define checked_local(name, expr) as:
+    if (needs_local_check of name) == 1:
+        return "({ if (!" + (cn of name) + "_b) aot_undefined_name(\"" + (c_escape of name) + "\"); " + expr + "; })"
+    return expr
+
 define bound_bit_read_of(name, nmap) as:
     if g_cur_fresh_for[name] == 1:
         if g_cur_active_for[name] == 1:
             return 0
         return 1
-    if g_bound_bit[name] != 1:
-        return 0
-    return bound_bit_common of [name, nmap]
+    if g_cur_bound_bit[name] == 1:
+        return needs_local_check of name
+    return bound_bit_of of [name, nmap]
 
 define bound_bit_common(name, nmap) as:
     if nmap[name] != 1:
@@ -842,9 +852,8 @@ g_genp is {}
 # g_envloc[name] == 1 routes that name's env traffic to __eigs_l; everything
 # else stays on __eigs_g. Module-bound names (any gnm/gbt key) are deliberately
 # NOT env-local: a plain function-body assign to one is the VM's outward
-# mutation of the module binding. Read tiers mirror the VM's opcodes:
-# __eigs_l reads are GET_LOCAL (miss -> null, an unset slot); __eigs_g reads
-# are GET_NAME (miss -> 'undefined variable', loud).
+# mutation of the module binding. A skipped branch leaves no binding:
+# the frame bit guards local reads, and global lookups raise on a miss.
 g_envloc is {}
 g_envactive is 0
 # #132: when set, the function's env-locals are lowered to C EigsSlot variables
@@ -878,6 +887,8 @@ define observed_env(name) as:
         return "__eigs_l"
     return "__eigs_g"
 define env_read(name) as:
+    return checked_local of [name, (env_read_storage of name)]
+define env_read_storage(name) as:
     if g_cur_for_slot[name] != null:
         return "aot_lv_get(&" + g_cur_for_slot[name] + ")"
     if (module_public of name) == 1:
@@ -904,6 +915,8 @@ define ic_cache(tag) as:
     G_IC_N[0] is (G_IC_N[0]) + 1
     return ["static AotNameIC __n" + hn + " = {0}; ", "&__n" + hn]
 define env_read_num(name, site) as:
+    return checked_local of [name, (env_read_num_storage of [name, site])]
+define env_read_num_storage(name, site) as:
     if g_cur_for_slot[name] != null:
         return "aot_lv_num(&" + g_cur_for_slot[name] + ", " + site + ")"
     if (module_public of name) == 1:
@@ -939,6 +952,8 @@ define env_write_num(name, dexpr) as:
     return "{ " + hp[0] + "aot_set_num_ic(" + (envc of name) + ", \"" + name + "\", " + hp[1] + ", " + dexpr + "); }"
 
 define env_readb(name) as:
+    return checked_local of [name, (env_readb_storage of name)]
+define env_readb_storage(name) as:
     if g_cur_for_slot[name] != null:
         return "aot_lv_getb(&" + g_cur_for_slot[name] + ")"
     if (module_public of name) == 1:
@@ -2817,15 +2832,15 @@ define emit_val(node, nm, bt) as:
         # Value-typed C names are NOT in the env: a buffer/dict local or param
         # is a C Value* — hand out a new ref (emit_val's result is owned); a
         # tensor is an AotTensor, serialized like the return path. The env
-        # read below would silently produce null for these.
+        # They have no backing env entry.
         if bt[node[1]] == 1:
-            return "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"
+            return checked_local of [node[1], "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"]
         if g_dict[node[1]] == 1:
-            return "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"
+            return checked_local of [node[1], "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"]
         if g_genp[node[1]] == 1:
             return "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"
         if g_tensor[node[1]] == 1:
-            return "aot_tensor_to_value(" + (cn of node[1]) + ")"
+            return checked_local of [node[1], "aot_tensor_to_value(" + (cn of node[1]) + ")"]
         if g_funcs[node[1]] != null:
             # (#86) a user function used as a VALUE (e.g. a sort_by key):
             # box it as a builtin via a generated Value*->Value* wrapper.
@@ -3259,6 +3274,8 @@ define borrowable_cvar(node, nm, bt) as:
     if n[0] == "ident":
         if (g_cur_fresh_for[n[1]] == 1) and (g_cur_active_for[n[1]] != 1):
             return ""
+        if (needs_local_check of n[1]) == 1:
+            return ""
         if g_cur_for_slot[n[1]] != null:
             return ""
     if n[0] == "index":
@@ -3646,6 +3663,9 @@ define lowered_slot_expr(node, nm, bt) as:
         return ""
     if g_cur_for_slot[name] != null:
         return g_cur_for_slot[name]
+    # Raw slot consumers bypass env_read and assume a non-raising RHS.
+    if (needs_local_check of name) == 1:
+        return ""
     if (g_lowerloc != 1) or (g_envloc[name] != 1) or (g_boxshadow[name] == 1):
         return ""
     if (nm[name] == 1) or (bt[name] == 1) or (g_dict[name] == 1) or (g_genp[name] == 1) or (g_tensor[name] == 1) or (g_funcs[name] != null):
@@ -4505,7 +4525,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         else:
             itexpr is emit_val of [fiter, nm, bt]
         local fo is ind + "{ Value* " + itv + " = " + itexpr + ";\n"
-        if g_cur_fresh_for[fvar] == 1:
+        if g_cur_bound_bit[fvar] == 1:
             fo is fo + ind + "  int _fsvb_" + (cn of fvar) + " = " + (cn of fvar) + "_b;\n"
         local cell_hold is ""
         local suffix is node[(len of node) - 1]
@@ -4559,8 +4579,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         elif fsv_kind == "lv":
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_lv_get(&" + (lv of fvar) + ");\n"
         elif fsv_kind == "env":
-            # A syntactically allocated local can still be null when its
-            # earlier conditional assignment did not execute.
+            # Snapshot storage without a user read. The saved bit below
+            # distinguishes an absent binding from a stored null.
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_get(" + (envc of fvar) + ", \"" + fvar + "\");\n"
         # Register only newly owned boxed storage/snapshots. Numeric loops
         # retain their existing zero-allocation path. A caught exit restores
@@ -4784,7 +4804,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if lsc_seeded == 1:
             nm[fvar] is lsc_nm_prev
         fo is fo + ind + "  }\n"
-        if g_cur_fresh_for[fvar] == 1:
+        if g_cur_bound_bit[fvar] == 1:
             fo is fo + ind + "  " + (cn of fvar) + "_b = _fsvb_" + (cn of fvar) + ";\n"
         # Runtime96 restores pre-existing binders with SET_LOCAL_INTERNAL.
         # Storage is restored, but this bookkeeping write is not user-visible
@@ -6700,7 +6720,7 @@ define return_node_is_num(rnode, rba, fbt, fgen, fdict, ftt, seen) as:
         local rhss is rba[re[1]]
         if (rhss != null) and (g_cur_ret_body != null):
             # (round 161, #196) a local read before it is definitely
-            # assigned is a boxed slot (null when unassigned), so the
+            # assigned stays boxed for its checked read, so the
             # return is boxed too -- the emitter's view, kept in lockstep.
             if (def_before_reads_c of [g_cur_ret_body, re[1], G_DBR_RET[0]]) == 0:
                 return 0
@@ -8906,13 +8926,10 @@ define emit_args(node, fname, nm, bt) as:
             # buffer-returning call (e.g. `seed_blinker of W`) -> emit the call.
             local be is unwrap of elems[k]
             if be[0] == "ident":
-                # a buffer C var by name; a generic param holding a buffer at
-                # runtime is ALSO a C Value* (not in the env — the env read
-                # would silently fetch null); a boxed Value that holds a buffer
-                # at runtime (e.g. an env-stored list element) is read from the
-                # env.
+                # Buffer and generic parameters are C pointers. Other
+                # boxed values are borrowed from their frame storage.
                 if (bt[be[1]] == 1) or (g_genp[be[1]] == 1):
-                    s is s + (cn of be[1])
+                    s is s + (checked_local of [be[1], (cn of be[1])])
                 else:
                     s is s + (env_readb of be[1])
             elif be[0] == "call":
@@ -8938,14 +8955,13 @@ define emit_args(node, fname, nm, bt) as:
             local te is unwrap of elems[k]
             if te[0] == "ident":
                 # a buffer/dict/generic param or buffer C global is a Value* by
-                # name (NOT in the env — the env read would silently fetch
-                # null); otherwise read the env BORROWED.
+                # name. Other boxed arguments borrow from storage.
                 if g_tensor[te[1]] == 1:
                     # Tensor locals live in native storage. A boxed parameter
                     # borrows a materialized value for the statement.
-                    s is s + "aot_tmp(aot_tensor_to_value(" + (cn of te[1]) + "))"
+                    s is s + (checked_local of [te[1], "aot_tmp(aot_tensor_to_value(" + (cn of te[1]) + "))"])
                 elif (bt[te[1]] == 1) or (g_dict[te[1]] == 1) or (g_genp[te[1]] == 1):
-                    s is s + (cn of te[1])
+                    s is s + (checked_local of [te[1], (cn of te[1])])
                 elif (nm[te[1]] == 1) and ((obs_name of te[1]) == 0):
                     # A NUMERIC C variable is not in the env either -- the same
                     # hazard the line above names for buffers, one type over.
@@ -8979,7 +8995,7 @@ define emit_args(node, fname, nm, bt) as:
                     # `null` became boxed evidence: the two call sites disagree
                     # about the C type and the boxed one wins. Owned-and-leaked
                     # like the non-ident fallback below -- one-shot process.
-                    s is s + "make_float(" + (cn of te[1]) + ")"
+                    s is s + "make_float(" + (emit_num of [te, nm, bt, 0]) + ")"
                 elif g_func_names[te[1]] == 1:
                     # (round 99) a compiled function's NAME is not an env
                     # binding either -- the fifth "not in the env" regime,
@@ -9430,11 +9446,9 @@ define aot_is_builtin_name(name) as:
     return r
 
 # (round 161, #196) DEFINITE ASSIGNMENT for a function local: is every read
-# of `name` preceded, on every path, by an assignment? A never-assigned
-# local reads as null on the VM (only the consuming op decides -- `z + 1`
-# dies "cannot apply '+' to null and num", `return z` yields null); a C
-# double reads as 0. A local that fails this stays a boxed slot, whose
-# unassigned read IS null. Straight-line: an assignment turns the state on;
+# of `name` preceded, on every path, by an assignment? If not, check
+# the per-call bit before reading. A skipped binding raises even when
+# its storage contains null or zero. Straight-line assignment sets the bit.
 # `if`: on after the statement only if on in BOTH arms (a missing else arm
 # never assigns); loops: the body is walked from the pre-loop state and its
 # assignments do not count after the loop (it may run zero times); a `for`
@@ -9898,7 +9912,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # "plainly bound" -- but function scope has no order guard, so a plain
     # `local r is 3` AFTER a `prev of r` left the read unbound (t226: the VM
     # dies, the exempted local answered). The bit costs one int and one
-    # store per binding site and only `prev of` checks it.
+    # store per binding site. Plain reads need it too after EigenScript#3040.
     g_cur_bound_bit is {}
     g_cur_shadowbit is {}
     local _sbp is {}
@@ -10078,18 +10092,11 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_tensor_buf is infer_tensor_buf of [body, fbt]
     local lnm is infer_numeric_seeded of [body, fbt, fnm]
     local lnk is keys of lnm
-    G_DBR_EMIT[0] is def_before_reads_all of [body, lnk]
+    G_DBR_EMIT[0] is def_before_reads_all of [body, (keys of g_cur_bound_bit)]
     for k in range of (len of lnk):
-        # (round 161, #196) a numeric local read before it is definitely
-        # assigned stays a boxed slot (an unassigned slot reads null, as on
-        # the VM; a C double would read 0). Parameters are assigned by the
-        # call and are not in this test.
-        # An INTERROGATED local (`prev of z`, `what is z`) keeps its C double
-        # and per-call boundness bit: that bit is what makes `prev of` on an
-        # unassigned local die "undefined variable" as on the VM (t221, t222,
-        # t226, t227 went red when the first cut demoted them -- a boxed slot
-        # answers prev from the tape, across calls). The plain-read-is-0
-        # residual stays for that intersection only; #196 records it.
+        # Keep the #196 boxed fallback in sync with return classification.
+        # Interrogated numerics keep their double and per-call bit for prev.
+        # Plain reads check that same bit before accessing either storage.
         if (lnm[lnk[k]] == 1) and (fnm[lnk[k]] != 1) and (g_cur_interrogated[lnk[k]] != 1) and ((def_before_reads_c of [body, lnk[k], G_DBR_EMIT[0]]) == 0):
             lnm[lnk[k]] is 0
         if (lnm[lnk[k]] == 1) and (fbt[lnk[k]] != 1) and (g_tensor[lnk[k]] != 1):

@@ -143,7 +143,7 @@ USES_HISTORY is [0]
 # of name_in_enclosing) so a write to an enclosing function's name routes to
 # SET_NAME (outward mutation) instead of allocating a fresh local.
 define cg_new(is_function) as:
-    return {"code": [], "consts": [], "const_idx": {}, "functions": [], "loops": [], "is_function": is_function, "locals": {}, "local_names": [], "next_slot": 0, "name_bound": {}, "param_count": 0, "enclosing": null, "lexical": {}, "lexical_depth": 0}
+    return {"code": [], "consts": [], "const_idx": {}, "functions": [], "loops": [], "is_function": is_function, "locals": {}, "branch_depth": 0, "param_reads": {}, "local_names": [], "next_slot": 0, "name_bound": {}, "param_count": 0, "enclosing": null, "lexical": {}, "lexical_depth": 0}
 
 define cg_loop_top(c) as:
     return c.loops[(len of c.loops) - 1]
@@ -497,6 +497,10 @@ define cg_store_name(c, name, local_only) as:
         else:
             local in_outer is cg_name_in_enclosing of [c, name]
             local outside is (in_outer == 1) or (has_key of [MODULE_NAMES, name]) or ((cg_is_builtin of name) == 1)
+            # A reserved slot would turn a skipped first store into null.
+            # Keep the name route for subsequent stores too (EigenScript#3040).
+            if c.branch_depth > 0:
+                c.name_bound[name] is 1
             if (not outside) and (not (has_key of [c.name_bound, name])):
                 local nslot is cg_add_local of [c, name]
                 cg_emit of [c, OP_OBSERVE_ASSIGN_LOCAL]
@@ -530,6 +534,33 @@ define cg_store_name(c, name, local_only) as:
         cg_emit_u16 of [c, midx]
         cg_emit of [c, OP_OBSERVE_NAME_POST]
         cg_emit_u16 of [c, midx]
+
+# Descriptor reads require recorded history even when compiled code can
+# classify an unused parameter (#419). Sample each queried parameter once
+# on entry, without SET (which would advance its assignment ordinal).
+# Insert after each default's skip target so earlier parameters are
+# observable in later defaults and an omitted argument samples its value.
+define cg_param_samples(c, offsets) as:
+    if (len of (keys of c.param_reads)) == 0:
+        return null
+    local body_code is c.code
+    c.code is []
+    local cursor is 0
+    for slot in range of c.param_count:
+        if offsets[slot] > cursor:
+            loop while cursor < offsets[slot]:
+                append of [c.code, body_code[cursor]]
+                cursor is cursor + 1
+        if has_key of [c.param_reads, c.local_names[slot]]:
+            cg_emit of [c, OP_GET_LOCAL]
+            cg_emit_u16 of [c, slot]
+            cg_emit of [c, OP_OBSERVE_ASSIGN_LOCAL]
+            cg_emit_u16 of [c, slot]
+            cg_emit of [c, OP_POP]
+    loop while cursor < (len of body_code):
+        append of [c.code, body_code[cursor]]
+        cursor is cursor + 1
+    return null
 
 # --- node codegen: leaves exactly one value on the stack ------------------
 define cg_node(c, node) as:
@@ -609,6 +640,10 @@ define cg_node(c, node) as:
         local callee is node[1]
         if callee[0] == "_line":
             callee is callee[2]
+        if (arg[0] == "ident") and (has_key of [c.locals, arg[1]]):
+            if c.locals[arg[1]] < c.param_count:
+                if (callee[0] == "predicate") or ((callee[0] == "ident") and ((callee[1] == "report") or (callee[1] == "report_value") or (callee[1] == "trajectory"))):
+                    c.param_reads[arg[1]] is 1
         if (callee[0] == "predicate") and (arg[0] == "ident"):
             if (c.is_function == 1) and (has_key of [c.locals, arg[1]]):
                 cg_emit of [c, OP_PREDICATE_SLOT]
@@ -619,11 +654,7 @@ define cg_node(c, node) as:
                 cg_emit_u16 of [c, callee[1]]
                 cg_emit_u16 of [c, cg_const of [c, arg[1]]]
             return null
-        # No shadow check, deliberately: compile_ast emits OP_REPORT_NAME for
-        # `report of <ident>` even when the program defines its own `report`
-        # (measured: `define report(v)` + `report of x` prints the verdict,
-        # `report of 5` prints the user's value -- EigenScript#1102). Mirror
-        # the VM; the wart is filed upstream, not papered over here.
+        # Both report forms are reserved and resolve their operand by binding.
         if (callee[0] == "ident") and (callee[1] == "report") and (arg[0] == "ident"):
             if (c.is_function == 1) and (has_key of [c.locals, arg[1]]):
                 cg_emit of [c, OP_REPORT_SLOT]
@@ -851,12 +882,15 @@ define cg_node(c, node) as:
         if c.is_function == 1:
             cg_lambda_capture_check of [c, lparams, node[2]]
         local lc is cg_new of 1
+        local loffsets is []
         for i in range of (len of lparams):
+            append of [loffsets, 0]
             cg_add_local of [lc, lparams[i]]
         lc.param_count is len of lparams
         lc.enclosing is c
         cg_node of [lc, node[2]]
         cg_emit of [lc, OP_RETURN]
+        cg_param_samples of [lc, loffsets]
         local ldesc is [lc.code, lc.consts, lc.functions, len of lparams, "<lambda>", lc.local_names]
         local lidx is len of c.functions
         append of [c.functions, ldesc]
@@ -868,10 +902,12 @@ define cg_node(c, node) as:
     if t == "if":
         cg_node of [c, node[1]]
         local jf is cg_emit_jump of [c, OP_JUMP_IF_FALSE]
+        c.branch_depth is c.branch_depth + 1
         cg_block_value of [c, node[2]]
         local je is cg_emit_jump of [c, OP_JUMP]
         cg_patch_jump of [c, jf]
         cg_block_value of [c, node[3]]
+        c.branch_depth is c.branch_depth - 1
         cg_patch_jump of [c, je]
         return null
     if t == "match":
@@ -1050,7 +1086,9 @@ define cg_func(c, node) as:
     # resolve_local-before-escape-checks ordering.
     for i in range of (len of body):
         cg_scan_name_bound of [body[i], fc.name_bound, 0]
+    local offsets is []
     for i in range of (len of params):
+        append of [offsets, 0]
         cg_add_local of [fc, params[i]]               # params -> slots 0..P-1
     fc.param_count is len of params
     fc.enclosing is c                                 # lexical chain for in_outer
@@ -1077,6 +1115,7 @@ define cg_func(c, node) as:
                 cg_emit_u16 of [fc, i]
                 cg_emit of [fc, OP_POP]
                 cg_patch_jump of [fc, dhole]
+                offsets[i] is len of fc.code
     cg_block_discard of [fc, body]                    # body statements discarded
     # Underfed-call slot guarantee: the pinned VM pre-allocates env slots
     # (env_reserve_slots) only when local_count > param_count. Since the
@@ -1091,6 +1130,7 @@ define cg_func(c, node) as:
     if (first_default < (len of params)) and (fc.next_slot == (len of params)):
         cg_add_local of [fc, "__defaults_pad"]
     cg_emit of [fc, OP_RETURN_NULL]                   # fall-through return
+    cg_param_samples of [fc, offsets]
     local desc is [fc.code, fc.consts, fc.functions, len of params, fname, fc.local_names]
     if first_default < (len of params):
         append of [desc, first_default]

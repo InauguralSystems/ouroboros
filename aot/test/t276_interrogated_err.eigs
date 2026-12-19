@@ -1,0 +1,9 @@
+# A prior call's history cannot make this frame's numeric local readable.
+define probe(q) as:
+    if q > 0:
+        z is 7
+    if q > 1:
+        return prev of z
+    return z
+print of (probe of 1)
+print of (probe of 0)

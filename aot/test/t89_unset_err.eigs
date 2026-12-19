@@ -1,0 +1,7 @@
+# #420. A stored null is a value. A skipped store is not.
+define read_local(flag) as:
+    if flag > 0:
+        u is null
+    return u
+print of (read_local of 1)
+print of (read_local of 0)
