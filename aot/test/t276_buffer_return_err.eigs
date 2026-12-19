@@ -1,0 +1,7 @@
+# The buffer return transfers ownership directly. Check the binding first.
+define make_buf(q) as:
+    if q > 0:
+        b is buffer of 2
+    return b
+print of (len of (make_buf of 1))
+print of (len of (make_buf of 0))

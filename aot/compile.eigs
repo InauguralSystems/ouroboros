@@ -490,6 +490,11 @@ define checked_local(name, expr) as:
         return "({ if (!" + (cn of name) + "_b) aot_undefined_name(\"" + (c_escape of name) + "\"); " + expr + "; })"
     return expr
 
+# A direct C operand may transfer ownership (notably a local buffer
+# return). Check it without taking a reference or materializing a box.
+define read_cvar(name) as:
+    return checked_local of [name, (cn of name)]
+
 define bound_bit_read_of(name, nmap) as:
     if g_cur_fresh_for[name] == 1:
         if g_cur_active_for[name] == 1:
@@ -1483,7 +1488,7 @@ define emit_int(node) as:
         return "(-(" + (emit_int of n[2]) + "))"
     if t == "call":
         local a is unwrap of n[2]
-        return "((long)aot_buf_len(" + (cn of a[1]) + "))"
+        return "((long)aot_buf_len(" + (read_cvar of a[1]) + "))"
     local op is n[1]
     if op == "%":
         # (round 72) raw C `%` is UB on a zero divisor -- gcc -O3 compiled
@@ -2592,7 +2597,7 @@ define emit_num(node, nm, bt, raw) as:
         local tgt is unwrap of node[1]
         if (tgt[0] == "ident") and (g_tensor_buf[tgt[1]] == 1) and (g_cur_params[tgt[1]] != 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
             # (round 187, #203) raw tensor element, see aot_tensor_num_at.
-            return "aot_tensor_num_at(" + (cn of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", \"" + (c_escape of (G_CUR_FN[0])) + ": index read of " + (c_escape of tgt[1]) + "\")"
+            return "aot_tensor_num_at(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", \"" + (c_escape of (G_CUR_FN[0])) + ": index read of " + (c_escape of tgt[1]) + "\")"
         # a buffer C var -> aot_buf_get; anything else (a boxed list local,
         # or a non-ident target like `store.offsets[ci]`, #86) -> boxed
         # index then extract the number.
@@ -2612,11 +2617,11 @@ define emit_num(node, nm, bt, raw) as:
             return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_val of [node[2], nm, bt]), (has_call_node of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
         if (is_int_expr of node[2]) == 1:
             if (has_call_node of node[2]) == 1:
-                return seq_buftgt_i of ["aot_buf_get_i", (cn of tgt[1]), (emit_int of node[2]), ""]
-            return "aot_buf_get_i(" + (cn of tgt[1]) + ", " + (emit_int of node[2]) + ")"
+                return seq_buftgt_i of ["aot_buf_get_i", (read_cvar of tgt[1]), (emit_int of node[2]), ""]
+            return "aot_buf_get_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ")"
         if (has_call_node of node[2]) == 1:
-            return seq_buftgt of ["aot_buf_get", (cn of tgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]
-        return "aot_buf_get(" + (cn of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
+            return seq_buftgt of ["aot_buf_get", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]
+        return "aot_buf_get(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
     if t == "interrogate":
         # (round 194, #139) an interrogative in a NUMERIC context (dynamics:
         # `x is x * 0.9 + (prev of x) * 0.1`). Its value is polymorphic (a
@@ -2859,8 +2864,8 @@ define emit_val(node, nm, bt) as:
         local itgt is unwrap of node[1]
         if (itgt[0] == "ident") and (bt[itgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
             if (has_call_node of node[2]) == 1:
-                return "make_float(" + (seq_buftgt of ["aot_buf_get", (cn of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
-            return "make_float(aot_buf_get(" + (cn of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
+                return "make_float(" + (seq_buftgt of ["aot_buf_get", (read_cvar of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
+            return "make_float(aot_buf_get(" + (read_cvar of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
         if (num_store_ok of [node[2], nm, bt]) == 1:
             local bib is emit_val_borrow of [node[1], nm, bt, node[2]]
             if bib != "":
@@ -3207,14 +3212,14 @@ define emit_tensor(node, nm, bt) as:
         # bare C name was emitted whatever the storage class and gcc's
         # type error leaked, or a dead `double` decl was picked up.
         if g_tensor[n[1]] == 1:
-            return cn of n[1]
+            return read_cvar of n[1]
         # The frame takes the owned value produced by emit_val.
         return "aot_treg(" + (emit_val of [node, nm, bt]) + ")"
     if t == "dot":
         local tgt is unwrap of n[1]
         local dval is ""
         if (tgt[0] == "ident") and (g_dict[tgt[1]] == 1):
-            dval is cn of tgt[1]
+            dval is read_cvar of tgt[1]
         else:
             dval is emit_val of [n[1], nm, bt]
         return "aot_treg(aot_tensor_field(" + dval + ", \"" + (c_escape of n[2]) + "\"))"
@@ -4120,11 +4125,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     # (round 91) index before value, VM order (the boxed
                     # twins got this in round 88; this arm did not).
                     if ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
-                        return ind + (seq_buftgt_i of ["aot_buf_set_i", (cn of tgt[1]), (emit_int of node[2]), (emit_num of [node[3], nm, bt, 0])]) + "\n"
-                    return ind + "aot_buf_set_i(" + (cn of tgt[1]) + ", " + (emit_int of node[2]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
+                        return ind + (seq_buftgt_i of ["aot_buf_set_i", (read_cvar of tgt[1]), (emit_int of node[2]), (emit_num of [node[3], nm, bt, 0])]) + "\n"
+                    return ind + "aot_buf_set_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
                 if ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
-                    return ind + (seq_buftgt of ["aot_buf_set", (cn of tgt[1]), (emit_num of [node[2], nm, bt, 0]), (emit_num of [node[3], nm, bt, 0]), "double"]) + "\n"
-                return ind + "aot_buf_set(" + (cn of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
+                    return ind + (seq_buftgt of ["aot_buf_set", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), (emit_num of [node[3], nm, bt, 0]), "double"]) + "\n"
+                return ind + "aot_buf_set(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
         # general boxed index-assign (#86): list / dict / buffer target as a
         # Value* — aot_index_set mirrors OP_INDEX_SET and consumes/adopts.
         if (num_store_ok of [node[2], nm, bt]) == 1:
@@ -4329,18 +4334,28 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             os is os + ind + "    if (!(" + (emit_cond of [node[1], nm, bt]) + ")) break;\n"
             os is os + obody
             return os + ind + "}}\n"
-        local vinfo is vec_loop of [node, nm, bt]
-        if vinfo != null:
-            return emit_vectorized of [node, vinfo, ind, nm, bt, minits]
-        local mm is matmul_loop of [node, nm, bt]
-        if mm != null:
-            return emit_matmul of [mm, ind, nm, bt, minits]
-        local rm is rowmap_loop of [node, nm, bt]
-        if rm != null:
-            return emit_rowmap of [rm, ind, nm, bt, minits]
-        local ov is outvec_loop of [node, nm, bt]
-        if ov != null:
-            return emit_outvec of [ov, ind, nm, bt, 1, minits]
+        # Vector kernels hoist raw pointer reads before the first trip.
+        # Keep a potentially raising local read inside its scalar iteration.
+        local loop_reads is {}
+        da_idents of [node, loop_reads]
+        local checked_loop is 0
+        for read_name in (keys of loop_reads):
+            if (needs_local_check of read_name) == 1:
+                checked_loop is 1
+                break
+        if checked_loop == 0:
+            local vinfo is vec_loop of [node, nm, bt]
+            if vinfo != null:
+                return emit_vectorized of [node, vinfo, ind, nm, bt, minits]
+            local mm is matmul_loop of [node, nm, bt]
+            if mm != null:
+                return emit_matmul of [mm, ind, nm, bt, minits]
+            local rm is rowmap_loop of [node, nm, bt]
+            if rm != null:
+                return emit_rowmap of [rm, ind, nm, bt, minits]
+            local ov is outvec_loop of [node, nm, bt]
+            if ov != null:
+                return emit_outvec of [ov, ind, nm, bt, 1, minits]
         local lg is loop_gf of [node, minits]
         if g_loopexit_gate == 1:
             # (round 134, #190) the program reads __loop_exit__ /
@@ -4396,15 +4411,16 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local rexpr is unwrap of node[1]
         if rexpr[0] == "ident":
             if bt[rexpr[1]] == 1:
-                # A fresh local transfers its reference. Parameters borrow the
-                # caller's reference, and the module owns its buffer binding.
+                # Check binding before transferring a local's reference.
+                # Parameters borrow the caller's reference and the module
+                # owns its buffer binding.
                 local name is rexpr[1]
                 if (g_cur_params[name] == 1) or ((g_module_names[name] == 1) and (g_cur_localmarked[name] != 1)):
                     return emit_return of ["Value*", (emit_val of [rexpr, nm, bt]), ind, ""]
-                return emit_return of ["Value*", (cn of name), ind, ""]
+                return emit_return of ["Value*", (read_cvar of name), ind, ""]
             # Keep an owned result when the tensor frame exits.
             if g_tensor[rexpr[1]] == 1:
-                return emit_return of ["Value*", "aot_tensor_to_value(" + (cn of rexpr[1]) + ")", ind, ""]
+                return emit_return of ["Value*", "aot_tensor_to_value(" + (read_cvar of rexpr[1]) + ")", ind, ""]
         # numeric return -> a C double; anything else (list/str/dict/non-numeric)
         # is a boxed Value*. Coerce the emitted value to the function's declared
         # return type (g_ret_type) so the C is type-correct even when the body's
@@ -4520,7 +4536,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local itexpr is ""
         local fowned is 1
         if (fiu[0] == "ident") and (bt[fiu[1]] == 1):
-            itexpr is cn of fiu[1]
+            itexpr is read_cvar of fiu[1]
             fowned is 0
         else:
             itexpr is emit_val of [fiter, nm, bt]
