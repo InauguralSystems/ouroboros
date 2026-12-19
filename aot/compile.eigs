@@ -1952,6 +1952,14 @@ define uses_ident_skip_forbind(node, name) as:
     return 0
 
 define has_call_node(node) as:
+    return evaluation_hazard of [node, 0]
+
+# During emission a failed binding check is observable just like a call.
+# Keep module first-use analysis independent of function-local state.
+define needs_sequence(node) as:
+    return evaluation_hazard of [node, 1]
+
+define evaluation_hazard(node, check_reads) as:
     # Does this subtree contain any call? Used by the first-use SLIDE: a
     # top-level statement can invoke a function -- directly or through any
     # alias/table/chain -- only while executing a statement that performs a
@@ -1964,12 +1972,14 @@ define has_call_node(node) as:
         return 0
     if (node[0] == "call") or (node[0] == "listcomp"):
         return 1
+    if check_reads == 1 and node[0] == "ident":
+        return needs_local_check of node[1]
     for k in range of (len of node):
-        if (has_call_node of [node[k]]) == 1:
+        if (evaluation_hazard of [node[k], check_reads]) == 1:
             return 1
     return 0
 
-# Conditions made only from literal/name atoms and C comparisons cannot enter
+# Comparisons of literals and definitely bound C names cannot enter
 # the runtime and therefore cannot raise.  This is the overwhelmingly common
 # hot-loop shape; do not charge it a source-line store on every back-edge.
 # Everything else stays conservative (indexing, calls, arithmetic guards,
@@ -1977,7 +1987,9 @@ define has_call_node(node) as:
 define loop_condition_can_raise(node) as:
     local n is unwrap of node
     local t is n[0]
-    if (t == "num") or (t == "bool") or (t == "ident"):
+    if t == "ident":
+        return needs_local_check of n[1]
+    if (t == "num") or (t == "bool"):
         return 0
     if t == "unary":
         if n[1] == "not":
@@ -1994,7 +2006,7 @@ define loop_condition_can_raise(node) as:
             local la is (l[0] == "num") or (l[0] == "bool") or (l[0] == "ident")
             local ra is (r[0] == "num") or (r[0] == "bool") or (r[0] == "ident")
             if la and ra:
-                return 0
+                return needs_sequence of n
     return 1
 
 define collect_uses_scoped(node, acc) as:
@@ -2354,6 +2366,8 @@ define has_checked_num_read(node, nm, bt) as:
     if t == "_line":
         return has_checked_num_read of [n[2], nm, bt]
     if t == "ident":
+        if (needs_local_check of n[1]) == 1:
+            return 1
         if g_cur_for_slot[n[1]] != null:
             return 1
         if (module_public of n[1]) == 1:
@@ -2368,7 +2382,7 @@ define has_checked_num_read(node, nm, bt) as:
     if (t == "dot") or (t == "index"):
         return 1
     if t == "call":
-        # Calls were already sequenced by has_call_node; their checked result
+        # Calls were already sequenced by needs_sequence; their checked result
         # reads stay classified here so callers can use this predicate alone.
         return 1
     if t == "unary":
@@ -2613,13 +2627,13 @@ define emit_num(node, nm, bt, raw) as:
                 local nib is emit_val_borrow of [node[1], nm, bt, node[2]]
                 if nib != "":
                     return "aot_index_num_ib(" + nib + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
-                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_num of [node[2], nm, bt, 0]), (has_call_node of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
-            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_val of [node[2], nm, bt]), (has_call_node of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_num of [node[2], nm, bt, 0]), (needs_sequence of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_val of [node[2], nm, bt]), (needs_sequence of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
         if (is_int_expr of node[2]) == 1:
-            if (has_call_node of node[2]) == 1:
+            if (needs_sequence of node[2]) == 1:
                 return seq_buftgt_i of ["aot_buf_get_i", (read_cvar of tgt[1]), (emit_int of node[2]), ""]
             return "aot_buf_get_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ")"
-        if (has_call_node of node[2]) == 1:
+        if (needs_sequence of node[2]) == 1:
             return seq_buftgt of ["aot_buf_get", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]
         return "aot_buf_get(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
     if t == "interrogate":
@@ -2689,7 +2703,7 @@ define emit_val(node, nm, bt) as:
                 if (_vc[0] == "ident") and (_vc[1] == "dispatch") and (_va[0] == "list") and ((len of _va) == 2) and ((len of (_va[1])) == 3):
                     local _vt is unwrap of (_va[1])[0]
                     if (_vt[0] == "ident") and (g_shadow_tbl[(_vt[1])] == 1):
-                        return seq_call3 of ["aot_dispatch_sh_" + (cn of _vt[1]), [[(emit_val of [(_va[1])[0], nm, bt]), (has_call_node of (_va[1])[0])], [(emit_val of [(_va[1])[1], nm, bt]), (has_call_node of (_va[1])[1])], [(emit_val of [(_va[1])[2], nm, bt]), (has_call_node of (_va[1])[2])]], ["Value*", "Value*", "Value*"]]
+                        return seq_call3 of ["aot_dispatch_sh_" + (cn of _vt[1]), [[(emit_val of [(_va[1])[0], nm, bt]), (needs_sequence of (_va[1])[0])], [(emit_val of [(_va[1])[1], nm, bt]), (needs_sequence of (_va[1])[1])], [(emit_val of [(_va[1])[2], nm, bt]), (needs_sequence of (_va[1])[2])]], ["Value*", "Value*", "Value*"]]
     # #1637: a bool VALUE is one of the two immortal singletons; the C int
     # comes from the condition emitter wherever it has a native form (the
     # literal, a comparison of two doubles, `not`, a predicate verdict).
@@ -2863,15 +2877,15 @@ define emit_val(node, nm, bt) as:
         # aot_buf_get double instead (same VM index semantics, loud on error).
         local itgt is unwrap of node[1]
         if (itgt[0] == "ident") and (bt[itgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
-            if (has_call_node of node[2]) == 1:
+            if (needs_sequence of node[2]) == 1:
                 return "make_float(" + (seq_buftgt of ["aot_buf_get", (read_cvar of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
             return "make_float(aot_buf_get(" + (read_cvar of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
         if (num_store_ok of [node[2], nm, bt]) == 1:
             local bib is emit_val_borrow of [node[1], nm, bt, node[2]]
             if bib != "":
                 return "aot_index_get_ib(" + bib + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
-            return seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_num of [node[2], nm, bt, 0]), (has_call_node of node[2])]], ["Value*", "double"]]
-        return seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (has_call_node of node[1])], [(emit_val of [node[2], nm, bt]), (has_call_node of node[2])]], ["Value*", "Value*"]]
+            return seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_num of [node[2], nm, bt, 0]), (needs_sequence of node[2])]], ["Value*", "double"]]
+        return seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_val of [node[2], nm, bt]), (needs_sequence of node[2])]], ["Value*", "Value*"]]
     if t == "dot":
         # general dict field read (#86) -> owned Value. aot_dot_get consumes
         # the owned target and mirrors the VM's field-read semantics (null
@@ -3121,9 +3135,9 @@ define emit_val(node, nm, bt) as:
             local dtb is unwrap of (barg[1])[0]
             if (dtb[0] == "ident") and (g_shadow_tbl[(dtb[1])] == 1):
                 # (round 164) direct C call through the shadow table
-                return seq_call3 of ["aot_dispatch_sh_" + (cn of dtb[1]), [[(emit_val of [(barg[1])[0], nm, bt]), (has_call_node of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (has_call_node of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (has_call_node of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
+                return seq_call3 of ["aot_dispatch_sh_" + (cn of dtb[1]), [[(emit_val of [(barg[1])[0], nm, bt]), (needs_sequence of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (needs_sequence of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (needs_sequence of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
             if (is_num_expr of [(barg[1])[1], nm, bt]) == 1:
-                return seq_call3 of ["aot_dispatch", [[(emit_val of [(barg[1])[0], nm, bt]), (has_call_node of (barg[1])[0])], [(emit_num of [(barg[1])[1], nm, bt, 0]), (has_call_node of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (has_call_node of (barg[1])[2])]], ["Value*", "double", "Value*"]]
+                return seq_call3 of ["aot_dispatch", [[(emit_val of [(barg[1])[0], nm, bt]), (needs_sequence of (barg[1])[0])], [(emit_num of [(barg[1])[1], nm, bt, 0]), (needs_sequence of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (needs_sequence of (barg[1])[2])]], ["Value*", "double", "Value*"]]
         # (round 71) calling a name that is an UNBOXED C numeric: the env has
         # no binding (the value lives in a C double/long), so the helper's
         # env miss claimed "undefined function 'x'" -- a FALSE reason for a
@@ -3490,7 +3504,7 @@ define emit_cond_c(node, nm, bt) as:
     if n[0] == "binop":
         # Do not re-enter the slot reader on a child of a call-bearing
         # expression. The value emitter preserves operand order and short-circuiting.
-        if ((n[1] == "and") or (n[1] == "or")) and ((has_call_node of node) == 1):
+        if ((n[1] == "and") or (n[1] == "or")) and ((needs_sequence of node) == 1):
             return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
         if n[1] == "and":
             return "(" + (emit_cond_c of [n[2], nm, bt]) + " && " + (emit_cond_c of [n[3], nm, bt]) + ")"
@@ -3739,7 +3753,7 @@ define slot_scalar_rhs_safe(node, nm, bt) as:
     return 0
 
 define emit_slot_condition(node, nm, bt) as:
-    if (g_lowerloc != 1) or ((has_call_node of node) == 1):
+    if (g_lowerloc != 1) or ((needs_sequence of node) == 1):
         return ""
     local n is unwrap of node
     if n[0] != "binop":
@@ -4032,7 +4046,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # execute. A traced program's locals stay env-resident, and traced
             # boxed stores go through the terminal arm below.
             local si is unwrap of node[2]
-            if (si[0] == "index") and ((has_call_node of si) == 0):
+            if (si[0] == "index") and ((needs_sequence of si) == 0):
                 local st is lowered_slot_expr of [si[1], nm, bt]
                 if st != "":
                     local sumslots is slot_sum_operands of [si[2], nm, bt]
@@ -4124,10 +4138,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (is_int_expr of node[2]) == 1:
                     # (round 91) index before value, VM order (the boxed
                     # twins got this in round 88; this arm did not).
-                    if ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
+                    if ((needs_sequence of node[2]) == 1) or ((needs_sequence of node[3]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
                         return ind + (seq_buftgt_i of ["aot_buf_set_i", (read_cvar of tgt[1]), (emit_int of node[2]), (emit_num of [node[3], nm, bt, 0])]) + "\n"
                     return ind + "aot_buf_set_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
-                if ((has_call_node of node[2]) == 1) or ((has_call_node of node[3]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
+                if ((needs_sequence of node[2]) == 1) or ((needs_sequence of node[3]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
                     return ind + (seq_buftgt of ["aot_buf_set", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), (emit_num of [node[3], nm, bt, 0]), "double"]) + "\n"
                 return ind + "aot_buf_set(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
         # general boxed index-assign (#86): list / dict / buffer target as a
@@ -4223,7 +4237,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if (is_num_expr of [node[3], nm, bt]) == 1:
             local icn is ic_new of node[2]
             local scv is borrowable_cvar of [node[1], nm, bt]
-            if (scv != "") and ((has_call_node of node[3]) == 0):
+            if (scv != "") and ((needs_sequence of node[3]) == 0):
                 return ind + "{ " + icn[0] + "aot_dot_set_num_tb_ic(" + scv + ", \"" + (c_escape of node[2]) + "\", " + (emit_num of [node[3], nm, bt, 0]) + ", " + icn[1] + "); }\n"
             return ind + "{ " + icn[0] + "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; aot_dot_set_num_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (emit_num of [node[3], nm, bt, 0]) + ", " + icn[1] + ", " + (str of dae) + "); }\n"
         local icg is ic_new of node[2]
@@ -4541,8 +4555,6 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         else:
             itexpr is emit_val of [fiter, nm, bt]
         local fo is ind + "{ Value* " + itv + " = " + itexpr + ";\n"
-        if g_cur_bound_bit[fvar] == 1:
-            fo is fo + ind + "  int _fsvb_" + (cn of fvar) + " = " + (cn of fvar) + "_b;\n"
         local cell_hold is ""
         local suffix is node[(len of node) - 1]
         if (type of suffix) == "list" and (len of suffix) == 2 and suffix[0] == "_module_for_cell":
@@ -4581,8 +4593,6 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 bt[fvar] is 0
                 g_dict[fvar] is 0
                 g_tensor[fvar] is 0
-            if g_cur_bound_bit[fvar] == 1:
-                fo is fo + ind + "  int " + (cn of fvar) + "_b = 0;\n"
         if fsv_kind == "forslot":
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_lv_get(&" + g_cur_for_slot[fvar] + ");\n"
         elif fsv_kind == "num":
@@ -4595,7 +4605,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         elif fsv_kind == "lv":
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_lv_get(&" + (lv of fvar) + ");\n"
         elif fsv_kind == "env":
-            # Snapshot storage without a user read. The saved bit below
+            # Snapshot storage without a user read. The outer bit
             # distinguishes an absent binding from a stored null.
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_get(" + (envc of fvar) + ", \"" + fvar + "\");\n"
         # Register only newly owned boxed storage/snapshots. Numeric loops
@@ -4806,8 +4816,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # deliberately does not advance it, matching SET_LOCAL_INTERNAL.
         if (g_cur_ordinals[fvar] == 1) and ((g_cur_params[fvar] == 1) or (lscope == 0)):
             fo is fo + ind + "    " + (cn of fvar) + "__when += 1;\n"
-        if g_cur_fresh_for[fvar] == 1:
-            fo is fo + ind + "    " + (cn of fvar) + "_b = 1;\n"
+        # Body stores update the iteration's identity only. C scope
+        # preserves the outer bit on break, continue and longjmp alike.
+        if g_cur_bound_bit[fvar] == 1:
+            fo is fo + ind + "    int " + (cn of fvar) + "_b = 1;\n"
         local _fa_prev is g_cur_active_for[fvar]
         local _fbs_prev is (G_BOUND_SO_FAR[0])[fvar]
         g_cur_active_for[fvar] is 1
@@ -4820,8 +4832,6 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if lsc_seeded == 1:
             nm[fvar] is lsc_nm_prev
         fo is fo + ind + "  }\n"
-        if g_cur_bound_bit[fvar] == 1:
-            fo is fo + ind + "  " + (cn of fvar) + "_b = _fsvb_" + (cn of fvar) + ";\n"
         # Runtime96 restores pre-existing binders with SET_LOCAL_INTERNAL.
         # Storage is restored, but this bookkeeping write is not user-visible
         # assignment history; binder and body writes above remain traced.
@@ -8924,7 +8934,7 @@ define emit_args(node, fname, nm, bt) as:
     # argument's outward-rebinding call BEFORE a global read (VM 105, AOT
     # 1005) and two call arguments right-to-left (VM 12, AOT 21) -- the
     # round-88 setter defect, two sites over. When any argument contains
-    # a call and there are two or more arguments, each is hoisted into a
+    # a call or a checked local read, stage multiple arguments in a
     # typed temp in the VM's left-to-right push order inside a statement
     # expression (callers compose the prelude).
     local argl is []
@@ -9052,7 +9062,7 @@ define emit_args(node, fname, nm, bt) as:
     local hazard is 0
     if argc >= 2:
         for hk in range of argc:
-            if (has_call_node of [elems[hk]]) == 1:
+            if (needs_sequence of [elems[hk]]) == 1:
                 hazard is 1
     # (round 193) a callee with defaults takes the static argument count last.
     local argc_sfx is ""

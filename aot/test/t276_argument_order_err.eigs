@@ -1,0 +1,9 @@
+# Both operands can raise. The VM loads left_buf first.
+define combined(a, b) as:
+    return (len of a) + (len of b)
+define sizes(flag) as:
+    if flag > 0:
+        left_buf is buffer of 2
+        right_buf is buffer of 3
+    return combined of [left_buf, right_buf]
+print of (sizes of 0)
