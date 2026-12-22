@@ -487,7 +487,7 @@ define needs_local_check(name) as:
 # before boxing, borrowing or dereferencing the backing storage (#420).
 define checked_local(name, expr) as:
     if (needs_local_check of name) == 1:
-        return "({ if (!" + (cn of name) + "_b) aot_undefined_name(\"" + (c_escape of name) + "\"); " + expr + "; })"
+        return "({ if (!" + (cn of name) + "$b) aot_undefined_name(\"" + (c_escape of name) + "\"); " + expr + "; })"
     return expr
 
 # A direct C operand may transfer ownership (notably a local buffer
@@ -1477,8 +1477,8 @@ define emit_int(node) as:
         if (bound_bit_read_of of [n[1], g_int]) == 1:
             # (round 117) exact below 2^53; the bit check dies like the VM
             if g_cur_shadowbit[n[1]] == 1:
-                return "((long)(" + (cn of n[1]) + "__isloc ? " + (cn of n[1]) + "__loc : aot_bound_num(" + (cn of n[1]) + "_b, \"" + n[1] + "\", (double)" + (cn of n[1]) + ")))"
-            return "((long)aot_bound_num(" + (cn of n[1]) + "_b, \"" + n[1] + "\", (double)" + (cn of n[1]) + "))"
+                return "((long)(" + (cn of n[1]) + "$isloc ? " + (cn of n[1]) + "$loc : aot_bound_num(" + (cn of n[1]) + "$b, \"" + n[1] + "\", (double)" + (cn of n[1]) + ")))"
+            return "((long)aot_bound_num(" + (cn of n[1]) + "$b, \"" + n[1] + "\", (double)" + (cn of n[1]) + "))"
         return cn of n[1]
     if t == "unary":
         # (round 87) minus only -- this was the last emitter that did not
@@ -2542,10 +2542,10 @@ define emit_num(node, nm, bt, raw) as:
                 # (round 151, #197) inside a function that stored a call-local
                 # shadow of this name, the shadow wins.
                 if g_cur_shadowbit[node[1]] == 1:
-                    return "(" + (cn of node[1]) + "__isloc ? " + (cn of node[1]) + "__loc : aot_bound_num(" + (cn of node[1]) + "_b, \"" + node[1] + "\", (double)" + (cn of node[1]) + "))"
+                    return "(" + (cn of node[1]) + "$isloc ? " + (cn of node[1]) + "$loc : aot_bound_num(" + (cn of node[1]) + "$b, \"" + node[1] + "\", (double)" + (cn of node[1]) + "))"
                 if g_int[node[1]] == 1:
-                    return "aot_bound_num(" + (cn of node[1]) + "_b, \"" + node[1] + "\", (double)" + (cn of node[1]) + ")"
-                return "aot_bound_num(" + (cn of node[1]) + "_b, \"" + node[1] + "\", " + (cn of node[1]) + ")"
+                    return "aot_bound_num(" + (cn of node[1]) + "$b, \"" + node[1] + "\", (double)" + (cn of node[1]) + ")"
+                return "aot_bound_num(" + (cn of node[1]) + "$b, \"" + node[1] + "\", " + (cn of node[1]) + ")"
             if g_int[node[1]] == 1:
                 return "((double)" + (cn of node[1]) + ")"
             return cn of node[1]
@@ -2796,7 +2796,7 @@ define emit_val(node, nm, bt) as:
                 if g_cond_env[ie[1]] == 1:
                     return "(aot_env_bound(" + (envc of ie[1]) + ", \"" + ie[1] + "\") ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
                 if (g_cur_bound_bit[ie[1]] == 1) or ((bound_bit_of of [ie[1], nm]) == 1):
-                    return "(" + (cn of ie[1]) + "_b ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
+                    return "(" + (cn of ie[1]) + "$b ? aot_prev_val(\"" + ie[1] + "\") : aot_undefined_name(\"" + ie[1] + "\"))"
                 if (g_bound_bit[ie[1]] == 1) and (g_cur_localmarked[ie[1]] != 1) and (g_cur_params[ie[1]] != 1) and (g_cur_active_for[ie[1]] != 1):
                     # (round 117) observed regime: no C static, no bit -- the
                     # env holds the binding from its first executed store, so
@@ -2812,7 +2812,7 @@ define emit_val(node, nm, bt) as:
                 # call binding. A C parameter is not in the AOT Env, so read
                 # the per-activation mirror emitted by emit_function.
                 if (ik == 2) and (g_cur_ordinals[ie[1]] == 1):
-                    local count is (cn of ie[1]) + "__when"
+                    local count is (cn of ie[1]) + "$when"
                     if g_cur_params[ie[1]] == 1:
                         return "make_int(" + count + ")"
                     return "(" + count + " ? make_int(" + count + ") : aot_undefined_name(\"" + (c_escape of ie[1]) + "\"))"
@@ -2867,6 +2867,8 @@ define emit_val(node, nm, bt) as:
             # (#86) a user function used as a VALUE (e.g. a sort_by key):
             # box it as a builtin via a generated Value*->Value* wrapper.
             g_fn_as_value[node[1]] is 1
+            if g_lifted_names[node[1]] == 1:
+                return "({ Value* _lfv = " + (lex_closure of node[1]) + "->fn; val_incref(_lfv); _lfv; })"
             # (round 98) the per-function singleton; increfed per read so a
             # consuming caller cannot free the shared identity.
             return "({ if (!__fnv_" + (cn of node[1]) + ") __fnv_" + (cn of node[1]) + " = make_native_fn(__wrap_" + (cn of node[1]) + ", \"" + (c_escape of (module_fn_name of node[1])) + "\"); val_incref(__fnv_" + (cn of node[1]) + "); __fnv_" + (cn of node[1]) + "; })"
@@ -3634,7 +3636,7 @@ define assigned_bound_bit(st, ind) as:
         return ""
     if (n[0] == "assign") or (n[0] == "local"):
         if g_cur_bound_bit[n[1]] == 1:
-            return ind + (cn of n[1]) + "_b = 1;\n"
+            return ind + (cn of n[1]) + "$b = 1;\n"
     return ""
 
 define emit_stmts(stmts, ind, nm, bt, minits, gf) as:
@@ -3809,7 +3811,7 @@ define emit_stmt(node, ind, nm, bt, minits, gf) as:
         # the AOT's C parameter has no Env assign_counts entry, so mirror it
         # beside the C value. Increment only after the completed store.
         if g_cur_ordinals[node[1]] == 1:
-            emitted is emitted + ind + (cn of node[1]) + "__when += 1;\n"
+            emitted is emitted + ind + (cn of node[1]) + "$when += 1;\n"
     return emitted + (assigned_bound_bit of [node, ind])
 
 define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
@@ -3895,7 +3897,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local observe_write is ""
             if (obs_name of name) == 1:
                 observe_write is " val_incref(" + pv + "); aot_observe_val(__eigs_l, \"" + name + "\", " + pv + ");"
-            return ind + "{ Value* _old = " + pv + "; " + pv + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + pv + "__own) val_decref(_old); " + pv + "__own = 1;" + observe_write + " }\n"
+            return ind + "{ Value* _old = " + pv + "; " + pv + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + pv + "$own) val_decref(_old); " + pv + "$own = 1;" + observe_write + " }\n"
         if g_boxshadow[name] == 1:
             # boxed module-shadow (#86, F-OURO-35): the `local` decl binds
             # the per-call frame env; a plain write goes wherever the VM's
@@ -4000,11 +4002,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     local stn is "__aot_sh" + (str of (G_SH_N[0]))
                     local _lbset is ""
                     if g_cur_bound_bit[name] == 1:
-                        _lbset is ind + (cn of name) + "_b = 1;\n"
+                        _lbset is ind + (cn of name) + "$b = 1;\n"
                     return ind + sty + " " + stn + " = " + srhs + ";\n" + ind + sty + " " + (cn of name) + " = " + stn + ";\n" + _lbset
                 if g_cur_bound_bit[name] == 1:
                     # (round 119) a `local` declaration is a binding too
-                    return ind + sty + " " + (cn of name) + " = " + srhs + ";\n" + ind + (cn of name) + "_b = 1;\n"
+                    return ind + sty + " " + (cn of name) + " = " + srhs + ";\n" + ind + (cn of name) + "$b = 1;\n"
                 return ind + sty + " " + (cn of name) + " = " + srhs + ";\n"
             if g_cur_shadowbit[name] == 1:
                 # (round 151, #197) outward only if the module binding exists
@@ -4012,10 +4014,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # NOT mark the module bound -- the old form set the bit and
                 # `print of x` after the call read 1 where the VM dies.
                 local _sbx is emit_num of [node[2], nm, bt, raw]
-                return ind + "if (" + (cn of name) + "_b) { " + (cn of name) + " = " + _sbx + "; } else { " + (cn of name) + "__loc = " + _sbx + "; " + (cn of name) + "__isloc = 1; }\n"
+                return ind + "if (" + (cn of name) + "$b) { " + (cn of name) + " = " + _sbx + "; } else { " + (cn of name) + "$loc = " + _sbx + "; " + (cn of name) + "$isloc = 1; }\n"
             local asn is ind + (cn of name) + " = " + (emit_num of [node[2], nm, bt, raw]) + ";\n"
             if (bound_bit_of of [name, nm]) == 1:
-                asn is asn + ind + (cn of name) + "_b = 1;\n"
+                asn is asn + ind + (cn of name) + "$b = 1;\n"
             # temporal: record the new value on the trace tape (prev / at-line)
             if (traced_name of name) == 1:
                 # The VM's restamp_line runs after the RHS and before SET_NAME.
@@ -4199,14 +4201,14 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # Value into the env under its mangled name (emit_val increfs; the
         # lifted body reads it as an env global — same Value, so mutation
         # through the capture stays live, matching the VM's closure).
-        # Repeated definitions need distinct function identities and capture
-        # environments; one global slot made escaped values read the last
-        # iteration's binder (ouroboros#293).
+        # Every executed definition is a new closure in this activation's
+        # scope (ouroboros#293, #424).
         local fnc is cn of node[1]
-        local cbs is ind + "__fnv_" + fnc + " = make_native_fn(__wrap_" + fnc + ", \"" + (c_escape of (module_fn_name of node[1])) + "\"); aot_closure_begin(__fnv_" + fnc + ");\n"
+        local cbs is ind + "{ AotClosure* _clo = aot_lex_define(&__lex, make_native_fn(__wrap_" + fnc + ", \"" + (c_escape of (module_fn_name of node[1])) + "\"));\n"
         local cpairs is node[2]
         for ck in range of (len of cpairs):
-            cbs is cbs + ind + "aot_closure_bind(__fnv_" + fnc + ", \"" + (cpairs[ck])[1] + "\", " + (emit_val of [["ident", (cpairs[ck])[0]], nm, bt]) + ");\n"
+            cbs is cbs + ind + "aot_set(_clo->env, \"" + (cpairs[ck])[1] + "\", " + (emit_val of [["ident", (cpairs[ck])[0]], nm, bt]) + ");\n"
+        cbs is cbs + ind + "}\n"
         return cbs
     if t == "dot_assign":
         # Hold an owned receiver through the RHS, which can rebind it.
@@ -4605,7 +4607,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # a generic parameter: the saved pointer must survive the first
             # iteration's decref of the pre-loop value when the function
             # owned it, so take a reference exactly then.
-            fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = " + (cn of fvar) + "; int _fsvo_" + (cn of fvar) + " = " + (cn of fvar) + "__own; if (_fsvo_" + (cn of fvar) + ") val_incref(_fsv_" + (cn of fvar) + ");\n"
+            fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = " + (cn of fvar) + "; int _fsvo_" + (cn of fvar) + " = " + (cn of fvar) + "$own; if (_fsvo_" + (cn of fvar) + ") val_incref(_fsv_" + (cn of fvar) + ");\n"
         elif fsv_kind == "lv":
             fo is fo + ind + "  Value* _fsv_" + (cn of fvar) + " = aot_lv_get(&" + (lv of fvar) + ");\n"
         elif fsv_kind == "env":
@@ -4652,7 +4654,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (g_bound_bit[fvar] == 1) or (g_cur_bound_bit[fvar] == 1):
                 # (round 117/119) the block-local's own bit shadows the outer one's:
                 # in-loop reads pass, post-loop reads see the unset static bit
-                fo is fo + ind + "  int " + (cn of fvar) + "_b = 1;\n"
+                fo is fo + ind + "  int " + (cn of fvar) + "$b = 1;\n"
         fo is fo + ind + "  long " + nv + " = aot_iter_len(" + itv + ");\n"
         fo is fo + ind + "  for (long " + kv + " = 0; " + kv + " < " + nv + "; " + kv + "++) {\n"
         local lscope is _lsc_early
@@ -4730,7 +4732,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # (round 162, #152) same release as the rebind arm: a genp
                 # binder over a list took an owned element per iteration and
                 # dropped the previous one (73 MB peak at 300k x 3).
-                fo is fo + ind + "    { Value* _old = " + (cn of fvar) + "; " + (cn of fvar) + " = aot_iter_get(" + itv + ", " + kv + "); if (" + (cn of fvar) + "__own) val_decref(_old); " + (cn of fvar) + "__own = 1; }\n"
+                fo is fo + ind + "    { Value* _old = " + (cn of fvar) + "; " + (cn of fvar) + " = aot_iter_get(" + itv + ", " + kv + "); if (" + (cn of fvar) + "$own) val_decref(_old); " + (cn of fvar) + "$own = 1; }\n"
                 if g_traced == 1:
                     # see the unboxed arm: binder stores trace in every scope
                     fo is fo + ind + "    aot_trace_assign_val(\"" + fvar + "\", " + (cn of fvar) + ");\n"
@@ -4800,7 +4802,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (G_CUR_FN[0]) == "<module>":
                     fo is fo + ind + "    double " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
                     if (g_bound_bit[fvar] == 1) or (g_cur_bound_bit[fvar] == 1):
-                        fo is fo + ind + "    int " + (cn of fvar) + "_b = 1;   /* block-local shadow bit (round 117/119) */\n"
+                        fo is fo + ind + "    int " + (cn of fvar) + "$b = 1;   /* block-local shadow bit (round 117/119) */\n"
                 else:
                     fo is fo + ind + "    " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
                 if g_traced == 1:
@@ -4819,11 +4821,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # Reuse the one #362 counter; the internal post-loop restoration below
         # deliberately does not advance it, matching SET_LOCAL_INTERNAL.
         if (g_cur_ordinals[fvar] == 1) and ((g_cur_params[fvar] == 1) or (lscope == 0)):
-            fo is fo + ind + "    " + (cn of fvar) + "__when += 1;\n"
+            fo is fo + ind + "    " + (cn of fvar) + "$when += 1;\n"
         # Body stores update the iteration's identity only. C scope
         # preserves the outer bit on break, continue and longjmp alike.
         if g_cur_bound_bit[fvar] == 1:
-            fo is fo + ind + "    int " + (cn of fvar) + "_b = 1;\n"
+            fo is fo + ind + "    int " + (cn of fvar) + "$b = 1;\n"
         local _fa_prev is g_cur_active_for[fvar]
         local _fbs_prev is (G_BOUND_SO_FAR[0])[fvar]
         g_cur_active_for[fvar] is 1
@@ -4844,7 +4846,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         elif fsv_kind == "num":
             fo is fo + ind + "  " + (cn of fvar) + " = _fsv_" + (cn of fvar) + ";\n"
         elif fsv_kind == "genp":
-            fo is fo + ind + "  { Value* _o = " + (cn of fvar) + "; " + (cn of fvar) + " = _fsv_" + (cn of fvar) + "; if (" + (cn of fvar) + "__own) val_decref(_o); " + (cn of fvar) + "__own = _fsvo_" + (cn of fvar) + "; }\n"
+            fo is fo + ind + "  { Value* _o = " + (cn of fvar) + "; " + (cn of fvar) + " = _fsv_" + (cn of fvar) + "; if (" + (cn of fvar) + "$own) val_decref(_o); " + (cn of fvar) + "$own = _fsvo_" + (cn of fvar) + "; }\n"
         elif fsv_kind == "lv":
             fo is fo + ind + "  aot_lv_set(&" + (lv of fvar) + ", _fsv_" + (cn of fvar) + ");\n"
         elif fsv_kind == "env":
@@ -4986,7 +4988,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # A catch introduces a binding only in this handler. Shadow the
             # outer bit for reads and writes, including nested catch bodies.
             if g_cur_bound_bit[node[2]] == 1:
-                tb is tb + ind + "    int " + (cn of node[2]) + "_b = 1;\n"
+                tb is tb + ind + "    int " + (cn of node[2]) + "$b = 1;\n"
         else:
             tb is tb + ind + "    { Value* _ev = aot_take_error_value(); val_decref(_ev); }\n"
         tb is tb + (emit_stmts of [node[3], ind + "    ", nm, bt, minits, gf])
@@ -10407,10 +10409,13 @@ define emit_function(fn, finfo, gnm, gbt) as:
         # values across the catch's longjmp (only volatile locals are
         # guaranteed to otherwise).
         sig is "static " + finfo["ret"] + " __attribute__((optimize(\"O0\"))) (" + (cn of name) + ")("
-    if (len of params) == 0:
+    local lifted is g_lifted_names[name] == 1
+    if lifted:
+        sig is sig + "AotClosure* __cl"
+    elif (len of params) == 0:
         sig is sig + "void"
     for k in range of (len of params):
-        if k > 0:
+        if k > 0 or lifted:
             sig is sig + ", "
         if (ptypes[k]) == "buf":
             sig is sig + "Value* " + (cn of params[k])
@@ -10420,7 +10425,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             sig is sig + "Value* " + (cn of params[k])
         elif (ptypes[k]) == "tensor":
             # Borrowed input. The frame retains its tensor reference at entry.
-            sig is sig + "Value* " + (cn of params[k]) + "_v"
+            sig is sig + "Value* " + (cn of params[k]) + "$v"
         elif g_int[params[k]] == 1:
             sig is sig + "long " + (cn of params[k])
         else:
@@ -10435,11 +10440,15 @@ define emit_function(fn, finfo, gnm, gbt) as:
     if (len of tkeys) > 0:
         hasT is 1
     local decls is ""
+    if lifted:
+        decls is decls + "    Env* __cl_prev __attribute__((cleanup(aot_closure_leave))) = aot_closure_enter(__cl);\n"
+    if (has_capbind of body) == 1:
+        decls is decls + "    AotLex* __lex = NULL;   /* this activation's nested functions */\n"
     if hasT == 1:
         decls is decls + "    long _tmark __attribute__((cleanup(aot_tframe_leave))) = aot_tframe_enter();\n"
         for k in range of (len of params):
             if (ptypes[k]) == "tensor":
-                decls is decls + "    AotTensor " + (cn of params[k]) + " = aot_treg(aot_tensor_to_value(" + (cn of params[k]) + "_v));\n"
+                decls is decls + "    AotTensor " + (cn of params[k]) + " = aot_treg(aot_tensor_to_value(" + (cn of params[k]) + "$v));\n"
     # Part 2a — observed function: its numeric params are C vars but the body
     # reads them via the env (g_observed routes idents through aot_get). Seed them
     # into the env at entry. Correct while observed functions don't nest/recurse
@@ -10636,11 +10645,11 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_cur_genp_release is ""
     local _gpk is keys of g_cur_genp_rebound
     for _gi in range of (len of _gpk):
-        decls is decls + "    int " + (cn of (_gpk[_gi])) + "__own = 0;   /* owns the current value? (round 162) */\n"
-        g_cur_genp_release is g_cur_genp_release + "if (" + (cn of (_gpk[_gi])) + "__own) val_decref(" + (cn of (_gpk[_gi])) + ");"
+        decls is decls + "    int " + (cn of (_gpk[_gi])) + "$own = 0;   /* owns the current value? (round 162) */\n"
+        g_cur_genp_release is g_cur_genp_release + "if (" + (cn of (_gpk[_gi])) + "$own) val_decref(" + (cn of (_gpk[_gi])) + ");"
     local _sbdk is keys of g_cur_shadowbit
     for _sbdi in range of (len of _sbdk):
-        decls is decls + "    double " + (cn of (_sbdk[_sbdi])) + "__loc = 0; int " + (cn of (_sbdk[_sbdi])) + "__isloc = 0;   /* call-local shadow of a conditionally-bound module name (round 151, #197) */\n"
+        decls is decls + "    double " + (cn of (_sbdk[_sbdi])) + "$loc = 0; int " + (cn of (_sbdk[_sbdi])) + "$isloc = 0;   /* call-local shadow of a conditionally-bound module name (round 151, #197) */\n"
     # Parameter slots start at one; a local starts at zero until its first
     # completed assignment. Mirror both beside queried function C values.
     g_cur_ordinals is {}
@@ -10652,7 +10661,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             local _wseed is 0
             if g_cur_params[_wpn] == 1:
                 _wseed is 1
-            decls is decls + "    long " + (cn of _wpn) + "__when = " + (str of _wseed) + ";\n"
+            decls is decls + "    long " + (cn of _wpn) + "$when = " + (str of _wseed) + ";\n"
     # unboxed for-in vars that are neither params, assigned locals, nor
     # globals still need a function-scope C decl (the VM's slot semantics:
     # post-loop reads see the last iterate).
@@ -10675,7 +10684,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     for _bdi in range of (len of _bdecls):
         local _bdn is _bdecls[_bdi]
         if g_cur_bound_bit[_bdn] == 1:
-            decls is decls + "    int " + (cn of _bdn) + "_b = 0;   /* per-call binding identity */\n"
+            decls is decls + "    int " + (cn of _bdn) + "$b = 0;   /* per-call binding identity */\n"
     # #132 whitelist: lower the frame env to C EigsSlot variables only when
     # nothing in this function needs a real Env. A boxed module shadow does
     # (aot_get_sh dispatches on binding PRESENCE in __eigs_l), so its presence
@@ -10716,6 +10725,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
     elif (finfo["ret"]) == "Value*":
         tailret is tailret + "    return NULL;\n"
     local display_name is name
+    if g_lift_source[name] != null:
+        display_name is g_lift_source[name]
     if G_LOOP_LAMBDA_NAMES[name] == 1:
         display_name is "<lambda>"
     local frame is "aot_frame_enter(\"" + (c_escape of display_name) + "\")"
@@ -10759,8 +10770,41 @@ G_LAMBDA_N is [0]
 # names registered by the lift itself (vs real top-level defines), so a
 # second encloser's same-named private helper is renamed, not refused (#165)
 g_lifted_names is {}
+# compiler name -> source name of those renamed helpers
+g_lift_source is {}
 G_CUR_FN is ["<module>"]
 g_fn_as_value is {}
+
+# A nested function's C form takes its closure as a hidden first argument.
+# `__lex` is the calling activation's own scope and `__cl` the closure the
+# caller is itself running as; aot_rt.h gives both a null file-scope default.
+define lex_closure(name) as:
+    return "aot_lex_closure(__lex, __cl, __wrap_" + (cn of name) + ", \"" + (c_escape of (module_fn_name of name)) + "\")"
+
+# A boxed wrapper runs in no lexical scope, so it asks the runtime which
+# closure value it was called as.
+define wrap_call(name, args, ret) as:
+    if g_lifted_names[name] != 1:
+        return (cn of name) + "(" + args + ")"
+    local sep is ""
+    if args != "":
+        sep is ", "
+    local rs is "AOT_RESTAMP"
+    if ret == "void":
+        rs is "AOT_RESTAMP_V"
+    return rs + "((" + (cn of name) + ")(aot_callback_closure(__wrap_" + (cn of name) + ", \"" + (c_escape of (module_fn_name of name)) + "\")" + sep + args + "))"
+
+define has_capbind(node) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    if node[0] == "capbind":
+        return 1
+    for k in range of (len of node):
+        if (has_capbind of node[k]) == 1:
+            return 1
+    return 0
 
 define rename_idents(node, rmap) as:
     if (type of node) != "list":
@@ -11269,7 +11313,7 @@ define lift_nested_at(node, bound, out_funcs, outer_after) as:
                     if (own[cand] != 1) and ((uses_ident of [fbody, cand]) == 1):
                         if (after_assigns[cand] != null) or (after_binders[cand] == 1):
                             throw of ("AOT: nested define '" + fname + "' captures '" + cand + "', which the enclosing function rebinds after this definition. The capture is a value snapshot taken at the definition, so the nested function would keep reading the old value while the VM reads the new one. Refused rather than answering with a stale value.")
-                        local mangled is "__cap" + (str of (G_LIFT_N[0])) + "_" + cand
+                        local mangled is "@cap" + (str of (G_LIFT_N[0])) + "_" + cand
                         G_LIFT_N[0] is G_LIFT_N[0] + 1
                         append of [caps, [cand, mangled]]
                         rmap[cand] is mangled
@@ -11666,13 +11710,13 @@ define sh_after_stmt(st, ind, nm, bt) as:
     if n[0] == "_line":
         return sh_after_stmt of [n[2], ind, nm, bt]
     if (n[0] == "assign") and (g_shadow_tbl[(n[1])] == 1):
-        return ind + "__sh_" + (cn of n[1]) + "_n = 0;\n"
+        return ind + "__sh_" + (cn of n[1]) + "$n = 0;\n"
     if n[0] == "index_assign":
         local tg is unwrap of n[1]
         if (tg[0] == "ident") and (g_shadow_tbl[(tg[1])] == 1):
             local rhs is unwrap of n[3]
             local sn is "__sh_" + (cn of tg[1])
-            return ind + "{ double _shd = " + (emit_num of [n[2], nm, bt, 0]) + "; int _shk; if (" + sn + "_n >= 0 && aot_idx_is_int(_shd, &_shk) && aot_idx_resolve(&_shk, " + sn + "_n)) " + sn + "[_shk] = " + (cn of rhs[1]) + "; }\n"
+            return ind + "{ double _shd = " + (emit_num of [n[2], nm, bt, 0]) + "; int _shk; if (" + sn + "$n >= 0 && aot_idx_is_int(_shd, &_shk) && aot_idx_resolve(&_shk, " + sn + "$n)) " + sn + "[_shk] = " + (cn of rhs[1]) + "; }\n"
     if n[0] == "call":
         local c is unwrap of n[1]
         local a is unwrap of n[2]
@@ -11681,7 +11725,7 @@ define sh_after_stmt(st, ind, nm, bt) as:
             local a1 is unwrap of (a[1])[1]
             if (a0[0] == "ident") and (g_shadow_tbl[(a0[1])] == 1):
                 local sn is "__sh_" + (cn of a0[1])
-                return ind + "if (" + sn + "_n >= 0) { if (" + sn + "_n < SH_TBL_CAP) " + sn + "[" + sn + "_n++] = " + (cn of a1[1]) + "; else " + sn + "_n = -1; }\n"
+                return ind + "if (" + sn + "$n >= 0) { if (" + sn + "$n < SH_TBL_CAP) " + sn + "[" + sn + "$n++] = " + (cn of a1[1]) + "; else " + sn + "$n = -1; }\n"
     return ""
 
 # (round 165, DMG lever 2) the current function's dict-field maps
@@ -12792,6 +12836,7 @@ define emit_program(ast) as:
                 lrm[ldn] is lmangled
                 rename_idents of [lf[3], lrm]
                 rename_func_defs of [lf[3], ldn, lmangled]
+                g_lift_source[lmangled] is ldn
         lift_nested of [lf[3], lbound, funcs]
     # (round 60) Lifted functions have no first-use identity: the order
     # tables were built over top-level stmts BEFORE lifting, so a lifted
@@ -13368,7 +13413,12 @@ define emit_program(ast) as:
         local _rsv is ""
         if ((g_funcs[(funcs[k])[1]])["ret"]) == "void":
             _rsv is "_V"
-        fc is fc + (g_fsigs[(funcs[k])[1]]) + ";\n#define " + _rsn + "(...) AOT_RESTAMP" + _rsv + "(" + _rsn + "(__VA_ARGS__))\n"
+        local _rsa is "(__VA_ARGS__)"
+        if g_lifted_names[(funcs[k])[1]] == 1:
+            # The nested function named here is the one the caller's scope
+            # defined, not the one defined last anywhere (#424).
+            _rsa is "(" + (lex_closure of (funcs[k])[1]) + ", ##__VA_ARGS__)"
+        fc is fc + (g_fsigs[(funcs[k])[1]]) + ";\n#define " + _rsn + "(...) AOT_RESTAMP" + _rsv + "(" + _rsn + _rsa + ")\n"
     fc is fc + fdefs
     g_scalbound is infer_scalar_bounds of [rest, nm]
     g_bufbound is infer_buffer_bounds of [rest, bt]
@@ -13503,7 +13553,7 @@ define emit_program(ast) as:
             else:
                 gdecls is gdecls + "static double " + (cn of names[i]) + " = 0;\n"
             if g_bound_bit[names[i]] == 1:
-                gdecls is gdecls + "static int " + (cn of names[i]) + "_b = 0;   /* boundness bit (round 117) */\n"
+                gdecls is gdecls + "static int " + (cn of names[i]) + "$b = 0;   /* boundness bit (round 117) */\n"
     local bnames is keys of bt
     for i in range of (len of bnames):
         if bt[bnames[i]] == 1:
@@ -13522,10 +13572,10 @@ define emit_program(ast) as:
     for i in range of (len of shnames):
         gdecls is gdecls + "static inline Value *aot_dispatch_sh_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx);\n"
         gdecls is gdecls + "static inline double aot_dispatch_sh_num_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx, const char *site);\n"
-        gdecls is gdecls + "#define SH_TBL_CAP " + (str of SH_TBL_CAP) + "\nstatic double (*__sh_" + (cn of shnames[i]) + "[SH_TBL_CAP])(Value*) = {0}; static int __sh_" + (cn of shnames[i]) + "_n = 0;   /* shadow dispatch table (round 164) */\n"
-        gdecls is gdecls + "static inline Value *aot_dispatch_sh_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx) { return aot_dispatch_sh(table, keyv, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "_n); }\n"
-        gdecls is gdecls + "static inline double aot_dispatch_sh_num_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx, const char *site) { return aot_dispatch_sh_num(table, keyv, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "_n, site); }\n"
-        gdecls is gdecls + "static inline double aot_dispatch_sh_num_b_" + (cn of shnames[i]) + "(Value *table, double d, Value *ctx, const char *site) { return aot_dispatch_sh_num_b(table, d, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "_n, site); }\n"
+        gdecls is gdecls + "#define SH_TBL_CAP " + (str of SH_TBL_CAP) + "\nstatic double (*__sh_" + (cn of shnames[i]) + "[SH_TBL_CAP])(Value*) = {0}; static int __sh_" + (cn of shnames[i]) + "$n = 0;   /* shadow dispatch table (round 164) */\n"
+        gdecls is gdecls + "static inline Value *aot_dispatch_sh_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx) { return aot_dispatch_sh(table, keyv, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "$n); }\n"
+        gdecls is gdecls + "static inline double aot_dispatch_sh_num_" + (cn of shnames[i]) + "(Value *table, Value *keyv, Value *ctx, const char *site) { return aot_dispatch_sh_num(table, keyv, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "$n, site); }\n"
+        gdecls is gdecls + "static inline double aot_dispatch_sh_num_b_" + (cn of shnames[i]) + "(Value *table, double d, Value *ctx, const char *site) { return aot_dispatch_sh_num_b(table, d, ctx, __sh_" + (cn of shnames[i]) + ", __sh_" + (cn of shnames[i]) + "$n, site); }\n"
     # emit_function sets G_CUR_FN; the module body has no emit_function, so
     # reset it or every site label in main() inherits the LAST function's
     # name (that stale label sent an earlier debugging session chasing
@@ -13623,7 +13673,7 @@ define emit_program(ast) as:
             # calls this callback and then raises on its own (sort_by's "key
             # function must return a number") would name the callback's last
             # line (t370 rows cbsort*, r7 removed it and they went red).
-            local wcallm is (cn of wn) + "(" + wmulti + ")"
+            local wcallm is wrap_call of [wn, wmulti, wi["ret"]]
             wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
             # (#1665 arm D) aot_arg_at boxes a numeric element into the
             # temporary pool (a list slot has no Value to lend), so the call
@@ -13653,7 +13703,7 @@ define emit_program(ast) as:
             if (wpt[0]) == "num":
                 wd1 is "0"
             warg is "(aot_argc(__a, 1) > 0 ? " + warg + " : " + wd1 + "), aot_argc(__a, 1)"
-        local wcall is (cn of wn) + "(" + warg + ")"
+        local wcall is wrap_call of [wn, warg, wi["ret"]]
         wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
         if (wi["ret"]) == "double":
             wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; return make_float(" + wcall + "); }\n"
@@ -14034,6 +14084,8 @@ define module_unfield(fields) as:
         fields[(pub[mi]) + ".#fields"] is null
     return fields
 define module_fn_name(name) as:
+    if g_lift_source[name] != null:
+        return g_lift_source[name]
     if G_MODULE_IMPLS[name] != null:
         return (G_MODULE_IMPLS[name])[1]
     return name
