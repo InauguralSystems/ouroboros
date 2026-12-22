@@ -1,0 +1,1 @@
+- Compiled programs can use a variable named like one of the compiler's own helpers, such as `x_b` or `x__own` beside `x`. The C build used to fail (#423).

@@ -1,0 +1,36 @@
+# ouroboros#423: names the compiler derives from a variable (its bound bit,
+# ownership flag, assignment count, call-local shadow) are not names a program
+# can also use.
+define bits(n) as:
+    local x_b is n + 1
+    for x in range of n:
+        x_b += x
+    for x in range of n:
+        x_b += x
+    return x_b
+print of (bits of 4)
+define owned(q) as:
+    local q__own is 4
+    local q__when is 40
+    local q_v is 7
+    q is [q]
+    print of (when is q)
+    return q__own + q__when + q_v + (len of q)
+print of (owned of "z")
+x is 3
+define shadow(c) as:
+    if c == 1:
+        x is 5
+    local x__loc is 9
+    local x__isloc is 1
+    return x + x__loc + x__isloc
+print of [shadow of 1, shadow of 0]
+# The capture prefix is not a source name either.
+__capital is 5
+__cap0_a is 77
+define f(a) as:
+    define g(i) as:
+        return i + a + __capital
+    return g of 1
+print of (f of 10)
+print of __cap0_a
