@@ -4390,7 +4390,7 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
-    Value *res = AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(builtin_dispatch, lst)));
+    Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, lst)));
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
     if (g_has_error) aot_error_exit();
@@ -4743,7 +4743,7 @@ static Value *aot_sort_by(Value *arg) {
         rec = aot_fn_record(key);
     }
     if (!rec || aot_rec_info(rec)->nparams != 1)
-        return AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(builtin_sort_by, arg)));
+        return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_sort_by, arg)));
     Value *outer = aot_key_rec, *pair = make_list_heap(2);
     val_incref(key);
     list_append_reserved_owned(pair, slot_read_owned(list_slot(arg, 0)));
@@ -4859,7 +4859,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         return res;
     }
     if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
-    return AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
+    return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
