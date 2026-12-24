@@ -1017,7 +1017,7 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
  * made of ordinary runtime values, so one that escapes is counted, collected
  * and shared between threads by the runtime's own rules:
  *
- *   record  [scope or null, descriptor, capture, ...]
+ *   record  [scope or null, descriptor, itself (aot_rec_link), capture, ...]
  *   scope   [enclosing scope or null, record, value, record, ...]
  *   value   a VAL_FN whose body forwards its arguments to the compiled code
  *
@@ -1040,7 +1040,7 @@ typedef struct AotNested {
     int wants_scope;           /* its body reaches other nested functions */
     EigsChunk *body;           /* the forwarder, compiled at boot */
 } AotNested;
-enum { AOT_REC_SCOPE, AOT_REC_INFO, AOT_REC_CAPS };
+enum { AOT_REC_SCOPE, AOT_REC_INFO, AOT_REC_SELF, AOT_REC_CAPS };
 enum { AOT_SCOPE_UP, AOT_SCOPE_DEFS };
 
 static Value *aot_closure_apply(Value *arg);
@@ -1109,6 +1109,15 @@ static void aot_nested_boot(AotNested *const *tab) {
     }
 }
 
+/* The record of a closure this program made, or NULL for any other function. */
+static inline Value *aot_fn_record(const Value *fn) {
+    if (!AOT_CLOSURES) return NULL;
+    const Env *e = fn->data.fn.closure;
+    if (!e || e->count < 2) return NULL;
+    const EigsSlot *v = __atomic_load_n(&e->values, __ATOMIC_ACQUIRE);
+    if (v[0].u != slot_from_heap(&aot_apply_fn).u) return NULL;
+    return (Value *)(uintptr_t)slot_smi_val(v[1]);
+}
 static inline const AotNested *aot_rec_info(Value *rec) {
     return (const AotNested *)(uintptr_t)slot_smi_val(list_slot(rec, AOT_REC_INFO));
 }
@@ -1153,25 +1162,56 @@ static int aot_def_unused(const EigsSlot *def) {
     if (aot_held(slot_as_ptr(def[0])) != 1 + by_value) return 0;
     if (!by_value) return 1;
     const Value *fn = slot_as_ptr(def[1]);
-    return aot_held(fn) == 1
+    return aot_held(fn) == 1 + slot_is_heap(list_slot(slot_as_ptr(def[0]), AOT_REC_SELF))
         && __atomic_load_n(&fn->data.fn.closure->env_refcount, __ATOMIC_ACQUIRE) == 1;
 }
-/* Does this closure hold another function? When each one made holds the one
- * before, freeing a long chain of them would recurse once per link. The
- * collector takes such a chain apart without recursion, but it has to know of
- * the record: a function is no candidate of its own. */
-static int aot_rec_chains(const Value *rec) {
+/* Freeing a closure frees its record and what that captured. Where each
+ * closure holds the one before, this takes C stack for every link of the
+ * chain, and there can be any number. The collector needs none, but it only
+ * takes cycles apart. So a record can refer to its own value, and then only the
+ * collector frees the two. In the VM every nested definition is in such a
+ * cycle, through the scope that names it.
+ *
+ * Here a definition needs one when it captured a list or a dict: the closure
+ * before can be in there, now or later. For functions captured as such the
+ * record counts the links behind it, and only every 500th closes a cycle. The
+ * VM frees a lambda at once, whatever its lists hold, so here only the
+ * one-element list that stands for a variable is looked into. */
+enum { AOT_LINKS_MAX = 500 };
+static void aot_rec_link(Value *rec, Value *fn, int defined) {
+    int links = 0;
     for (int i = AOT_REC_CAPS; i < rec->data.list.count; i++) {
         EigsSlot s = list_slot(rec, i);
-        if (slot_is_heap(s) && slot_as_ptr(s)->type == VAL_FN) return 1;
+        if (!slot_is_heap(s)) continue;
+        const Value *v = slot_as_ptr(s);
+        if (!defined && v->type == VAL_LIST && v->data.list.count == 1) {
+            s = list_slot(v, 0);
+            if (!slot_is_heap(s)) continue;
+            v = slot_as_ptr(s);
+        }
+        if (v->type == VAL_FN) {
+            Value *before = aot_fn_record(v);
+            EigsSlot behind = before ? list_slot(before, AOT_REC_SELF) : slot_null();
+            int n = 1 + (slot_is_smi(behind) ? (int)slot_smi_val(behind) : 0);
+            if (n > links) links = n;
+        } else if (defined && (v->type == VAL_LIST || v->type == VAL_DICT)) links = AOT_LINKS_MAX;
     }
-    return 0;
+    EigsSlot *self = &list_values_storage(rec)[AOT_REC_SELF];
+    if (links < AOT_LINKS_MAX) { *self = slot_from_int(links); return; }
+    gc_weak_edge_inserted();
+    val_incref(fn);
+    *self = slot_from_heap(fn);
 }
 /* Release a definition. The value's environment refers to the record too. */
 static void aot_def_drop(EigsSlot rec, EigsSlot fn) {
     if (slot_is_null(fn)) { slot_decref(rec); return; }
-    if (aot_held(slot_as_ptr(fn)) > 1 && aot_rec_chains(slot_as_ptr(rec))) slot_decref(rec);
-    else aot_unhold(slot_as_ptr(rec));
+    const EigsSlot def[2] = {rec, fn};
+    EigsSlot *self = &list_values_storage(slot_as_ptr(rec))[AOT_REC_SELF];
+    if (slot_is_heap(*self) && aot_def_unused(def)) {   /* no work for the collector */
+        *self = slot_null();
+        aot_unhold(slot_as_ptr(fn));
+    }
+    aot_unhold(slot_as_ptr(rec));
     slot_decref(fn);
 }
 /* The activation is over. Its scope and the closures that use it refer to
@@ -1212,6 +1252,7 @@ static Value *aot_new_record(Value *scope, const AotNested *info, int ncaps, con
     if (info->wants_scope) val_incref(scope);
     list_append_reserved_owned(rec, info->wants_scope ? slot_from_heap(scope) : slot_null());
     list_append_reserved_owned(rec, slot_from_int((int64_t)(uintptr_t)info));
+    list_append_reserved_owned(rec, slot_null());
     for (int i = 0; i < ncaps; i++) list_append_reserved_owned(rec, caps[i]);
     return rec;
 }
@@ -1230,7 +1271,11 @@ static Value *aot_record_value(const AotNested *info, Value *rec) {
 /* Run a definition. Takes over the references in caps. */
 static void aot_define(AotScope *s, int at, const AotNested *info, int ncaps, const EigsSlot *caps) {
     Value *rec = aot_new_record(s->defs, info, ncaps, caps);
-    EigsSlot fn = info->by_value ? slot_from_heap(aot_record_value(info, rec)) : slot_null();
+    EigsSlot fn = slot_null();
+    if (info->by_value) {
+        fn = slot_from_heap(aot_record_value(info, rec));
+        aot_rec_link(rec, slot_as_ptr(fn), 1);
+    }
     EigsSlot *defs = list_values_storage(s->defs) + AOT_SCOPE_DEFS + 2 * at;
     EigsSlot old_rec = defs[0], old_fn = defs[1];
     int locked = g_vm_multithreaded && !slot_is_null(old_rec);
@@ -1246,8 +1291,8 @@ static void aot_define(AotScope *s, int at, const AotNested *info, int ncaps, co
 static Value *aot_lambda(Value *scope, const AotNested *info, int ncaps, const EigsSlot *caps) {
     Value *rec = aot_new_record(scope, info, ncaps, caps);
     Value *fn = aot_record_value(info, rec);
-    if (aot_rec_chains(rec)) val_decref(rec);
-    else aot_unhold(rec);
+    aot_rec_link(rec, fn, 0);
+    aot_unhold(rec);
     return fn;
 }
 /* The record a direct call passes on (borrowed from the scope). */
@@ -4363,7 +4408,6 @@ static Value *aot_comp_end(AotComprehension *c) {
  * fresh box builtin_dispatch makes for it.
  *
  * Consumes table and ctx and returns owned, matching aot_call_name. */
-static inline Value *aot_fn_record(const Value *fn);
 static Value *aot_call_closure(Value *fn, Value *rec, Value *arg, int single);
 /* The function `dispatch` finds for this table and key, borrowed, or NULL. */
 static inline Value *aot_dispatch_target(const Value *table, double key) {
@@ -4628,15 +4672,6 @@ static _Thread_local Value *aot_key_rec;
 AOT_CALLBACK(aot_key_apply) {
     const EigsSlot one = eigs_container_slot(__a);
     return aot_run_record(aot_key_rec, &one, 1);
-}
-/* The record of a closure this program made, or NULL for any other function. */
-static inline Value *aot_fn_record(const Value *fn) {
-    if (!AOT_CLOSURES) return NULL;
-    const Env *e = fn->data.fn.closure;
-    if (!e || e->count < 2) return NULL;
-    const EigsSlot *v = __atomic_load_n(&e->values, __ATOMIC_ACQUIRE);
-    if (v[0].u != slot_from_heap(&aot_apply_fn).u) return NULL;
-    return (Value *)(uintptr_t)slot_smi_val(v[1]);
 }
 /* Call a closure without entering the interpreter. The ownership chain holds
  * both operands, so an error raised inside releases them on its way out. */

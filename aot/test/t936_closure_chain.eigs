@@ -31,6 +31,41 @@ for make in [link_in_list, link_by_scope]:
     chain is null
 print of "gone"
 
+# And of a chain that the collector looked at while the program still had it.
+# Building the later ones makes it run.
+define link_in_dict(before) as:
+    local held is {"before": before}
+    define follow(x) as:
+        return held.before
+    return follow
+define build(make, n) as:
+    local chain is null
+    for i in range of n:
+        chain is make of chain
+    return chain
+for make in [link, link_in_list, link_in_dict]:
+    first is build of [make, 40000]
+    second is build of [make, 40000]
+    third is build of [make, 40000]
+    first is null
+    print of [type of second, type of (third of 1)]
+
+# The same with lambdas that hold the variable of a loop.
+chain is null
+for i in range of 40000:
+    for one in [chain]:
+        chain is (x) => one
+second is build of [link, 60000]
+third is build of [link, 60000]
+chain is null
+for i in range of 40000:
+    for two in [chain]:
+        two is two
+        chain is (x) => two
+third is build of [link, 120000]
+chain is null
+print of [type of second, type of third]
+
 # A short one still answers.
 define after(f, n) as:
     define g(x) as:

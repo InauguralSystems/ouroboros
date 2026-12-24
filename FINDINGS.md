@@ -2998,7 +2998,13 @@ the comparison stops at the runtime's own `VM_BORROW_SCAN_CAP`. A closure and
 its scope can hold each other; `aot_scope_end` and `aot_define` drop the
 closures nothing else uses, and the cycle collector handles the rest. A chain of
 closures, each holding the one before, goes to the collector as well: freeing it
-directly would recurse once per link (`t936`).
+directly would recurse once per link (`t936`). In the VM every nested definition
+is in a cycle with the scope that names it, so nothing else can free it.
+Compiled closures get such a cycle where the one before can be in a captured
+list or dict, and at every 500th link of functions captured directly
+(`aot_rec_link`). A first version only left the chain with the collector as a
+candidate. A collection that found it in use ended that, and dropping it later
+crashed.
 
 **Threads.** The runtime can hand a dropped reference to the collector by
 setting `gc_buffered` without lowering the count, so `aot_held` subtracts the
