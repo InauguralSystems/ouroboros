@@ -53,6 +53,24 @@ static inline void aot_num_put(Value *v, double d) {
     aot_unproven_number("a float store target", v ? (int)v->type : -1);
 }
 
+static inline int aot_int_pair(const Value *a, const Value *b, int64_t *x, int64_t *y) {
+    if (!a || !b || a->type != VAL_INT || b->type != VAL_INT) return 0;
+    *x = VAL_I64_RAW(a);
+    *y = VAL_I64_RAW(b);
+    return 1;
+}
+/* An integer for the result of an operator on `a`, an owned integer. Its box
+ * will do if nobody else has it. A handle's box is marked as one: the result
+ * is a plain number. */
+static inline Value *aot_int_reuse(Value *a, int64_t n) {
+    if (__atomic_load_n(&a->refcount, __ATOMIC_ACQUIRE) != 1 || a->handle_kind) {
+        val_decref(a);
+        return make_int(n);
+    }
+    VAL_I64_RAW(a) = n;
+    return a;
+}
+
 static inline void aot_num_init(Value *v, double d) { v->type = VAL_FLOAT; VAL_F64_RAW(v) = d; }
 static inline int aot_slot_num_if(EigsSlot s, double *out) {
     if (slot_f64_value(s, out)) return 1;
@@ -1835,9 +1853,28 @@ static inline int64_t aot_i64_neg(int64_t x) {
     return -x;
 }
 
+/* + - * and the comparisons of two integers, by far the commonest operands.
+ * Returns 0 for every other operator and on overflow: the runtime does those. */
+static inline __attribute__((always_inline)) int aot_int_binary(EigsOperator op, int64_t x, int64_t y,
+                                                                int64_t *number, int *truth) {
+    *truth = -1;
+    switch (op) {
+    case EIGS_OP_ADD: return !__builtin_add_overflow(x, y, number);
+    case EIGS_OP_SUB: return !__builtin_sub_overflow(x, y, number);
+    case EIGS_OP_MUL: return !__builtin_mul_overflow(x, y, number);
+    case EIGS_OP_EQ: *truth = x == y; return 1;
+    case EIGS_OP_NE: *truth = x != y; return 1;
+    case EIGS_OP_LT: *truth = x < y; return 1;
+    case EIGS_OP_LE: *truth = x <= y; return 1;
+    case EIGS_OP_GT: *truth = x > y; return 1;
+    case EIGS_OP_GE: *truth = x >= y; return 1;
+    default: return 0;
+    }
+}
+
 /* Generated operators adopt their arguments. The runtime borrows operands
  * and produces an owned slot; release all three even on a caught error. */
-static inline Value *aot_binary(EigsOperator op, Value *a, Value *b) {
+static __attribute__((noinline)) Value *aot_binary_any(EigsOperator op, Value *a, Value *b) {
     AotErrorSilence silence; aot_error_silence_begin(&silence);
     int equality = op == EIGS_OP_EQ || op == EIGS_OP_NE;
     EigsSlot result = eigs_op_binary(op, equality ? eigs_container_slot(a) : aot_operator_operand(a),
@@ -1849,6 +1886,17 @@ static inline Value *aot_binary(EigsOperator op, Value *a, Value *b) {
     Value *value = slot_to_value(result);
     slot_decref(result);
     return value;
+}
+static inline __attribute__((always_inline)) Value *aot_binary(EigsOperator op, Value *a, Value *b) {
+    int64_t x, y, number;
+    int truth;
+    if (__builtin_expect(aot_int_pair(a, b, &x, &y), 1) && aot_int_binary(op, x, y, &number, &truth)) {
+        val_decref(b);
+        if (truth < 0) return aot_int_reuse(a, number);
+        val_decref(a);
+        return make_bool(truth);
+    }
+    return aot_binary_any(op, a, b);
 }
 #define AOT_BINARY(name, opcode) \
     static inline Value *name(Value *a, Value *b) { return aot_binary(opcode, a, b); }
