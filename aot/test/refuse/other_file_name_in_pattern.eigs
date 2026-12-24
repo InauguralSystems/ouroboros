@@ -1,0 +1,11 @@
+# EXPECT: function 'f' assigns 'total' in a pattern and can read it before that has run
+# VM: [6, 101, 100]
+# other_file_name_read_early with a pattern and a nested function.
+load_file of "_nested_other_file.eigs"
+define f(n) as:
+    if n > 2:
+        [total, rest] is [n, 1]
+    define add(q) as:
+        return q + total
+    return add of 1
+print of [f of 5, f of 1, total]

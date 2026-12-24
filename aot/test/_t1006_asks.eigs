@@ -1,0 +1,46 @@
+# Loaded by t1006. Nothing here binds `x`, `y` or `helper` at module level.
+define watch(n) as:
+    x is n
+    x is x * 2
+    x is x * 2
+    return [x, report of x, observe of x]
+define past(n) as:
+    x is n
+    x is x + 1
+    return [x, prev of x]
+define counts(n) as:
+    x is n
+    x is x + 1
+    return [x, when is x]
+define settles(n) as:
+    x is n
+    x is x / 2
+    x is x / 2
+    return [x, improving, stable]
+define caught(n) as:
+    try:
+        throw of n
+    catch x:
+        x is x + 1
+        y is x
+    x is y * 2
+    return [x, y]
+define listed(n) as:
+    x is [x * 2 for x in range of n]
+    return [x, len of x]
+define looped(n) as:
+    local out is []
+    for x in range of n:
+        x is x * 10
+        append of [out, x]
+    x is 5
+    for x in [7]:
+        append of [out, x]
+    append of [out, x]
+    return out
+define clash(n) as:
+    helper is n
+    return helper + 1
+define quiet(n) as:
+    x is n
+    return x + 1

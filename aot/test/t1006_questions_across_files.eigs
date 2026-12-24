@@ -1,0 +1,21 @@
+# ouroboros#453 in a program that asks questions about the shared name. The VM
+# keeps one history for each name in the source, whichever variable it is, so
+# the name of a function's own variable is still the one in the source.
+import _t1006_module
+x is 100
+y is "why"
+define helper(a) as:
+    return a
+load_file of "_t1006_asks.eigs"
+define state(at) as:
+    return [at, x, y, helper of 2]
+for n in [5, 1]:
+    print of [watch of n, past of n, counts of n, settles of n]
+    print of [caught of n, listed of n, looped of n, clash of n]
+    print of (state of n)
+print of (prev of x)
+print of [quiet of 7, prev of x]
+x is 101
+print of [quiet of 8, prev of x, report of x]
+print of [_t1006_module.keeps of 3, _t1006_module.asks of 0, _t1006_module.asks_own of 4, _t1006_module.x]
+print of [prev of x, state of "end"]

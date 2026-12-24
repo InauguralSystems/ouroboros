@@ -557,17 +557,19 @@ define collect_interrogated(node, out) as:
         local iop is unwrap of node[2]
         if iop[0] == "ident":
             out[(iop[1])] is 1
+            out[source_spelling of iop[1]] is 1
     for k in range of (len of node):
         collect_interrogated of [node[k], out]
     return 0
 
 # Does an assignment to `name` go into the history here (vm_trace_local_slot,
 # stamp_local_traced)? The VM records every write to a variable it keeps by
-# name, and a write to a slot only in a function that asks about that name.
+# name, and a write to a slot only in a function that asks about that name,
+# whichever variable the name means there.
 define traced_name(name) as:
     if g_traced != 1:
         return 0
-    if g_cur_interrogated[name] == 1:
+    if g_cur_interrogated[source_spelling of name] == 1:
         return 1
     if g_cur_binder_traced[name] != null:
         return g_cur_binder_traced[name]
@@ -877,9 +879,6 @@ g_envactive is 0
 g_lowerloc is 0
 define lv(name) as:
     return "__lv_" + (cn of name)
-# numeric `local` shadows of module globals in the CURRENT function (#109):
-# emit_stmt declares these at the `local` statement's site (C block scope).
-g_locshadow is {}
 # BOXED `local` shadows of module globals in the CURRENT function (#86,
 # F-OURO-35): reads/writes route through the aot_*_sh chain helpers, which
 # dispatch on __eigs_l binding presence AT RUNTIME — the VM's chain walk.
@@ -2897,7 +2896,7 @@ define emit_val(node, nm, bt) as:
         local iat is node[3]
         local spelled is ""
         if ie[0] == "ident":
-            spelled is c_escape of (module_fn_name of ie[1])
+            spelled is history_key of ie[1]
             local form is QUESTION_WORDS[ik]
             if ((len of node) >= 5) and (node[4] != null):
                 form is form + " .. when"
@@ -3506,7 +3505,7 @@ define borrowable_cvar(node, nm, bt) as:
     # reads apply to it as they do to a C-variable list. Before this,
     # `_exec_ctx[2] is op` was an incref'd name read plus a boxed store on
     # every emulated instruction.
-    if (g_mod_assigned[n[1]] == 1) and (nm[n[1]] != 1) and (g_cur_params[n[1]] != 1) and (g_locshadow[n[1]] != 1) and ((obs_name of n[1]) == 0) and (g_envloc[n[1]] != 1) and (g_boxshadow[n[1]] != 1) and ((can_be_rebound of n[1]) == 0) and ((g_elem_maps[n[1]] != null) or (g_shadow_tbl[n[1]] == 1)):
+    if (g_mod_assigned[n[1]] == 1) and (nm[n[1]] != 1) and (g_cur_params[n[1]] != 1) and ((obs_name of n[1]) == 0) and (g_envloc[n[1]] != 1) and (g_boxshadow[n[1]] != 1) and ((can_be_rebound of n[1]) == 0) and ((g_elem_maps[n[1]] != null) or (g_shadow_tbl[n[1]] == 1)):
         return env_readb of n[1]
     return ""
 
@@ -3767,7 +3766,7 @@ define new_counter(name, body, ind) as:
 define emit_own_scope(name, value, line, body, ind, nm, bt, minits, gf) as:
     local out is ""
     if (traced_name of name) == 1:
-        out is ind + "aot_set_location(aot_current_file, " + (str of line) + "); { Value* _ev = " + value + "; aot_trace_own_val(\"" + name + "\", _ev); val_decref(_ev); }\n"
+        out is ind + "aot_set_location(aot_current_file, " + (str of line) + "); { Value* _ev = " + value + "; aot_trace_own_val(\"" + (history_key of name) + "\", _ev); val_decref(_ev); }\n"
         out is out + (new_counter of [name, body, ind])
     if g_cur_bound_bit[name] == 1:
         out is out + ind + "int " + (cn of name) + "$b = 1;\n"
@@ -4157,6 +4156,10 @@ define emit_slot_store(name, expr, ind, nm, bt) as:
             return ind + "{ " + sip + sif + "(&" + (lv of name) + ", _sit, _sii); }\n"
     return ind + "aot_lv_set(&" + (lv of name) + ", " + (emit_val of [expr, nm, bt]) + ");\n"
 
+# The history files a variable under its name in the source.
+define history_key(name) as:
+    return c_escape of (source_spelling of (module_fn_name of name))
+
 # The history of a name holds the assignments of every variable called that,
 # but the count that `when is` reads belongs to the module's.
 define trace_fn(name) as:
@@ -4169,7 +4172,7 @@ define trace_fn(name) as:
 define observed_store(name, env, value, ind) as:
     local note is ""
     if (traced_name of name) == 1:
-        note is (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + (c_escape of name) + "\", _ov); "
+        note is (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + (history_key of name) + "\", _ov); "
     return ind + "{ Value* _ov = " + value + "; " + note + "aot_observe_val(" + env + ", \"" + (c_escape of name) + "\", _ov); }\n"
 
 # Record the value that the store just emitted gave `name`, a variable of the
@@ -4177,7 +4180,7 @@ define observed_store(name, env, value, ind) as:
 define record_store(name, ind, nm) as:
     if (traced_name of name) == 0:
         return ""
-    local key is "\"" + (c_escape of name) + "\", "
+    local key is "\"" + (history_key of name) + "\", "
     local note is "{ Value* _tv = " + (env_read_storage of name) + "; aot_trace_own_val(" + key + "_tv); val_decref(_tv); }"
     if g_genp[name] == 1:
         note is "aot_trace_own_val(" + key + (cn of name) + ");"
@@ -4247,10 +4250,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local note is ""
         if node[3] == "num":
             if (traced_name of name) == 1:
-                note is " aot_trace_assign(\"" + (c_escape of name) + "\", " + (cn of name) + ");"
+                note is " aot_trace_assign(\"" + (history_key of name) + "\", " + (cn of name) + ");"
             return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = " + (emit_num of [node[4], nm, bt, 0]) + ";" + note + " }\n"
         if (traced_name of name) == 1:
-            note is " aot_trace_own_val(\"" + (c_escape of name) + "\", " + (cn of name) + ");"
+            note is " aot_trace_own_val(\"" + (history_key of name) + "\", " + (cn of name) + ");"
         return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = aot_default(&__default_" + slot + ", " + (emit_val of [node[4], nm, bt]) + ");" + note + " }\n"
     if t == "_aot_file_begin":
         return ind + "aot_set_location(\"" + (c_escape of node[1]) + "\", " + (str of node[2]) + "); __aot_ln = " + (str of node[2]) + "; aot_frame_enter(\"<module>\");\n"
@@ -4279,7 +4282,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local fs_rhs is emit_val of [node[2], nm, bt]
             local fs_trace is ""
             if (traced_name of name) == 1:
-                fs_trace is (assignment_restamp of null) + "aot_trace_own_val(\"" + name + "\", __fv); "
+                fs_trace is (assignment_restamp of null) + "aot_trace_own_val(\"" + (history_key of name) + "\", __fv); "
             local fs_set is "aot_lv_set(&" + g_cur_for_slot[name]
             if g_threads == 1:
                 # A lambda on another thread can be reading the cell.
@@ -4408,37 +4411,12 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # so aot_observe_num's trace_record_obs stamps THIS entry's
                 # entropy/dH for `where/why/how is x at L`.
                 if (traced_name of name) == 1:
-                    return ind + "{ double __tv = " + orhs + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + name + "\", __tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
+                    return ind + "{ double __tv = " + orhs + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + (history_key of name) + "\", __tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
                 oa is oa + ind + "aot_observe_num(" + (env_at of name) + ", " + orhs + ");\n"
                 return oa
             local raw is 0
             if gf[name] == 1:
                 raw is 1
-            if ((len of node) >= 4) and (g_locshadow[name] == 1):
-                # #109: a validated numeric module-shadow `local` declares a
-                # fresh C local HERE — C block scoping from this point on is
-                # exactly the VM's chain-walk shadow (reads/writes before
-                # this line resolved to the file-scope global above).
-                local sty is "double"
-                if g_int[name] == 1:
-                    sty is "long"
-                local srhs is emit_num of [node[2], nm, bt, raw]
-                if (uses_ident of [node[2], name]) == 1:
-                    # self-referencing RHS (`local n is n + 1`): in C the
-                    # declared name is in scope in its own initializer, but
-                    # the VM evaluates the RHS BEFORE binding (it reads the
-                    # module global) — stage through a temp declared first,
-                    # so the RHS still resolves to the file-scope var.
-                    G_SH_N[0] is G_SH_N[0] + 1
-                    local stn is "__aot_sh" + (str of (G_SH_N[0]))
-                    local _lbset is ""
-                    if g_cur_bound_bit[name] == 1:
-                        _lbset is ind + (cn of name) + "$b = 1;\n"
-                    return ind + sty + " " + stn + " = " + srhs + ";\n" + ind + sty + " " + (cn of name) + " = " + stn + ";\n" + _lbset + (record_store of [name, ind, nm])
-                if g_cur_bound_bit[name] == 1:
-                    # (round 119) a `local` declaration is a binding too
-                    return ind + sty + " " + (cn of name) + " = " + srhs + ";\n" + ind + (cn of name) + "$b = 1;\n" + (record_store of [name, ind, nm])
-                return ind + sty + " " + (cn of name) + " = " + srhs + ";\n" + (record_store of [name, ind, nm])
             if g_cur_shadowbit[name] == 1:
                 # (round 151, #197) outward only if the module binding exists
                 # at call time (its bit); otherwise a call-local, which does
@@ -4455,7 +4433,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # A scoped multi-line binary restores its parent expression
                 # line, not the statement's filing line, so mirror that
                 # separate store boundary before recording history.
-                asn is asn + ind + (assignment_restamp of null) + (trace_fn of name) + "(\"" + name + "\", " + (cn of name) + ");\n"
+                asn is asn + ind + (assignment_restamp of null) + (trace_fn of name) + "(\"" + (history_key of name) + "\", " + (cn of name) + ");\n"
             return asn
         if (is_num_expr of [node[2], nm, bt]) == 1:
             if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
@@ -4467,14 +4445,14 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # window was short one entry.
                 local o3 is ""
                 if (traced_name of name) == 1:
-                    return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + name + "\", __tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
+                    return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + (history_key of name) + "\", __tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
                 o3 is o3 + ind + "aot_observe_num(" + (env_at of name) + ", " + (emit_num of [node[2], nm, bt, 0]) + ");\n"
                 return o3
             if (traced_name of name) == 1:
                 # traced but UNOBSERVED: the numeric store to a demoted name
                 # still records on the tape (staged through a temp so the RHS
                 # is emitted once)
-                return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + name + "\", __tv); " + (env_write_num of [name, "__tv"]) + " }\n"
+                return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "(\"" + (history_key of name) + "\", __tv); " + (env_write_num of [name, "__tv"]) + " }\n"
             return ind + (env_write_num of [name, (emit_num of [node[2], nm, bt, 0])]) + "\n"
         if (g_lowerloc == 1) and (g_envloc[name] == 1):
             return (emit_slot_store of [name, node[2], ind, nm, bt]) + (record_store of [name, ind, nm])
@@ -4493,7 +4471,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # walk entropy exactly as the VM does.
             local ova is ""
             if (traced_name of name) == 1:
-                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + name + "\", __ov); aot_observe_val(" + (env_at of name) + ", __ov); }\n"
+                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + (history_key of name) + "\", __ov); aot_observe_val(" + (env_at of name) + ", __ov); }\n"
                 return ova
             return ind + "aot_observe_val(" + (env_at of name) + ", " + (emit_val of [node[2], nm, bt]) + ");\n"
         local wc is ic_cache of 0
@@ -4509,7 +4487,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # The boxed path had never traced at all; only the numeric path
             # carried aot_trace_assign. A claim that an intersection is closed
             # must name every axis it was closed along.
-            return ind + "{ " + wc[0] + "Value* __tv = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + name + "\", __tv); aot_set_ic(" + (env_at of name) + ", " + wc[1] + ", __tv); }\n"
+            return ind + "{ " + wc[0] + "Value* __tv = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_fn of name) + "_val(\"" + (history_key of name) + "\", __tv); aot_set_ic(" + (env_at of name) + ", " + wc[1] + ", __tv); }\n"
         return ind + "{ " + wc[0] + "aot_set_ic(" + (env_at of name) + ", " + wc[1] + ", " + (emit_val of [node[2], nm, bt]) + "); }\n"
     if t == "index_assign":
         if (len of node) >= 5:
@@ -4599,7 +4577,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # the VM's closure (ouroboros#293, #424).
         local home is g_nst_home[node[1]]
         local made is ind + "aot_define(&__sc_" + home[0] + ", " + (str of home[1]) + ", &__nst_" + (cn of node[1]) + ", " + (capture_args of [node[2], nm, bt]) + ");\n"
-        if (len of (history_keys of node[1])) > 0:
+        if (reads_definition of node[1]) == 1:
             made is made + ind + (record_definition of [node[1], (nested_ref of [node[1], "aot_def_fn"])]) + "\n"
         return made
     if t == "_record_def":
@@ -4862,6 +4840,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # A function's loop variable is its own (aot_trace_own). It is recorded
         # if the function asks about it or the loop has a scope of its own.
         local record is "aot_trace_assign"
+        local filed is history_key of fvar
         local traced is g_traced
         if (G_CUR_FN[0]) != "<module>":
             record is "aot_trace_own"
@@ -5104,7 +5083,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 fo is fo + ind + "    { Value* _cell = make_list(1); list_append_owned(_cell, make_null()); aot_lv_set(&" + cell_hold + ", _cell); }\n"
             fo is fo + ind + "    aot_lv_set(&" + slot_binder + ", aot_iter_get(" + itv + ", " + kv + "));\n"
             if traced == 1:
-                fo is fo + ind + "    { Value* __fv = aot_lv_get(&" + slot_binder + "); aot_trace_own_val(\"" + fvar + "\", __fv); val_decref(__fv); }\n"
+                fo is fo + ind + "    { Value* __fv = aot_lv_get(&" + slot_binder + "); aot_trace_own_val(\"" + filed + "\", __fv); val_decref(__fv); }\n"
             lsc_nm_prev is nm[fvar]
             nm[fvar] is 0
             lsc_seeded is 1
@@ -5121,7 +5100,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             else:
                 fo is fo + ind + "    " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
             if traced == 1:
-                fo is fo + ind + "    " + record + "(\"" + fvar + "\", " + (cn of fvar) + ");\n"
+                fo is fo + ind + "    " + record + "(\"" + filed + "\", " + (cn of fvar) + ");\n"
         elif lscope == 0:
             if g_genp[fvar] == 1:
                 # A generic PARAMETER as the loop binder. Every read of a genp
@@ -5145,7 +5124,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 fo is fo + ind + "    { Value* _old = " + (cn of fvar) + "; " + (cn of fvar) + " = aot_iter_get(" + itv + ", " + kv + "); if (" + (cn of fvar) + "$own) val_decref(_old); " + (cn of fvar) + "$own = 1; }\n"
                 if traced == 1:
                     # see the unboxed arm: binder stores trace in every scope
-                    fo is fo + ind + "    " + record + "_val(\"" + fvar + "\", " + (cn of fvar) + ");\n"
+                    fo is fo + ind + "    " + record + "_val(\"" + filed + "\", " + (cn of fvar) + ");\n"
             elif (g_cur_params[fvar] == 1) and ((obs_name of fvar) == 0):
                 # a NUMERIC parameter as binder, where unboxing is off because
                 # the program is TRACED. The param lives in a C double and
@@ -5158,7 +5137,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # below is the right one.
                 fo is fo + ind + "    " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
                 if traced == 1:
-                    fo is fo + ind + "    " + record + "(\"" + fvar + "\", " + (cn of fvar) + ");\n"
+                    fo is fo + ind + "    " + record + "(\"" + filed + "\", " + (cn of fvar) + ");\n"
             elif (lscope == 0) and (nm[fvar] == 1) and ((obs_name of fvar) == 0):
                 # (round 145, #161 cell 2) the block-local shadow below is a C
                 # double, so the iterable must PROVABLY yield numbers (the round-120
@@ -5211,15 +5190,15 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 else:
                     fo is fo + ind + "    " + (cn of fvar) + " = aot_num_ck_at(aot_iter_get(" + itv + ", " + kv + "), \"" + (c_escape of (G_CUR_FN[0])) + ": for-in " + (c_escape of fvar) + "\");\n"
                 if traced == 1:
-                    fo is fo + ind + "    " + record + "(\"" + fvar + "\", " + (cn of fvar) + ");\n"
+                    fo is fo + ind + "    " + record + "(\"" + filed + "\", " + (cn of fvar) + ");\n"
             elif (g_lowerloc == 1) and (g_envloc[fvar] == 1):
                 if traced == 1:
-                    fo is fo + ind + "    { Value* __fv = aot_iter_get(" + itv + ", " + kv + "); " + record + "_val(\"" + fvar + "\", __fv); aot_lv_set(&" + (lv of fvar) + ", __fv); }\n"
+                    fo is fo + ind + "    { Value* __fv = aot_iter_get(" + itv + ", " + kv + "); " + record + "_val(\"" + filed + "\", __fv); aot_lv_set(&" + (lv of fvar) + ", __fv); }\n"
                 else:
                     fo is fo + ind + "    aot_lv_set(&" + (lv of fvar) + ", aot_iter_get(" + itv + ", " + kv + "));\n"
             else:
                 if traced == 1:
-                    fo is fo + ind + "    { Value* __fv = aot_iter_get(" + itv + ", " + kv + "); " + record + "_val(\"" + fvar + "\", __fv); aot_set(" + (env_at of fvar) + ", __fv); }\n"
+                    fo is fo + ind + "    { Value* __fv = aot_iter_get(" + itv + ", " + kv + "); " + record + "_val(\"" + filed + "\", __fv); aot_set(" + (env_at of fvar) + ", __fv); }\n"
                 else:
                     fo is fo + ind + "    aot_set(" + (env_at of fvar) + ", aot_iter_get(" + itv + ", " + kv + "));\n"
         # A for binding is a user-visible assignment on every iteration.
@@ -9661,27 +9640,6 @@ define collect_plain_assigns(node, acc) as:
     return 0
 
 # ---- numeric `local` shadows of module globals (#109) ------------------
-# A `local NAME` shadowing a NUMERIC module global compiles to a C local
-# declared AT THE `local` STATEMENT'S SITE, so C block scoping reproduces
-# the VM's chain-walk shadow semantics (oracle-probed at v0.39.0):
-#   - reads/writes BEFORE the `local` line hit the module binding
-#     (GET_NAME/SET_NAME find the module env — the frame binding does not
-#     exist yet);
-#   - from the `local` line on, every read/write in its scope hits the
-#     shadow; the module binding is untouched;
-#   - recursion gets a fresh shadow per call (C stack locals for free).
-# What C block scope CANNOT reproduce, and sh_validate_block refuses:
-#   - the VM shadow outliving its block (a `local` inside a loop/if is
-#     still visible for the REST OF THE FUNCTION — probe: nested-in-loop
-#     `local k`, read after the loop, VM answers the shadow, a C local
-#     would answer the global);
-#   - iteration carry (an occurrence before the decl inside the decl's
-#     own loop reads the PREVIOUS iteration's shadow in the VM, the
-#     global in C) — hence a nested decl must dominate every occurrence;
-#   - a nested define/lambda reading the name (VM probe: the nested fn
-#     sees the encloser's LIVE shadow; a lifted C fn would read the
-#     file-scope global, and a capbind capture is a stale snapshot).
-
 # Does `name` occur in `node` in ANY role — ident read, assign target,
 # for-var, catch-var, or a capbind capture (a lifted nested define that
 # reads it)? Over-counting is safe (refusal); under-counting is the
@@ -9703,20 +9661,6 @@ define sh_touches(node, name) as:
         if (sh_touches of [node[k], name]) == 1:
             return 1
     return 0
-
-# Count `local NAME` decls (4th-element-marked assigns) in a subtree.
-define sh_count_decls(node, name) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    local n is 0
-    if (node[0] == "assign") and (node[1] == name):
-        if (len of node) >= 4:
-            n is 1
-    for k in range of (len of node):
-        n is n + (sh_count_decls of [node[k], name])
-    return n
 
 # Does a lambda, or a nested function's captures, reference the name? Neither
 # can see a block-scoped shadow, and a capture is a value snapshot, not the
@@ -9754,132 +9698,6 @@ define sh_binds(node, name) as:
     for k in range of (len of node):
         if (sh_binds of [node[k], name]) == 1:
             return 1
-    return 0
-
-# Validate one block for the decl-at-site emission. Returns:
-#   0 — invalid (refuse the shadow);
-#   2 — valid, no occurrence before the decl;
-#   3 — valid, occurrences before the decl exist (depth-0 only: they read
-#       the file-scope global, so the name must NOT be int-typed — the
-#       global's C storage class is the MODULE scope's, not this body's).
-# depth0=1 only for the function body itself: there a pre-decl occurrence
-# runs exactly once, before the binding exists on every path (no enclosing
-# loop can re-enter), so the C global read matches the VM's chain walk.
-define sh_validate_block(stmts, name, depth0) as:
-    local state is 0
-    local had_pre is 0
-    for i in range of (len of stmts):
-        local st is unwrap of stmts[i]
-        if state == 2:
-            # the decl's block closed (nested container) — the VM shadow
-            # would still be visible here, a C block-scope local is not.
-            if (sh_touches of [st, name]) == 1:
-                return 0
-        elif state == 1:
-            # decl live at this level: occurrences fine; a SECOND decl of
-            # the same name is refused by the caller's count==1 check.
-            state is 1
-        elif ((type of st) == "list") and ((len of st) > 0) and (st[0] == "assign") and (st[1] == name) and ((len of st) >= 4):
-            # the decl itself at this level. A self-referencing RHS
-            # (`local n is n + 1`) reads the global — correct only when
-            # this line runs at most once before binding, i.e. depth 0.
-            if depth0 == 0:
-                if (sh_touches of [st[2], name]) == 1:
-                    return 0
-            state is 1
-        elif (sh_count_decls of [st, name]) > 0:
-            # decl nested inside a container statement
-            if (sh_container_ok of [st, name]) == 0:
-                return 0
-            state is 2
-        elif (sh_touches of [st, name]) == 1:
-            if depth0 == 0:
-                return 0
-            had_pre is 1
-    if state == 0:
-        return 0
-    if had_pre == 1:
-        return 3
-    return 2
-
-# Does the only `local name` run before every other use of the name?
-define sh_declared_first(body, name) as:
-    if ((sh_count_decls of [body, name]) != 1) or ((sh_validate_block of [body, name, 1]) != 2):
-        return 0
-    return 1 - (sh_decl_reads of [body, name])
-
-define sh_decl_reads(node, name) as:
-    if (nst_is_node of node) == 0:
-        return 0
-    if (node[0] == "assign") and (node[1] == name) and ((len of node) >= 4):
-        return sh_touches of [node[2], name]
-    for part in node:
-        if (sh_decl_reads of [part, name]) == 1:
-            return 1
-    return 0
-
-# The decl sits inside `st` (an if/loop/for/try/unobserved). Its
-# condition/iterable/catch-name must not touch the name (they execute
-# outside the C scope; under iteration the VM would already see the
-# shadow), sibling sub-blocks must not touch it, and the sub-block holding
-# the decl must itself validate (recursively, depth0=0).
-define sh_container_ok(st, name) as:
-    local t is st[0]
-    if t == "if":
-        if (sh_touches of [st[1], name]) == 1:
-            return 0
-        local tc is sh_count_decls of [st[2], name]
-        local ec is sh_count_decls of [st[3], name]
-        if (tc > 0) and (ec > 0):
-            return 0
-        if tc > 0:
-            if (sh_touches of [st[3], name]) == 1:
-                return 0
-            if (sh_validate_block of [st[2], name, 0]) == 0:
-                return 0
-            return 1
-        if (sh_touches of [st[2], name]) == 1:
-            return 0
-        if (sh_validate_block of [st[3], name, 0]) == 0:
-            return 0
-        return 1
-    if t == "loop":
-        if (sh_touches of [st[1], name]) == 1:
-            return 0
-        if (sh_validate_block of [st[2], name, 0]) == 0:
-            return 0
-        return 1
-    if t == "for":
-        if st[1] == name:
-            return 0
-        if (sh_touches of [st[2], name]) == 1:
-            return 0
-        if (sh_validate_block of [st[3], name, 0]) == 0:
-            return 0
-        return 1
-    if t == "try":
-        if st[2] == name:
-            return 0
-        local yc is sh_count_decls of [st[1], name]
-        local cc is sh_count_decls of [st[3], name]
-        if (yc > 0) and (cc > 0):
-            return 0
-        if yc > 0:
-            if (sh_touches of [st[3], name]) == 1:
-                return 0
-            if (sh_validate_block of [st[1], name, 0]) == 0:
-                return 0
-            return 1
-        if (sh_touches of [st[1], name]) == 1:
-            return 0
-        if (sh_validate_block of [st[3], name, 0]) == 0:
-            return 0
-        return 1
-    if t == "unobserved":
-        if (sh_validate_block of [st[1], name, 0]) == 0:
-            return 0
-        return 1
-    # unknown container kind: refuse rather than guess.
     return 0
 
 # Is `name` bound to a genuine BUILTIN in the runtime's global env? Cached
@@ -10301,7 +10119,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 _shp is 1
         if _shp == 0:
             if gbt[_lmn[k]] == 1:
-                throw of ("AOT: `local " + _lmn[k] + "` shadowing a module BUFFER binding is not supported (the global is a file-scope C variable, invisible to the env chain)")
+                refuse_shadow of [_lmn[k], "the module's variable is a buffer, which is a C variable"]
             if gnm[_lmn[k]] != null:
                 if gnm[_lmn[k]] != 1:
                     # BOXED module global (string/list/dict/null-valued):
@@ -10499,79 +10317,32 @@ define emit_function(fn, finfo, gnm, gbt) as:
     for v in keys of g_native_int:
         g_int[v] is 1
     g_int is module_unclassify of g_int
-    # Numeric module-shadow `local` validation (#109). Runs after inference
-    # so it can consult lnm (every assignment to the shadow must stay
-    # numeric — the seeded fnm keeps the name on the numeric emission path
-    # regardless, which would be the silent-wrong class for a boxed RHS).
-    g_locshadow is {}
-    for k in range of (len of _shcand):
-        local shn is _shcand[k]
-        local shwhy is ""
-        if ((obs_name of shn) == 1) or (g_interrogated_names[shn] == 1):
-            # Asked about by name, so it lives in the call's environment. A
-            # read before the `local` runs would mean the module's variable;
-            # that one is a C variable unless the module observes it too.
-            if ((obs_mod_name of shn) == 1) or ((sh_declared_first of [body, shn]) == 1):
-                append of [_bshcand, shn]
-                continue
-            shwhy is "the function asks about it, and uses the name before the `local`"
-        elif lnm[shn] != 1:
-            shwhy is "non-numeric assignment to the shadow"
-        elif (sh_count_decls of [body, shn]) != 1:
-            # two decls: the second C decl would either collide (same block)
-            # or nest (VM rebinds ONE binding; C would layer two).
-            shwhy is "more than one `local " + shn + "` in the function"
+    # A `local` over a module variable has a private name by now (own_local),
+    # unless the name can mean either variable where it is used. That is looked
+    # up at run time, which needs both in an environment. A number of the
+    # module is in one only if the module observes it.
+    for shn in _shcand:
+        if (obs_mod_name of shn) == 1:
+            append of [_bshcand, shn]
         elif (sh_deferred_ref of [body, shn]) == 1:
-            # VM probe: a nested fn's chain walk sees the encloser's LIVE
-            # shadow; a lifted C fn reads the file-scope global and a
-            # capbind capture is a stale value snapshot.
-            shwhy is "the name is referenced by a nested define/lambda"
+            refuse_shadow of [shn, "the name is referenced by a nested define/lambda"]
         elif (sh_binds of [body, shn]) == 1:
-            # a binder is not a chain-walk write — the VM loop-scopes a
-            # for-var over the shadow (post-loop reads see the SHADOW, not
-            # the last iterate); the C emission would write the shadow
-            # through. Refuse anywhere in the body (a pre-decl binder has
-            # its own module-scope twin, see the issue referenced by
-            # F-OURO-33).
-            shwhy is "the name is re-bound as a for/catch/comprehension variable"
+            refuse_shadow of [shn, "the name is re-bound as a for/catch/comprehension variable"]
         else:
-            local shv is sh_validate_block of [body, shn, 1]
-            if shv == 0:
-                shwhy is "the shadow's C block scope would not cover every later use (the VM binding lives to end-of-function)"
-            elif shv == 3:
-                # occurrences BEFORE the decl read the file-scope global,
-                # whose C storage class is the MODULE scope's — drop the
-                # int typing so those reads go through double (exact for
-                # a long global; a double global read as long would
-                # truncate).
-                g_int[shn] is 0
-        if shwhy == "":
-            g_locshadow[shn] is 1
-        else:
-            throw of ("AOT: `local " + (shown_name of shn) + "` shadowing a module binding is not supported here (" + shwhy + ")")
-    # BOXED module-shadow `local` validation (#86, F-OURO-35). Unlike the
-    # numeric class above (#109: C block-scope decl-at-site, which needs
-    # the sh_validate_block occurrence discipline), a boxed shadow is a
-    # per-call-env binding whose reads/writes dispatch on __eigs_l binding
-    # presence AT RUNTIME (aot_get_sh/aot_set_sh) — the VM's chain walk
-    # itself. The dynamic shapes are therefore exact with no occurrence
-    # analysis: pre-decl reads/writes hit the module binding, iteration
-    # carry serves the previous iteration's shadow, a nested decl outlives
-    # its block, re-decls rebind the one frame binding, recursion gets a
-    # fresh shadow per call, and a numeric re-assign of the shadow just
-    # rebinds it (all oracle-probed at v0.39.0). What stays refused:
-    # a nested define/lambda reading the name (a lifted C fn
-    # cannot see __eigs_l; a capbind capture is a stale snapshot), binder
-    # re-binding (#110's rule — the VM loop-scopes a for/catch/listcomp
-    # var OVER the shadow, a third semantics), and shadows the inference
-    # classified buffer/tensor (their storage is a C variable, not the
-    # env — routing them here would silently bypass that storage).
+            refuse_shadow of [shn, "it may not have run when the name is used"]
+    # Both variables are in environments: the function's in __eigs_l, the
+    # module's in __eigs_g (#86, F-OURO-35). Reads and writes find the binding
+    # there is at run time (aot_get_sh, aot_set_sh), as the VM's walk does: the
+    # module's before the `local` has run, the function's afterwards, also in
+    # the next pass of a loop. Refused: a nested function or lambda that reads
+    # the name, since it cannot see __eigs_l; a loop, `catch` or comprehension
+    # variable of the name; and buffers and tensors, which are C variables.
     g_boxshadow is {}
     local _bsh_any is 0
     for k in range of (len of _bshcand):
         local bshn is _bshcand[k]
         local bwhy is ""
-        if (g_interrogated_names[bshn] == 1) and ((sh_declared_first of [body, bshn]) == 0):
+        if g_interrogated_names[bshn] == 1:
             bwhy is "the function asks about it, and uses the name before the `local`"
         elif (sh_deferred_ref of [body, bshn]) == 1:
             bwhy is "the name is referenced by a nested define/lambda"
@@ -10590,7 +10361,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             fnm[bshn] is 0
             g_int[bshn] is 0
         else:
-            throw of ("AOT: `local " + (shown_name of bshn) + "` shadowing a module binding is not supported here (" + bwhy + ")")
+            refuse_shadow of [bshn, bwhy]
     # for-in loop-var unboxing: eligible vars become C doubles for the body
     # emission (fnm) and the for emitter binds the C name per iteration.
     g_forunbox is {}
@@ -11081,6 +10852,184 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_cond_env is {}
     return _result
 
+# ---- a name that several source files use (#453) ----
+# In a top-level function a plain assignment reaches the module's variable only
+# if the function's own file binds the name at module level. Otherwise it makes
+# a variable of the function, as `local` does (compiler.c, emit_assign_for_tos).
+# The rest of this compiler knows one set of module names for all files. So
+# where only another file binds the name, the function's variable gets a private
+# name before any analysis.
+define keep_files_apart(stmts) as:
+    G_FACTS is {}
+    G_SAYS_LOCAL is {}
+    local bound is {}
+    for s in stmts:
+        note_file_names of [s, bound]
+    for s in stmts:
+        local fn is unwrap of s
+        if fn[0] == "func":
+            G_FN_AT[fn[1]] is [s[1], s[3]]
+            for name in keys of (collect_assigns of [fn[3], {}]):
+                if list_contains of [fn[2], name]:
+                    continue
+                if (binds_outside of [name, fn]) == 1:
+                    if (declares of [fn[3], name]) == 1:
+                        own_local of [fn[3], name, fn]
+                elif (bound[name] == 1) and ((assigns_name of [fn[3], name]) == 1):
+                    own_variable of [fn, name]
+            own_nested_locals of [fn[3], bound]
+    return 0
+
+# A nested function looks its other names up when it runs, so only its `local`s
+# are certain to be its own.
+define own_nested_locals(node, bound) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if node[0] == "func":
+        for name in keys of (collect_assigns of [node[3], {}]):
+            if ((bound[name] == 1) or ((aot_is_builtin_name of name) == 1)) and ((declares of [node[3], name]) == 1):
+                if (list_contains of [node[2], name]) == false:
+                    own_local of [node[3], name, null]
+    for part in nst_parts of node:
+        own_nested_locals of [part, bound]
+    return 0
+
+# Can a plain assignment to `name` leave `fn`?
+define binds_outside(name, fn) as:
+    if (file_binds of [name, fn[1]]) == 1:
+        return 1
+    # Only the main file is compiled where it can see the builtins.
+    if ((G_FN_AT[fn[1]])[1] == G_MAIN_FILE[0]) and ((aot_is_builtin_name of name) == 1):
+        return 1
+    return 0
+
+# Does `node` assign the `name` seen there, outside nested functions?
+define assigns_name(node, name) as:
+    if ((nst_is_node of node) == 0) or (node[0] == "func"):
+        return 0
+    if (statement_binds of node)[name] == 1:
+        return 1
+    for part in parts_seeing of [node, name]:
+        if (assigns_name of [part, name]) == 1:
+            return 1
+    return 0
+
+# `name` is a variable of `fn` alone. Give it a private name, so that nothing
+# takes it for the other file's variable. Before its first assignment the name
+# still means that one.
+define own_variable(fn, name) as:
+    local body is fn[3]
+    if (no_slot_names of fn)[name] != 1:
+        # The VM keeps it in a slot. Every use after the first assignment in the
+        # text means the slot, whether that one has run or not.
+        return rename_from_first of [body, name, own_name of [name, fn], [0]]
+    local first is 0
+    loop while ((assigns_name of [body[first], name]) == 0) and ((closure_sees of [body[first], name]) == 0):
+        first is first + 1
+    local st is unwrap of body[first]
+    local direct is 0
+    if ((statement_binds of st)[name] == 1) and ((closure_sees of [st, name]) == 0):
+        direct is 1
+    local rest is body[first:]
+    if (direct == 1) or (((closure_sees of [rest, name]) == 0) and ((def_before_reads_all of [rest, [name]])[name] == 1)):
+        local own is own_name of [name, fn]
+        local renamed is {}
+        renamed[name] is own
+        if direct == 1:
+            rename_from_first of [st, name, own, [0]]
+            first is first + 1
+        return rename_functions of [body[first:], renamed, null]
+    if G_SAYS_LOCAL[fn[1]] == null:
+        G_SAYS_LOCAL[fn[1]] is {}
+    (G_SAYS_LOCAL[fn[1]])[name] is 1
+    return declare_own of [fn, body, name]
+
+# The function declares `name` with `local`, and its file has that name too (or
+# it is a builtin). In the VM the name means the function's variable from when
+# a `local` has run. Give it a private name if that is certain for every use
+# that comes later in the text; if not, it is looked up at run time.
+define own_local(body, name, fn) as:
+    local first is 0
+    loop while ((declares of [body[first], name]) == 0) and ((closure_sees of [body[first], name]) == 0):
+        first is first + 1
+    local st is unwrap of body[first]
+    if (closure_sees of [st, name]) == 1:
+        return 0
+    local rest is body[first:]
+    if st[0] != "assign":
+        if ((closure_sees of [rest, name]) == 1) or ((def_before_reads_all of [rest, [name]])[name] == 0) or ((def_before_reads_all of [rest, [name], 2])[name] == 0):
+            return 0
+    local renamed is {}
+    renamed[name] is own_name of [name, fn]
+    if st[0] == "assign":
+        st[1] is renamed[name]
+        rest is body[(first + 1):]
+    return rename_functions of [rest, renamed, null]
+
+# A private name for the variable `name` of the top-level function `fn` (null
+# for one of a nested function). What the VM decides by names goes by the ones
+# in the source, so look before the first one changes.
+define own_name(name, fn) as:
+    local own is "@own" + (str of (G_LIFT_N[0])) + "_" + name
+    G_LIFT_N[0] is G_LIFT_N[0] + 1
+    G_SOURCE_NAMES[own] is source_spelling of name
+    if fn != null:
+        local by_name is no_slot_names of fn
+        by_name[own] is by_name[name]
+        local facts is facts_of of fn
+        facts.captured[own] is facts.captured[name]
+        facts.asked[own] is facts.asked[name]
+    return own
+
+define rename_from_first(node, name, own, passed) as:
+    # Closures cannot see a slot: what they call `name` is the outer one.
+    if ((nst_is_node of node) == 0) or (node[0] == "func") or (node[0] == "lambda"):
+        return 0
+    if node[0] == "ident":
+        if (node[1] == name) and (passed[0] == 1):
+            node[1] is own
+        return 0
+    for part in parts_seeing of [node, name]:
+        rename_from_first of [part, name, own, passed]
+    if (statement_binds of node)[name] == 1:
+        passed[0] is 1
+        if node[0] == "assign":
+            node[1] is own
+        else:
+            for i in range of (len of node[1]):
+                if (node[1])[i] == name:
+                    (node[1])[i] is own
+    return 0
+
+# Keep the name, but say `local`, which is the same to the VM. The compiler can
+# look up such a variable where it is used.
+G_SAYS_LOCAL is {}     # function -> the names this was done for
+
+define refuse_shadow(name, why) as:
+    local shown is shown_name of name
+    local own is G_SAYS_LOCAL[(G_EMIT_FN[0])]
+    if (own != null) and (own[name] == 1):
+        throw of ("AOT: function '" + (module_fn_name of (G_CUR_FN[0])) + "' can read '" + shown + "' before it assigns it. In the VM the name then means the variable of another file. Compiled code cannot decide that here (" + why + "), so this is refused. Give one of the two another name.")
+    throw of ("AOT: `local " + shown + "` shadowing a module binding is not supported here (" + why + ")")
+
+define declare_own(fn, node, name) as:
+    if ((nst_is_node of node) == 0) or (node[0] == "func"):
+        return 0
+    if (type of (node[0])) == "list":
+        # Statements in order: one that is sure to run declares it for the rest.
+        for st in node:
+            declare_own of [fn, st, name]
+            if (statement_binds of (unwrap of st))[name] == 1:
+                return 1
+        return 0
+    if (node[0] == "assign") and (node[1] == name) and ((len of node) < 4):
+        append of [node, 1]
+    if (node[0] == "destructure") and (list_contains of [node[1], name]):
+        throw of ("AOT: function '" + (module_fn_name of fn[1]) + "' assigns '" + name + "' in a pattern and can read it before that has run. In the VM the name then means the variable of another file, so this is refused. Give one of the two another name.")
+    for part in parts_seeing of [node, name]:
+        declare_own of [fn, part, name]
+    return 0
+
 # ---- a variable with a function's name (#441) ----
 # The rest of this compiler keys functions by name, program-wide. So when a
 # `local`, a `for` or a `catch` binds the name of a top-level function, that
@@ -11095,7 +11044,6 @@ define set_functions_aside(stmts) as:
     g_hidden_fns is {}
     G_ASKED is {}
     collect_interrogated of [["block", stmts], G_ASKED]
-    G_FACTS is {}
     local bound is {}
     nst_names_bound of [stmts, bound]
     local tops is []
@@ -11106,8 +11054,14 @@ define set_functions_aside(stmts) as:
             if (bound[name] == 1) and (g_hidden_fns[name] == null):
                 g_hidden_fns[name] is "@fn" + (str of (len of (keys of g_hidden_fns))) + "_" + name
                 g_lift_source[g_hidden_fns[name]] is name
+                G_SAYS_LOCAL[g_hidden_fns[name]] is G_SAYS_LOCAL[name]
             if g_hidden_fns[name] != null:
                 fn[1] is g_hidden_fns[name]
+                local known is G_FACTS[name]
+                if known != null:
+                    known.fn_name is fn[1]
+                    known.home is fn[1]
+                    G_FACTS[fn[1]] is known
             G_FN_AT[fn[1]] is [s[1], s[3]]
             append of [tops, fn]
     if (len of (keys of g_hidden_fns)) == 0:
@@ -11136,7 +11090,7 @@ define called_name(fn) as:
 # whole program, and defining a function adds the function to it. When the
 # program reads the history of a name that a function has too, compiled code
 # records the definition where it runs.
-g_history_read is {}   # name a history is kept under -> its source spelling
+g_history_read is {}   # name in the source -> 1: the program reads its history
 
 define collect_history_reads(node) as:
     if (nst_is_node of node) == 0:
@@ -11147,24 +11101,18 @@ define collect_history_reads(node) as:
         if (len of node) >= 5:
             past is past or node[4] != null
         if past and (subject[0] == "ident"):
-            local key is module_fn_name of subject[1]
-            if (module_public of key) == 1:
-                key is module_key of key
-            g_history_read[key] is source_spelling of key
+            g_history_read[(source_spelling of (module_fn_name of subject[1]))] is 1
     for part in nst_parts of node:
         collect_history_reads of part
     return 0
 
-# The histories that the definition of `fn` belongs in.
-define history_keys(fn) as:
-    local source is module_fn_name of fn
-    return [key for key in keys of g_history_read if g_history_read[key] == source]
+define reads_definition(fn) as:
+    if g_history_read[(source_spelling of (module_fn_name of fn))] == 1:
+        return 1
+    return 0
 
 define record_definition(fn, value) as:
-    local out is "{ Value *__def = " + value + ";"
-    for key in history_keys of fn:
-        out is out + " trace_assign(\"" + (c_escape of key) + "\", slot_from_heap(__def));"
-    return out + " val_decref(__def); }"
+    return "{ Value *__def = " + value + "; trace_assign(\"" + (history_key of fn) + "\", slot_from_heap(__def)); val_decref(__def); }"
 
 # Every name a `local`, a `for` or a `catch` under `node` binds.
 define nst_names_bound(node, out) as:
@@ -12138,7 +12086,7 @@ define kept_by_name(name, top, by_name) as:
     if (by_name[name] == 1) or ((file_binds of [name, top]) == 1):
         return 1
     # Only the main file is compiled where it can see the builtins.
-    if ((G_FN_AT[top])[1] == G_MAIN_FILE[0]) and ((aot_is_builtin_name of name) == 1):
+    if ((G_FN_AT[top])[1] == G_MAIN_FILE[0]) and ((aot_is_builtin_name of (source_spelling of name)) == 1):
         return 1
     return 0
 
@@ -12852,8 +12800,6 @@ define lift_nested_fn(node, later, cx, out_funcs) as:
             if g_func_names[name] == 1:
                 refuse_function_write of [name, cx.fn]
             local spelled is source_spelling of name
-            if (file_binds of [name, cx.top]) == 0:
-                throw of ("AOT: nested define '" + shown + "' reads '" + spelled + "', which '" + cx.fn + "' assigns without `local`. Another file binds '" + spelled + "' at module level, but this one doesn't, so in the VM the variable belongs to '" + cx.fn + "'. Compiled code has one variable of that name for all files (ouroboros#453), so this is refused. Use another name in '" + cx.fn + "'.")
             throw of ("AOT: nested define '" + shown + "' reads '" + spelled + "', which '" + cx.fn + "' assigns without `local`. Whether that writes the module's variable or makes one of the function's own depends on whether the module has bound it by then, which is not known at build time, so this is refused. Bind '" + spelled + "' at module level before anything calls '" + cx.fn + "', or use another name in '" + cx.fn + "'.")
     local rebound is collect_assigns of [later, {}]
     local binders is {}
@@ -14114,6 +14060,7 @@ define emit_program(ast) as:
     if ast[0] == "block":
         stmts is ast[1]
     nst_reset of []
+    keep_files_apart of stmts
     set_functions_aside of stmts
     # Temporal programs: record assignments on the trace tape. PROGRAM-wide:
     # see g_prog_traced's declaration for the cross-scope divergence that
@@ -14414,7 +14361,7 @@ define emit_program(ast) as:
             funcs is (append of [funcs, u])
             # An imported module's function is a variable of the module, and
             # recorded as one.
-            if (G_MODULE_IMPLS[u[1]] == null) and ((len of (history_keys of u[1])) > 0):
+            if (G_MODULE_IMPLS[u[1]] == null) and ((reads_definition of u[1]) == 1):
                 local st is stmts[k]
                 append of [rest, concat of [[st[0], st[1], ["_record_def", ["ident", u[1]]]], st[3:]]]
         else:
@@ -14442,7 +14389,7 @@ define emit_program(ast) as:
         if g_loopexit_gate == 1:
             mark_loop_scopes of [funcs[k], 0, 1]
         if g_prog_traced == 1:
-            g_kept_names[(funcs[k])[1]] is names_without_slot of funcs[k]
+            g_kept_names[(funcs[k])[1]] is no_slot_names of funcs[k]
         nst_prepare of [funcs[k], _nst_tops]
     G_LAMBDA_N[0] is 0
     G_CAPTURE_LOOP_SEQ[0] is 0
@@ -15184,7 +15131,6 @@ define emit_program(ast) as:
     collect_interrogated of [["block", rest], g_interrogated_names]
     # module scope has no shadows (a module-level `local` IS the module
     # binding) — clear the last function's maps before emitting main.
-    g_locshadow is {}
     g_boxshadow is {}
     # (round 117) the module body is not a function: no `local` marks, no
     # per-call bits (the critic's p_d1: the LAST function's marks leaked here

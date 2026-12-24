@@ -1191,6 +1191,9 @@ where the VM loop-scopes (F-OURO-30's residual); `report of x` answering
 
 ## F-OURO-33 — numeric `local` shadows of module globals compile to C block-scope locals; the bench corpus is gated — FIXED (#109)
 
+*Since F-OURO-49 such a `local` has a private name instead, and the code
+described here is gone.*
+
 The #105/#107 module-shadowing-`local` refusal (correct: the plain-assign
 path wrote the file-scope C global the VM shadows) had swallowed both #64
 checksum benches, and nothing covered `bench/` so the loss was invisible.
@@ -1323,6 +1326,9 @@ module binding is not supported` (lib/solver.eigs's dict-valued opts
 shadow, the boxed-module-global `local` class F-OURO-33 left refused).
 
 ## F-OURO-35 — boxed (string/list/dict) `local` shadows of module globals: per-call-env bindings with RUNTIME chain dispatch — FIXED (#86 increment)
+
+*Since F-OURO-49 this lookup is only for a `local` that may not have run when
+the name is used; every other one has a private name.*
 
 The `AOT: \`local cdcl_opts\` shadowing a module binding is not supported`
 refusal (F-OURO-32/33's boxed leftover) was the concrete blocker for
@@ -2910,13 +2916,12 @@ the bug fails there.
 | a captured name the enclosing function assigns afterwards: the capture is a copy | `capture_rebind`, `backward_*_rebind*`, `*_case_rebind`, `sibling_block_rebind`, `nested_function_before_local`, `nested_default_before_local` |
 | assigning an enclosing name, or another nested function's | `nested_write_only`, `nested_assigns_function` |
 | a `local` that may not have run before the name is used | `nested_conditional_local`, `nested_local_*`, `nested_match_before_local` |
-| a `local` over a module variable, when a nested function or one of its defaults reads the name (#446) | `nested_default_shadowing_local` |
 | a captured name assigned without `local`, when the module may or may not have bound it by then | `nested_maybe_module_name`, `function_called_by_loaded_file` |
-| the same when only another file binds the name at module level: the VM keeps the two apart, compiled code doesn't (#453) | `nested_other_file_variable`, `lambda_other_file_variable` |
 | a question about the variable of a loop that means a parameter or a caught value there (EigenScript#3311, #3305) | `loop_over_parameter_asked`, `loop_over_caught_asked` |
 | in a nested function, a loop over the name that the `catch` around it binds, when that is a parameter of the nested function and a variable of the enclosing one | `nested_loop_over_caught` |
 | assigning the variable of a loop in a loop or `catch` inside it that has a scope, when the program asks about its history or the function uses the observer | `inner_assignment_asked`, `inner_assignment_observed` |
-| a lambda that captures a variable of its function (#324, #337) | `nested_module_lambda_capture`, `t436_lambda_function_capture` |
+| a `local` over a module variable that may not have run, when a nested function reads the name | `local_maybe_read_by_nested` |
+| a lambda that captures a variable of its function (#324, #337) | `nested_module_lambda_capture`, `t436_lambda_function_capture`, `lambda_other_file_variable` |
 | a nested function inside a nested function | `nested_two_levels` |
 | `eval` text that names something of the function or lambda it is in, if the VM lets the text see it (EigenScript#3315): compiled code runs the text at module level | `eval_own_name`, `eval_nested_name`, `eval_captured_name`, `eval_nested_local`, `eval_list_text`, `eval_function_loop_name`, `eval_lambda_parameter` |
 
@@ -3225,3 +3230,53 @@ stay in C.
 **Fixtures.** Parity `t997`–`t1004`. The compiler before this fix gives wrong
 answers in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the
 others.
+
+## F-OURO-49 — one variable per name for all files, and `local` over a name that exists outside — FIXED + CONSTRAINT (#453, #446)
+
+**BUG, silent-wrong.** The files of a program are compiled as one, and the
+compiler knew one set of module variables for all of them. In the VM an
+assignment in a function reaches a module variable only if the function's *own
+file* binds the name at module level. Otherwise it makes a variable of the
+function, as `local` does (`emit_assign_for_tos`, `in_module`):
+
+```
+total is 100                       # lib.eigs
+load_file of "lib.eigs"            define sum_to(n) as:
+print of (sum_to of 5)                 total is 0
+print of total                         for i in range of n:
+                                           total is total + i
+VM 10 100   AOT 10 10                  return total
+```
+
+193 programs of the consumer repositories have 1,643 functions' variables like
+that.
+
+**What decides now.** `keep_files_apart` runs before any analysis and gives the
+function's variable a private name (`@own<N>_<name>`) wherever that is certain:
+
+- *Only another file binds the name* (`own_variable`). A variable that the VM
+  keeps in a slot has the new name after its first assignment in the text, also
+  where that one may not have run; closures can't see a slot and keep the outer
+  meaning. One that it keeps by name gets it when an assignment certainly runs
+  before every use.
+- *The function says `local`, over a name of its own file or a builtin*
+  (`own_local`): from the `local` on, when it certainly runs before every later
+  use. So a nested function can read it, a loop or `catch` can use the name, and
+  it can be a buffer or have another type than the module's. That replaces the
+  separate handling of numbers (F-OURO-33) and most uses of the run-time lookup
+  (F-OURO-35).
+- *Otherwise the name is looked up at run time* (F-OURO-35). That needs the
+  module's variable to be in the environment, so it is refused for a buffer and
+  for a number that is a C variable (`x is 1.5`; integers aren't).
+
+The history files a variable under its name in the source (`history_key`), so
+`prev of x` finds the assignments of every file.
+
+**Refused, each with a program in `aot/test/refuse/`:** `local x` that may not
+have run, read by a nested function (`local_maybe_read_by_nested`); reading
+another file's variable where the function may have assigned its own by then, when
+the name is also a loop variable (`other_file_name_read_early`) or assigned in a
+pattern (`other_file_name_in_pattern`).
+
+**Fixtures.** Parity `t1005`–`t1007`. The compiler before this fix refuses all
+three; with the refused parts left out it prints 10 for the module's 100 above.

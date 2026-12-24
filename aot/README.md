@@ -648,11 +648,12 @@ with `f of x`, not `f(x)` — EigenScript has no paren-call syntax.)
 global constant `DT`, a global buffer `G`. A function's params/locals shadow
 same-named globals; an assignment to a global name updates the file-global.
 `test/t17_globals`. Limits: mixed numeric/buffer returns in one function aren't
-type-checked. A `local` shadow of a module global IS modeled for numeric
-globals (#109: C block-scope decl at the `local` site, F-OURO-33) and for
-boxed string/list/dict globals (#86: a per-call-env binding with runtime
-chain dispatch, F-OURO-35 — `test/t77`–`t79`); a `local` shadow of a module
-BUFFER global stays a loud build-time refusal.
+type-checked. A `local` with the name of a module global is a C variable with a
+name of its own, and so is a variable that a function assigns when only another
+file binds the name at module level (F-OURO-49, `test/t1005`–`t1007`). If the
+`local` may not have run when the name is used, the name is looked up at run time
+(F-OURO-35, `test/t79`). That is refused for a buffer and for a number that is
+a C variable, as with `DT is 0.5` (integers aren't).
 
 ## Neighbor indexing / stencils
 

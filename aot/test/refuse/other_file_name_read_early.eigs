@@ -1,0 +1,15 @@
+# EXPECT: function 'f' can read 'total' before it assigns it. In the VM the name then means the variable of another file
+# VM: [[5, 7, 8, 5], [100, 7, 8, 100], 100]
+# ouroboros#453. `total` is a variable of `f` once `f` has assigned it, and the
+# loaded file's until then. t1005 has the cases where it is clear which.
+load_file of "_nested_other_file.eigs"
+define f(n) as:
+    local seen is []
+    if n > 2:
+        total is n
+    append of [seen, total]
+    for total in [7, 8]:
+        append of [seen, total]
+    append of [seen, total]
+    return seen
+print of [f of 5, f of 1, total]

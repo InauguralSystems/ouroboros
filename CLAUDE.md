@@ -110,13 +110,11 @@ stub checks; the same command runs those checks alone from the repository root.
 - **The AOT envelope is deliberately partial** — defaulted params,
   under-arity calls, and whole-list args to user fns all **throw loudly**
   at build time (F-OURO-23) rather than guessing. Also loud at build
-  time: the `when` qualifier, module-shadowing
-  `local` on BUFFER globals (numeric shadows compile to C block-scope
-  locals since #109 — F-OURO-33; BOXED string/list/dict shadows are
-  per-call-env bindings with runtime chain dispatch since #86's
-  F-OURO-35 — nested-fn reads, binder re-binding and observed/temporal
-  functions stay refused), and plain fn-body writes
-  to builtin names (F-OURO-31/32);
+  time: the `when` qualifier; a `local` that may not have run when its
+  name is used, if the module's variable of that name is a buffer or a
+  number in a C variable (`DT is 0.5`), or if a nested function, a loop
+  or a question uses the name (F-OURO-49; everything else is looked up
+  at run time, F-OURO-35); and plain fn-body writes to builtin names (F-OURO-31/32);
   tensor-add broadcast/mixed-shape refuses at *runtime*. Full semantics
   parity is proven at the self-host tier; the AOT proves the subset it
   claims.
