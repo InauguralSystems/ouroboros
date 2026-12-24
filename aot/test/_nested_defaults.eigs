@@ -1,0 +1,19 @@
+# Loaded by t938: the names this file binds are not the ones t938 binds.
+far is 7
+define loaded_local(n) as:
+    local near is n
+    define g(x, d is near) as:
+        return [x, d]
+    return g of 0
+define loaded_loop(n) as:
+    local out is []
+    for near in [n]:
+        define g(x, d is near) as:
+            return [x, d]
+        append of [out, g of 0]
+    return out
+define loaded_builtin(n) as:
+    local keys is n
+    define g(x, d is keys) as:
+        return [x, type of d]
+    return g of 0

@@ -1,0 +1,9 @@
+# EXPECT: eval code in 'last' names 'v', which belongs to the loop or `catch` around it
+# A loop over a parameter: the text reads and changes the loop's variable
+# (VM 30). Compiled code raised `undefined variable 'v'`.
+define last(v) as:
+    for v in [2, 3]:
+        eval of "v is v * 10"
+        local seen is v
+    return seen
+print of (last of 1)

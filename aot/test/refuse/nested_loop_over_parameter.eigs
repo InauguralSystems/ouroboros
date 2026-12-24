@@ -1,0 +1,13 @@
+# EXPECT: 'inner' loops over 'q', its own parameter
+# The same (EigenScript#3311) in a nested function that assigns the variable:
+# VM [[700, 70000], 70000].
+define f(n) as:
+    define inner(q) as:
+        local out is []
+        for q in [1, 2]:
+            local g is (x) => abs of x
+            q is q * 100
+            append of [out, q]
+        return [out, q]
+    return inner of 7
+print of (f of 0)

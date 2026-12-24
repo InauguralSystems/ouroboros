@@ -1,0 +1,31 @@
+# `observe of x` and `trajectory of x` ask about the variable `x`, whatever the
+# program defines under those names. Any other argument is an ordinary call.
+import _observe_names
+print of (_observe_names.own of 4)
+print of (_observe_names.parameter of [((a) => a), 4])
+print of (_observe_names.nested of 4)
+define trajectory(a) as:
+    return ["top", a]
+define f(n) as:
+    define observe(a) as:
+        return ["mine", a]
+    local kept is observe
+    return [observe of n, observe of (n + 1), observe of [n, 1], kept of n, observe]
+print of (f of 4)
+define g(n) as:
+    return [(trajectory of n).kind, trajectory of (n + 1), trajectory]
+print of (g of 4)
+define plus(x) as:
+    return x + 100
+define h(n) as:
+    local out is [observe of n for observe in [plus]]
+    append of [out, [observe of (n + 1) for observe in [plus]]]
+    for trajectory in [plus]:
+        append of [out, [(trajectory of n).kind, trajectory of (n + 1)]]
+    return out
+print of (h of 4)
+define captured(observe) as:
+    define ask(n) as:
+        return [observe of n, observe of (n + 1)]
+    return ask of 5
+print of (captured of ((x) => x * 10))

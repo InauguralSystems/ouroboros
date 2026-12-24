@@ -1,0 +1,78 @@
+# t959's variables in a program that asks about them. A handler's variable has
+# its own observations and assignment count, and its history goes on from the
+# last variable of that name (#433).
+e is 1
+e is 2
+define peek(n) as:
+    return e
+try:
+    throw of 5
+catch e:
+    print of [report of e, observe of e, peek of 0]
+    e is 6
+    print of [report of e, observe of e, peek of 0]
+    e is "text"
+    print of [report of e, peek of 0]
+print of [e, report of e, observe of e]
+
+define halved(n) as:
+    try:
+        throw of n
+    catch m:
+        local steps is []
+        for i in range of 3:
+            append of [steps, [m, report of m, when is m]]
+            m is m * 0.5
+        return steps
+print of (halved of 8)
+print of (halved of 64)
+define settles(n) as:
+    try:
+        throw of n
+    catch m:
+        local steps is 0
+        loop while (not (converged of m)) and (steps < 60):
+            m is m * 0.5
+            steps is steps + 1
+        return steps
+print of [settles of 1, settles of 1]
+define hides_parameter(m) as:
+    m is m + 1
+    try:
+        throw of 100
+    catch m:
+        m is m - 50
+        print of [m, report of m]
+        try:
+            throw of 7
+        catch m:
+            print of [m, report of m, when is m]
+            m is 8
+        print of [m, report of m, when is m]
+    return [m, report of m]
+print of [hides_parameter of 3, hides_parameter of 3]
+define asked(n) as:
+    try:
+        throw of [n, "one"]
+    catch m:
+        print of m
+    try:
+        throw of [n, "two"]
+    catch m:
+        print of [m, prev of m, when is m, what is m, who is m]
+        m is "changed"
+        print of [m, prev of m, when is m]
+        define g(x) as:
+            return [x, m]
+        return g of 1
+print of [asked of 1, asked of 2]
+try:
+    throw of "first"
+catch q:
+    print of q
+try:
+    throw of "second"
+catch q:
+    print of [prev of q, when is q]
+    q is "changed"
+    print of [q, prev of q, when is q]

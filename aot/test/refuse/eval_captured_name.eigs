@@ -1,0 +1,10 @@
+# EXPECT: eval code in 'count' names 'seen', which belongs to that function
+# `show` mentions `seen`, so the VM keeps it by name and the text changes it
+# (VM 6). Compiled code printed 5.
+define count(n) as:
+    seen is n
+    define show(k) as:
+        return seen
+    eval of "seen is seen + 1"
+    return seen
+print of (count of 5)

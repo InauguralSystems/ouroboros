@@ -1,0 +1,9 @@
+# EXPECT: names 'e', which belongs to the loop or `catch` around it
+# Text given to `eval` in a handler sees the caught value on the VM. Compiled
+# code runs the text at module level, where `e` is another variable
+# (VM "caught").
+e is "module"
+try:
+    throw of "caught"
+catch e:
+    print of (eval of "e")

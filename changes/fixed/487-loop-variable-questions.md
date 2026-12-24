@@ -1,0 +1,4 @@
+- In a function that asks observer questions, a `for` loop no longer leaves its last element in the variable or parameter it is named after (#487).
+- `when is` a loop variable counts from 1 in each pass, instead of going on from the pass and the call before, and every element is in the history under the line of its `for` (#487).
+- A loop over a name that is also a module variable compiles in a function that asks observer questions. It was refused.
+- `continue` in a loop inside a `loop while` whose condition asks an observer question continues the inner loop. It jumped to the outer one.

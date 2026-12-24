@@ -1,5 +1,5 @@
 # ouroboros#424: an uncaught error in a nested function called by a builtin
-# names the line inside that function.
+# names the line inside that function: both sides print `Error <file>:5:`.
 define make(n) as:
     define key(a) as:
         return a[n]

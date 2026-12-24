@@ -1,0 +1,1 @@
+- `eval` text is refused when it names a variable, parameter or nested function of the function or lambda around it that the VM lets it see, or the variable of a `for` or `catch` around it. Compiled programs looked the name up in the module and could use another value. Text that isn't known at build time is refused inside a `catch` with a variable.

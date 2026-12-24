@@ -11,7 +11,6 @@ test_closure_cycles.eigs REFUSE class:closure-environment ouroboros#337 #324
 test_closure_mutation.eigs REFUSE class:closure-environment ouroboros#337
 test_closures.eigs REFUSE class:closure-environment ouroboros#337
 test_comprehension_scope_1737.eigs REFUSE class:closure-environment ouroboros#337
-test_concurrent.eigs DIVERGE class:harness-exit-status ouroboros#343
 test_control_flow_interactions.eigs REFUSE class:list-argument-packing ouroboros#344
 test_coverage_v2.eigs REFUSE class:binding-order ouroboros#335
 test_db.eigs DIVERGE class:runtime-profile-builtins ouroboros#349

@@ -1,0 +1,10 @@
+# EXPECT: `total is ...` inside function 'k' assigns the name of a compiled module function
+# ouroboros#434: a destructuring target is written like any other name, so
+# this rebinds the program's function (VM: 3 and 3; compiled: 5 and 5).
+define total(xs) as:
+    return 5
+define k(fs) as:
+    [total, other] is fs
+    return total of "abc"
+print of (k of [[len, str]])
+print of (total of "abc")

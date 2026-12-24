@@ -1,0 +1,120 @@
+# `dispatch` finds its function in a table. A nested function is called
+# directly, so a recursion through a table goes as deep as on the VM. The
+# function takes one argument, also when that is a list. A variable that has
+# the name `dispatch` or `sum` is not the builtin.
+eval of "define call_with(f, x) as:\n    return f of x\ndefine evaluated(xs) as:\n    return [\"evaluated\", xs]"
+
+define message(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+
+define tables(n) as:
+    define inc(x) as:
+        return x + n
+    define two(a, b) as:
+        return [a, b, n]
+    define one(xs) as:
+        return [xs, n]
+    define optional(a, b is 9) as:
+        return [a, b]
+    define fails(x) as:
+        throw of ["failed", x, n]
+    local t is [inc, two, one, optional, null, len, 5, fails, evaluated]
+    define at_key(k) as:
+        return dispatch of [t, k, [1, 2]]
+    local out is [dispatch of [t, 0, 5], at_key of 2, at_key of 3, at_key of 4, at_key of 5, at_key of 8, at_key of 99]
+    append of [out, dispatch of [t, 2, null]]
+    append of [out, dispatch of [t, 2, true]]
+    append of [out, message of [at_key, 1]]
+    append of [out, message of [at_key, 6]]
+    append of [out, message of [at_key, 0.5]]
+    append of [out, message of [at_key, "x"]]
+    try:
+        dispatch of [t, 7, "x"]
+    catch e:
+        append of [out, e]
+    return out
+print of (tables of 1)
+print of (tables of 2)
+
+define top_two(a, b) as:
+    return a + b
+define top_one(xs) as:
+    return xs
+define top_optional(a, b is 9) as:
+    return [a, b]
+table is [top_two, top_one, top_optional]
+print of (dispatch of [table, 1, [1, 2]])
+print of (dispatch of [table, 2, [1, 2]])
+define top_call(x) as:
+    return dispatch of [table, 0, x]
+print of (message of [top_call, [1, 2]])
+print of (top_two of [3, 4])
+
+# The handler replaces the table it was found in.
+define replaced(n) as:
+    local box is {}
+    define handler(x) as:
+        box.t is null
+        return [x, n]
+    box.t is [handler]
+    return dispatch of [box.t, 0, [n, n]]
+print of (replaced of 7)
+
+# As deep as the VM goes.
+define deep(n) as:
+    local t is [null]
+    define down(k) as:
+        if k == 0:
+            return n
+        return dispatch of [t, 0, k - 1]
+    t[0] is down
+    return down of n
+print of (deep of 4000)
+define deep_interpreted(n) as:
+    define down(k) as:
+        if k == 0:
+            return n
+        return call_with of [down, k - 1]
+    return down of n
+print of (deep_interpreted of 2000)
+define too_deep(n) as:
+    local t is [null]
+    define down(k) as:
+        return dispatch of [t, 0, k + 1]
+    t[0] is down
+    return down of 0
+print of (message of [too_deep, 1])
+
+# Variables with these names.
+define as_local(n) as:
+    local dispatch is n
+    return [dispatch of [[4, 5, 6], 1, 2], dispatch of [[4, 5, 6], 1.0, 2]]
+print of (as_local of len)
+define as_parameter(dispatch) as:
+    return dispatch of [[4, 5, 6], 1, 2]
+print of (as_parameter of len)
+define as_loop_variable(xs) as:
+    local out is []
+    for dispatch in [len, top_one]:
+        append of [out, dispatch of [[4, 5, 6], 1, 2]]
+    for sum in [len, top_one]:
+        append of [out, sum of xs[0:2]]
+    return out
+print of (as_loop_variable of [7, 8, 9])
+define as_catch_variable(n) as:
+    local out is []
+    try:
+        throw of len
+    catch dispatch:
+        append of [out, dispatch of [[4, 5, 6], 1, 2]]
+    append of [out, dispatch of [[len], 0, "four"]]
+    return out
+print of (as_catch_variable of 1)
+define as_function(n) as:
+    define dispatch(a, b, c) as:
+        return ["mine", a, b, c, n]
+    return dispatch of [[4, 5, 6], 1, 2]
+print of (as_function of 3)

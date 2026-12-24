@@ -1,0 +1,43 @@
+# A parameter that the function reads by index. When the function assigns it,
+# each new value is freed once and the caller's never; an argument made for the
+# call is freed with the statement.
+define pick(b, n) as:
+    if n > 1:
+        b is [n, n]
+    b is [b[0], b[1]]
+    return b[0]
+define keepit(b) as:
+    b is [b[0] + 1, 2]
+    return b
+define walk(b) as:
+    for b in [[1, 2], [3, 4]]:
+        b[0] is b[1]
+    return b[0]
+data is [1, 2]
+t is 0
+for i in range of 2000:
+    t is t + (pick of [data, i % 3]) + (keepit of data)[0] + (walk of data)
+print of [t, data]
+define add(b, n) as:
+    return b[0] + n
+define first_byte(s, i) as:
+    if (len of s) > 1:
+        return s[i]
+    return "short"
+define make(n) as:
+    return [n, 2]
+define fill(n) as:
+    local b is buffer of 3
+    b[0] is n
+    return b
+rec is {"xs": [5, 6], "in": {"ys": [7]}}
+rows is [[1, 2], [3, 4]]
+total is 0
+for i in range of 50:
+    total is total + (add of [[1, 2], 0]) + (add of [make of 4, 1]) + (add of [fill of 4, 1]) + (add of [rec.xs, 1]) + (add of [rec.in.ys, 1])
+    total is total + (add of [rows[1], 2]) + (add of [sort of ([3, 1, 2]), 2]) + (add of [[q for q in rows[0]], 2])
+    if (add of [[1, 2], 0]) > 5:
+        print of "no"
+    first_byte of ["ab" + (str of i), 1]
+    first_byte of ["abc", 1]
+print of [total, first_byte of ["xyz", 2], first_byte of ["", 0], rec, rows]

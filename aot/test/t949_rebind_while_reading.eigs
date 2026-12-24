@@ -1,0 +1,33 @@
+# Workers call, pass on and read module variables while the main thread rebinds
+# them. Each rebinding frees the old value, so a reader that finds a value and
+# counts it afterwards can count freed memory: the program crashed within a few
+# thousand rounds.
+define make(n) as:
+    local pad is "ab"
+    define twice(x) as:
+        return x * (len of pad)
+    return twice
+define apply(f, x) as:
+    return f of x
+double is make of 0
+text is "abc"
+define reader(rounds) as:
+    local total is 0
+    local i is 0
+    loop while i < rounds:
+        total is total + (double of 1) + (apply of [double, 2])
+        total is total + (len of text)
+        if (len of text) == 3:
+            total is total + 1
+        local held is double
+        total is total + (held of 3)
+        i is i + 1
+    return total
+first is spawn of [reader, 40000]
+second is spawn of [reader, 40000]
+k is 0
+loop while k < 80000:
+    double is make of k
+    text is "x" + "yz"
+    k is k + 1
+print of [thread_join of first, thread_join of second]

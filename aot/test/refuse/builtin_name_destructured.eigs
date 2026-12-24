@@ -1,0 +1,7 @@
+# EXPECT: `len is ...` inside a function writes the GLOBAL builtin binding
+# ouroboros#434: the same for a builtin's name (VM: abc; compiled: 3).
+define k(fs) as:
+    [len, other] is fs
+    return 0
+r is k of [[str, str]]
+print of (len of "abc")

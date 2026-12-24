@@ -1,0 +1,1 @@
+- `how is x`, `where is x` and `why is x` answer for parameter `x` after the function has assigned it. They always gave 1, 0 and 0.

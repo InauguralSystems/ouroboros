@@ -1,6 +1,7 @@
 # ouroboros#423: the flags the compiler keeps beside a variable have names no
-# program can use. No module variable here is called `x`, `y` or `m`: one would
-# hide a flag and with it the clash (t906 has such a line).
+# program can use. No module variable here is called `x` or `m`, and `y` is
+# never bound: a bound one would hide a flag and with it the clash (t906 has
+# such a line).
 define bits(n) as:
     local x_b is n + 1
     for x in range of n:

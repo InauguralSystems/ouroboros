@@ -10,8 +10,10 @@ define outlives(n) as:
             return x * 100
     return h of n
 print of (outlives of 7)
-# #3306: a parameter default sees a `local` of the enclosing function only if
-# the body of some function in it mentions that name too.
+# #3306: a parameter default does not count as a use of the enclosing
+# function's `local`, which then stays in a slot the default cannot see. The
+# body of another function that mentions the name changes that (t938 has the
+# whole rule).
 define hidden(n) as:
     local base is 10
     define g(a, b is base) as:

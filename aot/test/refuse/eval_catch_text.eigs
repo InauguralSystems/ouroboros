@@ -1,0 +1,10 @@
+# EXPECT: `eval` inside `catch e` is given text that is not known at build time
+# The text could name the caught value, which `eval` does not find in compiled
+# code (VM "caught").
+code is "e"
+define f(n) as:
+    try:
+        throw of "caught"
+    catch e:
+        return eval of code
+print of (f of 1)

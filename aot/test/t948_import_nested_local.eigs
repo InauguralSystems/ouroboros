@@ -1,0 +1,6 @@
+# An imported module's function `f` assigns `z`, which is its own variable. A
+# function nested in it has a `local z`. That made `f` write the program's `z`.
+import _import_nested_local
+z is "the program's"
+print of (_import_nested_local.f of 7)
+print of z

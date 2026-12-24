@@ -2342,10 +2342,10 @@ binding (`gnm`; the round-133 demotion already takes any name a function
 writes a boxed value into off that map) whose every writer in this body is
 numeric under the post-merge maps, the function not observed, and no
 nested define/lambda reading the name. Members get round 151's shadow pair
-(`double eig_z__loc; int eig_z__isloc`): every write stores into the pair
+(`double eig_z$loc; int eig_z$isloc`): every write stores into the pair
 and traces under the name (`aot_trace_assign`, observing nothing); every
 read — `emit_num`'s and `emit_val`'s ident arms — dispatches
-`(eig_z__isloc ? eig_z__loc : <this regime's module read>)`, the fallback
+`(eig_z$isloc ? eig_z$loc : <this regime's module read>)`, the fallback
 computed by re-entering the arm with the mark cleared, so the bit-guarded
 static, the int-cast static and the env read (module-observed regime) all
 stay exactly what they were. `prev of z` under a module boundness bit
@@ -2737,7 +2737,7 @@ anything was designed** (all on the pin):
 must be able to raise AT THE READ (not at entry — a body that only writes the
 name must not die when the importer lacks it), and the emitted storage is a C
 local with no boundness notion on the boxed path (`EigsSlot … = slot_null()`,
-which is where the `null` comes from; the numeric path has `_b` but raises
+which is where the `null` comes from; the numeric path has `$b` but raises
 instead of falling back). That is a storage-regime change across every read
 arm, not a cheap proof. Refused by name instead — the same answer the
 PROGRAM-scope member of this order class already gets ("…does not provably
@@ -2825,13 +2825,13 @@ correlated guard; the module leaves the AOT envelope until one unconditional
 has to know what the construct means before running it, which is why it is
 the one that noticed.
 
-## F-OURO-45 — nested functions: a closure belongs to the scope its `define` ran in, and a use whose meaning depends on run order is refused — FIXED + CONSTRAINT (#423, #424, #426, #430, #432)
+## F-OURO-45 — nested functions: a closure belongs to the scope its `define` ran in, and a use whose meaning depends on run order is refused — FIXED + CONSTRAINT (#423, #424, #426, #430, #432, #443, #448)
 
-**BUG, silent-wrong and crashes.** The lift (#86) kept one capture
-environment per nested function, keyed by the function's name for the whole
-program and overwritten each time the `define` ran. Every other live closure
-then read the last definition's captures, or died on
-`undefined variable '__cap…'`:
+**BUG, silent-wrong and crashes.** The lift (#86) gave each run of a nested
+`define` an environment with its captures, but compiled code reached it through
+one thread-local pointer, `aot_active_closure`: the closure defined last, or the
+one being called through its value. Any other live closure read the wrong
+captures or died on `undefined variable '__cap…'`:
 
 ```
 define mk(k) as:
@@ -2843,8 +2843,8 @@ down is mk of -1
 print of (sort_by of [[2, 3, 1], up])     VM [1, 2, 3]   AOT [3, 2, 1], rc 0
 ```
 
-The name itself leaked the same way: a nested `max` replaced the builtin in
-every function of the program.
+The name leaked as well: a nested `max` replaced the builtin in every function
+of the program.
 
 **What a definition belongs to.** Measured on v0.49.0:
 
@@ -2853,33 +2853,63 @@ every function of the program.
 | `if`, `match`, `loop while`, `unobserved`, `try` | no: a `define` in it lasts until the call returns |
 | `catch e` | yes, for `e` and for functions defined in it; a plain `is` in it writes the enclosing variable |
 | comprehension | yes, for its variable, filter and element; the list it walks is evaluated outside |
-| `for v` | when a closure anywhere in the function mentions `v`, or a closure in the body mentions any name but its own parameters, or `v` is a module name or asked about and not a parameter |
+| `for v` | when a closure anywhere in the function mentions `v`, or a closure in the body mentions any name but its own parameters, or `v` is not a parameter and the function asks about it or its source file binds it at module level |
 
 The compiler mirrors this (`nst_for_scope`). Each scope that has definitions
 holds a list of their closures. A closure is a record of its captures, handed
 to the C function as a hidden first argument, so nothing is looked up by name
-and nothing is shared between calls or threads. Nested functions get private
-names before any analysis runs. The design is described where it lives: "nested
-functions: scopes and private names" in `compile.eigs` and "Nested functions"
-in `aot_rt.h`.
+and nothing is shared between calls or threads. The design is described where
+it lives: "nested functions: scopes and private names" in `compile.eigs` and
+"Nested functions" in `aot_rt.h`. Programs without closures are built without
+that code (`AOT_CLOSURES`).
 
-**Two rows of that rule are language findings, matched meanwhile.** Whether a
-function defined in a loop exists after it depends on what that function's body
-happens to mention (EigenScript#3304). A parameter default sees a `local` of
-the enclosing function only if some closure's body mentions it as well
-(EigenScript#3306). `t925_nested_vm_canary` fails when a pin changes either.
-Where the answer depends on names in other files, the AOT refuses.
+**What a parameter default sees.** A default runs inside the call it belongs
+to. It sees the enclosing function's parameters and nested functions. It sees
+another variable of that function only when the VM keeps the variable by name
+instead of in a slot (`nst_no_slot`, `file_binds`):
 
-**Refused, each by name and with a program in `aot/test/refuse/`:** two
-definitions of one name in one scope; a name that is a nested function and a
-variable; a use that can run before the definition when the name also means
-something else; `when`, `prev` and `at` of a nested function; the history of a
-captured variable; a captured name the enclosing function assigns afterwards
-(the capture is a copy); a nested function inside a nested function; a captured
-name that the enclosing function assigns without `local` when the module may or
-may not have bound it by then.
+- the body of some closure in the function mentions it, or the function asks
+  about it;
+- a loop, `catch`, comprehension, `import` or `define` in the function binds
+  the name too;
+- an arm of an `if` assigns it before a statement of the function's own body
+  does;
+- the function's source file binds the name at module level. In the main file a
+  builtin's name counts as well.
 
-**The last one refuses some programs that used to be right.** In
+Otherwise the name means what it means outside the function (`t938`, `t946`).
+
+**Language findings.** Whether a function defined in a loop exists after it
+depends on what that function's body happens to mention (EigenScript#3304), and
+so does what a default sees (EigenScript#3306). Both are matched;
+`t925_nested_vm_canary` fails when a pin changes either. In a loop over one of
+the function's own parameters, a closure in the body makes the variable mean the
+parameter (EigenScript#3311); that is refused. So is an assignment to a loop's
+variable from a loop or `catch` inside that loop, when the inner one has a scope:
+the VM binds the value in the inner scope, where it is lost (EigenScript#3317).
+
+**Refused, each with a program in `aot/test/refuse/`:**
+
+| refused | program |
+|---|---|
+| two definitions of one name in one scope | `nested_defined_twice` |
+| one name for a nested function and a variable | `nested_name_also_variable` |
+| a use that can run before the definition, when the name means something else until then | `nested_use_before_definition`, `nested_conditional_hides_builtin`, `nested_define_shadows_toplevel`, `nested_module_early_use` |
+| a use after the loop whose pass the definition belongs to | `loopdef_referenced_after_loop` |
+| `when` of a nested function; the history or a predicate of a captured variable | `nested_when`, `nested_capture_history`, `nested_predicate_of_captured` |
+| a captured name the enclosing function assigns afterwards: the capture is a copy | `capture_rebind`, `backward_*_rebind*`, `*_case_rebind`, `sibling_block_rebind` |
+| assigning an enclosing name, or another nested function's | `nested_write_only`, `nested_assigns_function` |
+| a `local` that may not have run before the name is used | `nested_conditional_local`, `nested_local_*` |
+| a `local` over a module variable, when a nested function or one of its defaults reads the name (#446) | `nested_default_shadowing_local` |
+| a captured name assigned without `local`, when the module may or may not have bound it by then | `nested_maybe_module_name` |
+| the same when only another file binds the name at module level: the VM keeps the two apart, compiled code doesn't (#453) | `nested_other_file_variable`, `lambda_other_file_variable` |
+| a loop over a parameter with a closure in its body | `loop_over_parameter`, `nested_loop_over_parameter` |
+| assigning the variable of a loop in a loop or `catch` inside it that has a scope | `nested_loop_variable_inner_write`, `loop_variable_catch_write` |
+| a lambda that captures a variable of its function (#324, #337) | `nested_module_lambda_capture`, `t436_lambda_function_capture` |
+| a nested function inside a nested function | `nested_two_levels` |
+| `eval` text that names something of the function or lambda it is in, if the VM lets the text see it (EigenScript#3315): compiled code runs the text at module level | `eval_own_name`, `eval_nested_name`, `eval_captured_name`, `eval_function_loop_name`, `eval_lambda_parameter` |
+
+**`nested_maybe_module_name` refuses some programs that used to be right.** In
 
 ```
 if verbose > 0:
@@ -2897,9 +2927,45 @@ print of (h of 0)          VM 5 without `verbose`, 100 with it
 the old compiler always printed 5. Binding `x` before the `if`, or using
 another name in `f`, compiles.
 
-**Known difference.** A nested function that captures a `local` whose statement
+**Lambdas are closures of the same kind** when they capture something or use a
+nested function (`lift_lambdas`, `aot_lambda`). They can capture the variable of
+a module-level loop or of a `catch` and the parameters of the lambda around them
+(`t964`). Each closure used to be an interpreted function over an environment
+with a one-element list per variable, and that list belonged to the thread that
+made it, so a lambda made in a loop could not run on another one (#442). Such a
+list, the cell, is now needed only for a variable that its loop pass or handler
+assigns.
+
+**A loop variable that observer questions read** gets an environment of its own
+when the loop has a scope (`emit_observed_loop`), emptied for each pass like the
+VM's, so what was observed in one pass doesn't count in the next. In a loop
+without a scope the variable shares the place, and the observations, of a
+parameter or an earlier variable of that name, and only the value comes back
+after the loop. In every loop `when is` counts from 1 in each pass, and an
+element is recorded under the line of the `for`. `t969` and `t970` cover this. Two
+cases about loop variables stay open in #487: in a top-level function a loop
+shares its observations with an earlier variable of the same name, and a bare
+predicate after a loop whose body defines a function doesn't see that loop's
+variable.
+
+**Known differences.** A nested function that captures a `local` whose statement
 never ran raises `undefined variable`, also where the VM would go on to find a
 builtin of that name.
+
+A weak reference to a nested function, or to something it captured, can answer
+null once the enclosing call has returned, where the VM still finds the value.
+The VM keeps a finished call's variables to reuse their storage; compiled code
+frees them.
+
+**A default is an assignment** on the line of its `define`: it is in the name's
+history, `when` counts it, and an error in it names that line (#448), also in
+functions that ask observer questions. Its value belongs to the call
+(`aot_default`); it used to leak (#443). A default that itself asks is refused
+(`param_defaults_observed`).
+
+**A `define` is in the name's history too.** `prev of x` and `what is x at N`
+read one history per name for the whole program, and the VM adds a function to
+it when its `define` runs (`record_definition`, `t937`).
 
 **Lifetime (#426, #430, #432).** A compiled function returns a counted
 reference; a builtin may return one of its arguments. The two were told apart by
@@ -2908,18 +2974,142 @@ took time proportional to `xs` (#430) and a callback that returned its argument
 leaked it (#432). Now the callback settles that itself (`aot_settle_owned`) and
 the comparison stops at the runtime's own `VM_BORROW_SCAN_CAP`. A closure and
 its scope can hold each other; `aot_scope_end` and `aot_define` drop the
-closures nothing else uses, and the cycle collector handles the rest.
+closures nothing else uses, and the cycle collector handles the rest. A chain of
+closures, each holding the one before, goes to the collector as well: freeing it
+directly would recurse once per link (`t936`).
 
-**Fixtures.** Parity `t905`–`t925`; refusals `refuse/nested_*`; `rtrefuse`'s
-closure case is now the parity test `t920_nested_interpreted`; leaks
-`l9_nested_functions` and `l10_returned_argument`; the cost of a call with a big
-list, `t924_list_argument_cost`.
+**Threads.** The runtime can hand a dropped reference to the collector by
+setting `gc_buffered` without lowering the count, so `aot_held` subtracts the
+two, and it has to read the flag first. In the other order it could free a
+closure that another thread was running. ThreadSanitizer does not see that; a
+timer that interrupted every thread each 100 µs made 2 of 25 runs crash, and
+none after the fix.
+
+A module variable is found and counted in one hold of the runtime's lock
+(`aot_get_shared`), because a rebind drops the old value inside that lock
+(EigenScript#607, #1171). Compiled code found it first and counted it afterwards,
+so a thread that called a function, or read a string, while another thread
+rebound the name could use freed memory (`t949`). While threads run, a value
+that is only borrowed is kept until its statement ends, and the per-site name
+caches, which all threads share, are left alone.
+
+A list, dict, buffer or text builder belongs to the thread that made it. The VM
+raises when another thread reads it from a shared variable, also after the owner
+has ended, and hands out a view of a handle or a module. Captured variables
+(`aot_cap_check`, `t957`) and module variables (`aot_reader`, `t966`) do the same
+(#478). A module-level `buffer` is the exception: it is a C variable, and a read
+of it is not checked (#490). The check is compiled only into programs that mention
+`spawn` (`AOT_SPAWNS`). The VM makes a new view for every read of a captured
+handle and compiled code one per call, so a field that the call adds to the view
+stays visible until the call returns.
+
+An error that ends a worker is raised again by `thread_join`, with the line and
+the frames of the join unless something in the worker had caught errors
+(`t967`).
+
+**Fixtures.** Parity `t905`–`t925`, `t932`–`t958` and `t964`–`t970`; leaks `l9`–`l15`; memory
+`t943`; the cost of a call with a big list, `t924_list_argument_cost`. The
+compiler before this fix fails all of `t905`–`t925` but `t918`.
 
 **Planted faults.** Runtime faults against `l9` (allowance 4): record kept
 twice 250,001 allocations; lambda's record kept 13,204; replaced definition kept
 66,185; dropped record still counted 101,036; ended scope still counted 17,610;
 enclosing scope still counted 8,804; boxed capture not dropped 2,204; record of
 a running call not dropped 250. Scope never closed, or the unused test always
-true: abort. Against `l10` (allowance 1): result not settled 22,005; comparison
-without the cap 4,401. The pre-fix compiler leaks 39,605 there, and fails
-`t905`–`t907` and `t924`.
+true: abort. The unused test always false, or a scope that ends without taking
+its closures apart: `l9` stays at 4, and `t943` reports 85 MB. Against `l10`
+(allowance 1): result not settled 22,005; comparison without the cap 4,401. The
+old compiler leaks 39,605 there.
+
+## F-OURO-46 — a variable named like a top-level function: the function gets a private name and every use is given to one of the two — FIXED + CONSTRAINT (#441, #434)
+
+**BUG, silent-wrong and build failures.** The compiler keys functions by name,
+program-wide, so a `local`, `for` or `catch` variable of that name was mixed up
+with the function: calling the variable failed in gcc, and
+`local total is total of xs` gave a C variable that hid the function it called.
+
+```
+define total(xs) as:
+    return sum of xs
+define g(xs) as:
+    local total is total of xs
+    return total / (len of xs)
+print of (g of [[1, 2, 3]])                VM 2   AOT: gcc error
+```
+
+**What the name means, measured on v0.49.0.** A `local` hides the function from
+the moment its statement has run until the call returns. A `for` or `catch`
+variable hides it only inside that body. In any other place, also earlier in the
+same function, the name still means the function.
+
+`set_functions_aside` applies that before any other analysis: such a function is
+called `@fn<N>_<name>` inside the compiler and exactly the uses that mean it are
+renamed. Where a `local` may not have run yet, the variable starts out as the
+function. Messages, `who is` and the function's printed form keep the source name.
+
+**Refused, each with a program in `aot/test/refuse/`:** a plain write that can
+run before the `local`, since that one rebinds the function
+(`function_name_written_before_local`); questions about the history of a variable
+that may start out as the function (`function_name_history`); destructuring onto a
+function's or a builtin's name, which had no effect (#434,
+`function_name_destructured`, `builtin_name_destructured`), like the plain
+assignment of #162.
+
+**`observe of x` and `trajectory of x` are never calls** when `x` is a bare name,
+whatever the program defines as `observe`: the VM compiles them to an opcode. The
+renaming passes leave them alone (`observer_question`). An imported module's own
+`observe` was called instead, silently.
+
+**Destructuring is an assignment.** Several of the compiler's lists of assigned
+names left out `[a, b] is …`. In a function it did not reach a module number,
+raised for a value of another type, and an argument read from the variable could
+be freed by the call that got it; a loop over the name afterwards lost the value
+(`t962`). In an observed program it left a module-level loop (`t963`).
+
+**Fixtures.** Parity `t928`–`t930`, `t962` and `t963`, and the refusals named
+above. The compiler before this fix does not build `t928` and `t929`, stops in
+`t930` and `t962`, and gives a wrong answer in `t963`.
+
+## F-OURO-47 — a `catch` variable was one variable per name for the whole program — FIXED + CONSTRAINT (#433)
+
+**BUG, silent-wrong and build failures.** A handler stored what it caught in the
+module's environment (or the call's, when there was one) under the bare name:
+
+```
+e is "module"
+define f(n) as:
+    try:
+        throw of n
+    catch e:
+        return e
+f of 1
+print of e                       VM module   AOT 1
+```
+
+**What the VM does, measured on v0.49.0.** A handler runs in an environment of
+its own, new for each run, where the name is bound. The binding is in the name's
+history under the line of the `catch` (EigenScript#1381), `when` counts it, and
+the observer does not see it. Any other name assigned in a handler belongs to
+the scope around it.
+
+`emit_handler` gives the variable a C slot for one run, which leaving the handler
+in any way releases. An observed one gets an environment. Closures capture the
+variable like any local; one that the handler assigns and a lambda reads is in a
+cell (F-OURO-45). The census of
+assignments leaves the variable out (`without_caught`), so nothing known about
+an outer variable of that name is applied to it.
+
+**Refused, each with a program in `aot/test/refuse/`:** `eval` text that names the
+variable of a loop or handler around it (`eval_catch_name`, `eval_loop_name`),
+because compiled code runs the text at module level, and text that isn't known at
+build time inside a handler with a variable (`eval_catch_text`); a loop over the
+caught name where the VM reads the caught value (`loop_over_caught`).
+
+**Language finding.** In a top-level function, `for e in …` inside `catch e` reads
+the caught value on every pass, unless something gives the loop a scope of its
+own (EigenScript#3305). At module level and in nested functions it reads the loop
+variable.
+
+**Fixtures.** Parity `t959`–`t961`, self-hosted `catch_line`, leak `l16`, and the
+refusals named above. The compiler before this fix builds none of `t959` and
+`t960`, and stops in `t961`.

@@ -21,7 +21,7 @@ define run(n) as:
     local by_tenth is tenth
     local by_second is second
     local by_interpreted is interpreted
-    local table is [same, first]
+    local table is [same, first, interpreted, coalesce]
     local push is append
     local pick is coalesce
     local put is dict_set
@@ -35,7 +35,9 @@ define run(n) as:
         total is total + a[1] + b[1] + c[1] + d[1]
         local e is dispatch of [table, 0, [i, 5]]
         local g is dispatch of [table, 1, [[i, 6], 0]]
-        total is total + e[1] + g[1]
+        local h is dispatch of [table, 2, [i, 7]]
+        local u is dispatch of [table, 3, [[i, 21], null]]
+        total is total + e[1] + g[1] + h[1] + u[1]
         local j is interpreted of ([i, 8])
         local k is by_interpreted of ([i, 9])
         local l is interpreted_head of ([[i, 10], 0])

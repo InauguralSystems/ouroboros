@@ -1,0 +1,14 @@
+# EXPECT: 'inner' assigns 'i', the variable of a loop, in a loop or `catch` inside that one
+# The VM loses the 9 when the inner loop's pass ends (EigenScript#3317):
+# [[1, 4], [2, 4], 4].
+define f(n) as:
+    define inner(q) as:
+        local out is []
+        for i in [n]:
+            for j in [1, 2]:
+                append of [out, [j, i]]
+                i is 9
+            append of [out, i]
+        return out
+    return inner of 0
+print of (f of 4)

@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'enclosing' names 'gee', which belongs to that function
+# The same for a nested function's name (VM: the nested function).
+gee is "text"
+define enclosing(n) as:
+    define gee(x) as:
+        return x + n
+    return (eval of "gee") of 1
+print of (enclosing of 7)

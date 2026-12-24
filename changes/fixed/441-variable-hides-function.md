@@ -1,0 +1,2 @@
+- A variable can have the name of a top-level function. A `local`, `for` or `catch` variable of that name could fail to build when it was called, or give the function instead of the variable; `local total is total of xs` works now. A write that could rebind the function itself is still refused (#441).
+- `observe of x` and `trajectory of x` ask about the variable `x` also in an imported module that has a function of that name. The function was called instead.

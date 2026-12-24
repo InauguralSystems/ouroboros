@@ -1,0 +1,94 @@
+# What a lambda captures: the variable of a module-level loop or of a `catch`,
+# and the parameters of the lambda around it.
+define caught(f, v) as:
+    try:
+        return f of v
+    catch e:
+        return [e.message, e.line, [x.function for x in e.frames]]
+
+# A lambda in a lambda.
+a is 99
+hold is (a) => (() => a)
+first is hold of 1
+second is hold of ["two"]
+print of [first of null, second of null, a]
+add is (a) => ((b) => ((c) => [a, b, c]))
+print of (((add of 1) of 2) of 3)
+print of (caught of [(hold of 5) of null, 0])
+
+# Each pass has its own variable. One that the pass assigns is shared with the
+# closures the pass made.
+saved is []
+for i in [5, 6]:
+    append of [saved, (x) => ((y) => [x, y, i])]
+    for i in [i * 10]:
+        append of [saved, () => i]
+print of [(saved[0] of 1) of 2, saved[1] of null, (saved[2] of 3) of 4, saved[3] of null]
+shared is []
+for n in [1, 2]:
+    append of [shared, (x) => [n, x]]
+    print of (shared[-1] of 0)
+    append of [shared, (x) => ((y) => ((z) => [n, x, y, z]) of x)]
+    n is [n, "more"]
+print of [shared[0] of 1, (shared[1] of 2) of 3, shared[2] of 1, (shared[3] of 2) of 3]
+for i in [0, 1]:
+    print of (caught of [(x) => x[i].name, [["only"]]])
+print of (caught of [(p, q) => p + q + i, 1])
+
+# An error names the line of the lambda, also of one without captures.
+bare is (x) => x.name
+define pick(n) as:
+    if n == 1:
+        return (x) => x.one
+    try:
+        throw of n
+    catch e:
+        return (x) => x[e].many
+print of (caught of [bare, 5])
+print of (caught of [pick of 1, 5])
+print of (caught of [pick of 0, [[5]]])
+
+# A nested function and the caught value in one lambda.
+define tagged(n) as:
+    define plus(q) as:
+        return q + n
+    try:
+        throw of ([n])
+    catch e:
+        local early is (z) => [plus of z, e]
+        if n > 1:
+            append of [e, "late"]
+            e is [e, "new"]
+        return [early, (z) => [plus of z, e]]
+for n in [1, 2]:
+    print of [f of 10 for f in (tagged of n)]
+
+# On another thread (#442).
+twice is (n) => n * 2
+threads is []
+for i in range of 3:
+    append of [threads, spawn of [(x) => (twice of x) + i, 10]]
+for word in ["a", "b"]:
+    append of [threads, spawn of [(x) => word + x, "!"]]
+for n in [7, 8]:
+    n is n * 10
+    append of [threads, spawn of [(x) => [n, x], "t"]]
+print of [thread_join of t for t in threads]
+define guarded(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return contains of [e.message, "list belongs to owner thread"]
+for xs in [[1, 2]]:
+    print of (thread_join of (spawn of [guarded, (x) => len of xs, 0]))
+
+# Each closure holds the one before; a list holds a closure that captured it.
+chain is (x) => x
+for i in range of 10000:
+    for before in [chain]:
+        chain is (x) => [before, i]
+print of (chain of 0)[1]
+chain is null
+for box in [[1], [2]]:
+    append of [box, () => len of box]
+    print of (box[1] of null)

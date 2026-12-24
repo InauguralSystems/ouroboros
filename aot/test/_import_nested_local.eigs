@@ -1,0 +1,6 @@
+define f(k) as:
+    z is 5
+    define g(a) as:
+        local z is k
+        return z + a
+    return [g of 1, z]

@@ -1,5 +1,0 @@
-# EXPECT: is a builtin outside the block that defines it
-# ouroboros#424: in an imported file a loop defines a function with a builtin's
-# name. After the loop the name is the builtin again (VM 9).
-import _nested_builtin
-print of (_nested_builtin.pick of 9)

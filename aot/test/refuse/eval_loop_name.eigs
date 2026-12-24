@@ -1,0 +1,6 @@
+# EXPECT: names 'i', which belongs to the loop or `catch` around it
+# The same for a loop at module level: this printed "module" twice
+# (VM 0 and 1).
+i is "module"
+for i in range of 2:
+    print of (eval of "i")

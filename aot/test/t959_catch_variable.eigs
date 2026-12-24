@@ -1,0 +1,377 @@
+# A `catch` variable belongs to one run of its handler. Compiled code kept it
+# in the module's environment under its bare name, where it replaced the
+# program's variable of that name, the variable of a handler around it and the
+# one of any other call (#433).
+import _catch_variable
+e is "main's"
+define show(n) as:
+    return e
+
+# The variable outside the handler is another one, whatever it holds.
+define module_read(n) as:
+    try:
+        throw of "caught"
+    catch e:
+        print of [e, show of 0]
+        e is "changed"
+        print of [e, show of 0]
+    return e
+print of (module_read of 0)
+try:
+    throw of "top level"
+catch e:
+    print of [e, show of 0]
+    e is ["changed"]
+    print of [e, show of 0]
+print of [e, show of 0]
+define number_parameter(e) as:
+    local t is e + 1
+    try:
+        throw of "a"
+    catch e:
+        t is [t, e]
+    return [t, e + 1]
+print of (number_parameter of 4)
+define assigned_parameter(e) as:
+    try:
+        throw of ["b", e]
+    catch e:
+        print of e
+        e is 3
+        print of e
+    e is [e]
+    return e
+print of (assigned_parameter of "outer")
+define buffer_parameter(e, i) as:
+    local s is e[i] + 1
+    try:
+        throw of [s, 9, 8]
+    catch e:
+        s is e[1]
+        e[1] is 77
+        print of e
+    e[i] is s
+    return [e[i], s]
+b is buffer of 4
+print of [buffer_parameter of [b, 2], b[2]]
+define field_parameter(e) as:
+    local s is e.x
+    try:
+        throw of {"x": 5}
+    catch e:
+        e.x is e.x + 1
+        print of e.x
+    e.x is s + 1
+    return e
+print of (field_parameter of {"x": 1})
+define own_number(n) as:
+    local m is 1
+    local x is 2
+    try:
+        throw of n
+    catch m:
+        x is m
+        m is x
+    return [x, m]
+print of [own_number of 5, own_number of 2.5, own_number of "s"]
+define counted(n) as:
+    local x is 0
+    local m is 0
+    loop while x < 3:
+        try:
+            if x == 1:
+                throw of [x]
+            m is m + x
+        catch m:
+            m is 100
+        x is x + 1
+    return [x, m]
+print of (counted of 1)
+define loop_variable(n) as:
+    local total is 0
+    for i in range of 4:
+        try:
+            throw of (i * n)
+        catch i:
+            total is total + i
+        total is total + i
+    return total
+print of [loop_variable of 1, loop_variable of 10]
+define kinds(n) as:
+    try:
+        throw of 5
+    catch m:
+        local t is m
+        m is t
+        return [t, m]
+print of (kinds of 0)
+
+# Handlers in handlers, and calls in the middle of one.
+define nested(n) as:
+    try:
+        throw of ["outer", n]
+    catch m:
+        try:
+            throw of ["inner", n]
+        catch m:
+            print of m
+            m is "changed"
+            print of m
+        print of m
+        try:
+            throw of m
+        catch k:
+            return [k, m]
+print of (nested of 1)
+define recursive(n) as:
+    try:
+        throw of n
+    catch m:
+        if n > 0:
+            recursive of (n - 1)
+        print of [n, m]
+    return n
+recursive of 3
+define rethrown(n) as:
+    try:
+        try:
+            throw of ["first", n]
+        catch m:
+            throw of ["second", m]
+    catch m:
+        return m
+print of (rethrown of 1)
+
+# Leaving the handler.
+define leaves(n) as:
+    local seen is []
+    for i in range of 9:
+        try:
+            throw of [i]
+        catch m:
+            if i == 1:
+                continue
+            if i == 3:
+                break
+            append of [seen, m]
+    local i is 0
+    loop while i < 9:
+        i is i + 1
+        try:
+            throw of [i]
+        catch m:
+            if i == 2:
+                continue
+            if i == 4:
+                break
+            append of [seen, m]
+    return seen
+print of (leaves of 0)
+for i in range of 4:
+    try:
+        throw of [i]
+    catch m:
+        if i == 1:
+            continue
+        if i == 3:
+            break
+        print of m
+define failing(n) as:
+    try:
+        throw of [n]
+    catch m:
+        return m[5]
+try:
+    failing of 1
+catch m:
+    print of m.message
+
+# What can be done with the value.
+define taken_apart(n) as:
+    try:
+        throw of [1, 2]
+    catch m:
+        [m, k] is [m[1], m[0]]
+        return [m, k]
+print of (taken_apart of 1)
+define written(n) as:
+    try:
+        throw of [1, [2, 3], {"k": 1}]
+    catch m:
+        m[0] is 5
+        m[1][0] is 6
+        m[2].k is 7
+        m[2]["other"] is [m[0]]
+        return m
+print of (written of 1)
+define twice(x) as:
+    return x * 2
+define called(n) as:
+    try:
+        throw of twice
+    catch m:
+        return m of n
+define field_called(n) as:
+    try:
+        throw of {"run": twice}
+    catch m:
+        return m.run of n
+define not_a_function(n) as:
+    try:
+        throw of 3
+    catch m:
+        try:
+            return m of n
+        catch k:
+            return k.message
+print of [called of 21, field_called of 4, not_a_function of 1]
+define compound(n) as:
+    try:
+        throw of n
+    catch m:
+        m += 1
+        m *= 3
+        return m
+print of [compound of 1, compound of 2.5]
+define matched(n) as:
+    try:
+        throw of n
+    catch m:
+        match m:
+            case 1:
+                return "one"
+            case "s":
+                return "text"
+            case _:
+                return ["other", m]
+print of [matched of 1, matched of "s", matched of ([2])]
+define thrown_buffer(n) as:
+    local c is buffer of 3
+    c[1] is n
+    try:
+        throw of c
+    catch m:
+        m[2] is 7
+        local s is 0
+        for v in m:
+            s is s + v
+        return [s, m[1], c[2], len of m]
+print of (thrown_buffer of 4)
+
+# Names that mean something else outside.
+define helper(x) as:
+    return ["helper", x]
+define function_name(n) as:
+    try:
+        throw of "h"
+    catch helper:
+        print of helper
+    return helper of n
+print of (function_name of 1)
+define builtin_name(n) as:
+    try:
+        throw of [3, 1, 2]
+    catch len:
+        print of len[0]
+    return len of [1, 2, 3, 4]
+print of (builtin_name of 1)
+
+# Functions made in a handler keep its variable.
+define lambdas(n) as:
+    local fs is []
+    for i in range of 3:
+        try:
+            throw of [n, i]
+        catch m:
+            append of [fs, (x) => [x, m]]
+            m is ["changed", i]
+    return [f of 0 for f in fs]
+print of (lambdas of 1)
+fs is []
+for i in range of 3:
+    try:
+        throw of [i]
+    catch m:
+        append of [fs, (x) => [x, m]]
+        if i == 1:
+            m is "new"
+print of [f of 1 for f in fs]
+define functions(n) as:
+    local out is []
+    for i in range of 2:
+        try:
+            throw of [n, i]
+        catch m:
+            define g(x, y is m) as:
+                return [x, y, m]
+            append of [out, g]
+    return [(out[0]) of 1, (out[1]) of [2, 3]]
+print of (functions of 5)
+
+# A nested function's `e` is the module's although a handler in the function
+# around it has an `e` too, and its own handler has another one.
+define reads_module(n) as:
+    define g(x) as:
+        return e
+    define h(x) as:
+        try:
+            throw of [x]
+        catch e:
+            e is [e, n]
+            return e
+    try:
+        throw of "z"
+    catch e:
+        return [g of 0, h of 1, e]
+print of (reads_module of 4)
+
+# Loops over the same name. In a top-level function whose loop body holds no
+# function and uses the variable, the VM reads the caught value instead
+# (EigenScript#3305): refuse/loop_over_caught.eigs.
+define loops(n) as:
+    local seen is []
+    for pass in [1, 2]:
+        try:
+            throw of [pass, "a"]
+        catch pass:
+            append of [seen, pass]
+        append of [seen, pass]
+    try:
+        throw of "b"
+    catch q:
+        for q in [1, 2]:
+            define g(x) as:
+                return [x, q]
+            append of [seen, g of n]
+        append of [seen, [q * 2 for q in [3, 4]]]
+        append of [seen, q]
+    define inner(m) as:
+        try:
+            throw of "c"
+        catch q:
+            for q in [5, 6]:
+                append of [seen, [q, m]]
+            append of [seen, q]
+        return null
+    inner of n
+    return seen
+print of (loops of 0)
+
+# Imported modules, and calls on other threads.
+print of (_catch_variable.run of 1)
+print of (_catch_variable.closures of 7)
+print of [e, _catch_variable.e, _catch_variable.show of 0]
+define work(n) as:
+    local bad is 0
+    for i in range of 2000:
+        try:
+            throw of [n, i]
+        catch m:
+            if (m[0] != n) or (m[1] != i):
+                bad is bad + 1
+            m is ["changed", n]
+            if m[1] != n:
+                bad is bad + 1
+    return bad
+ts is [spawn of [work, k] for k in range of 4]
+print of [thread_join of t for t in ts]

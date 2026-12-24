@@ -1,0 +1,1 @@
+- A compiled thread that reads another thread's list, dict or text builder from a module variable gets the interpreter's error, also when the owner has ended. It used the container without a lock. Fields that a channel, thread or store handle has only on its own thread raise as well (#478).

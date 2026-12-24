@@ -1,0 +1,1 @@
+- A program whose threads read, pass on or call a module variable while another thread rebinds it no longer crashes. Compiled code could use the old value after it had been freed.

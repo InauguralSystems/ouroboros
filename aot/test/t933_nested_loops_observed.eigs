@@ -1,0 +1,71 @@
+# The loops of t932 in a program that asks about a variable's history, where
+# every variable is kept by name.
+define local_kept(n) as:
+    local i is 100
+    define g(xs) as:
+        local s is 0
+        for i in xs:
+            s is s + i
+        return s + n
+    local r is g of ([1, 2, 3])
+    return [r, i]
+print of (local_kept of 4)
+
+define loop_kept(n) as:
+    local out is []
+    define g(xs) as:
+        local s is 0
+        for i in xs:
+            s is s + i
+        return s
+    for i in [7, 8]:
+        append of [out, g of ([1, 2, 3])]
+        append of [out, i]
+    return out
+print of (loop_kept of 4)
+
+define param_kept(i) as:
+    define g(xs) as:
+        local s is 0
+        for i in xs:
+            s is s + i
+        return s
+    local r is g of ([1, 2, 3])
+    return [r, i]
+print of (param_kept of 4)
+
+m is 50
+define module_kept(n) as:
+    define g(xs) as:
+        local s is 0
+        for m in xs:
+            s is s + m
+        return s + n
+    return [g of ([1, 2, 3]), m]
+print of (module_kept of 4)
+print of m
+
+define captured(n) as:
+    local x is n
+    define g(xs) as:
+        local out is [x]
+        for x in xs:
+            append of [out, x]
+        append of [out, x]
+        return out
+    return g of ([1, 2])
+print of (captured of 4)
+
+define recursive(n) as:
+    define walk(t) as:
+        local s is t[0]
+        for c in t[1]:
+            s is s + (walk of c)
+        return s
+    return (walk of ([1, [[2, []], [3, [[4, []]]]]])) + n
+print of (recursive of 10)
+
+z is 1
+z is 2
+print of (report of z)
+print of (prev of z)

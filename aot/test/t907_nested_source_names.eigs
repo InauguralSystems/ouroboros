@@ -1,4 +1,4 @@
-# ouroboros#424: a nested helper the compiler renamed (here the second `g`)
+# ouroboros#424: a nested function, which has another name inside the compiler,
 # keeps its source name in values, undefined-name messages and error frames.
 define e(a) as:
     define g(i) as:

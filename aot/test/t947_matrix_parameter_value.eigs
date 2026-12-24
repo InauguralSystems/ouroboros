@@ -1,0 +1,72 @@
+# Functions with matrix parameters, used as values. With two or more parameters
+# they were refused, although a matrix is passed like any other value.
+define mul(m, k) as:
+    local r is matmul of [m, k]
+    return r[0][1]
+define addm(m, k, s) as:
+    local r is add of [m, k]
+    return [r, s]
+define third(n, m) as:
+    local r is relu of m
+    return [n, r]
+define keep(m, k) as:
+    local r is matmul of [m, k]
+    return [m, r]
+f is mul
+a is [[1.0, 2.0], [3.0, 4.0]]
+b is [[0.0 - 1.0, 2.0], [3.0, 0.0 - 4.0]]
+print of (f of [a, b])
+print of (mul of [a, b])
+g is addm
+print of (g of [a, b, "x"])
+h is third
+print of (h of [5, b])
+print of (third of [5, b])
+k is keep
+print of (k of [a, b])
+print of [a, b]
+for fn in [mul, keep]:
+    for i in range of 3:
+        print of (fn of [a, b])
+define caught(fn, args) as:
+    try:
+        return fn of args
+    catch e:
+        return e.message
+print of (caught of [f, ["x", b]])
+print of (caught of [mul, [a, 5]])
+print of (caught of [f, a])
+define outer(n) as:
+    define inner(m, k) as:
+        local r is matmul of [m, k]
+        return r[0][n]
+    local v is inner
+    local out is [inner of [a, b], v of [a, b]]
+    append of [out, sort_by of [[a, b], (x) => 0]]
+    return out
+print of (outer of 1)
+
+# The same with a default.
+define mul_default(m, k is [[1.0, 0.0], [0.0, 1.0]]) as:
+    local r is matmul of [m, k]
+    return [m, k, r]
+print of (mul_default of a)
+print of (mul_default of ([[1.0, 2.0], [3.0, 4.0]]))
+print of (mul_default of [a, [[1.0, 5.0], [0.0, 1.0]]])
+f is mul_default
+print of (f of a)
+print of (f of ([[1.0, 2.0], [3.0, 4.0]]))
+print of (f of [a, a])
+define nested(n) as:
+    define inner(m, k is [[1.0, 0.0], [0.0, 1.0]]) as:
+        local r is matmul of [m, k]
+        return r[0][n]
+    local v is inner
+    return [inner of a, inner of [a, a], v of a, v of [a, a]]
+print of (nested of 1)
+
+# The library module this kept out.
+import tensor
+print of (tensor.linear of [a, b, [[0.5, 0.5]]])
+line is tensor.linear
+print of (line of [a, b, [[0.5, 0.5]]])

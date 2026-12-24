@@ -1,0 +1,1 @@
+- Calling a `local` whose name the module uses too calls what the `local` holds. The compiled program called the module's value: another function, silently, or an error if that isn't a function (#451).

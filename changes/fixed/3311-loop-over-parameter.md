@@ -1,0 +1,3 @@
+- A loop over one of the function's own parameters is refused when its body holds a function or lambda that uses an outside name. The interpreter reads the parameter there, and compiled code read the loop variable (EigenScript#3311).
+- A loop over a parameter that the function also indexes or uses as a matrix compiles. It failed in the C compiler.
+- An assignment to a loop's variable from a loop or `catch` inside that loop is refused where the interpreter forgets the new value when the inner scope ends (EigenScript#3317).

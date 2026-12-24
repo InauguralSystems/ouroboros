@@ -1,0 +1,44 @@
+# Each closure holds the one before. Letting go of a long chain of them must
+# not take a C stack frame per link.
+define link(before) as:
+    define follow(x) as:
+        return before
+    return follow
+chain is null
+for i in range of 60000:
+    chain is link of chain
+print of "made"
+chain is null
+print of "gone"
+
+# The same with the links in lists, and with a scope between them.
+define link_in_list(before) as:
+    local held is [before]
+    define follow(x) as:
+        return held[0]
+    return follow
+define link_by_scope(before) as:
+    define earlier(x) as:
+        return before
+    define follow(x) as:
+        return earlier of x
+    return follow
+for make in [link_in_list, link_by_scope]:
+    chain is null
+    for i in range of 60000:
+        chain is make of chain
+    print of (type of chain)
+    chain is null
+print of "gone"
+
+# A short one still answers.
+define after(f, n) as:
+    define g(x) as:
+        return (f of x) + n
+    return g
+define zero(x) as:
+    return x
+chain is zero
+for i in range of 200:
+    chain is after of [chain, i]
+print of (chain of 5)
