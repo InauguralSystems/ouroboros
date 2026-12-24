@@ -1,0 +1,139 @@
+# A bare predicate asks about the variable that was assigned last, in whichever
+# function (#455). It is false when that function has returned.
+define destr(n) as:
+    [a, b] is [n, 2]
+    return a
+define destrnull(n) as:
+    [a, b] is [null, null]
+    return n
+define idx(n) as:
+    n[0] is 5
+    return 1
+define nullval(n) as:
+    return null
+define asknull(n) as:
+    local r is nullval of n
+    return 1
+define askval(n) as:
+    local r is [n]
+    return 1
+define boolval(n) as:
+    local r is n > 3
+    return 1
+define fnval(n) as:
+    local r is idx
+    return 1
+define strval(n) as:
+    local r is "a"
+    return 1
+define loopassign(n) as:
+    for q in range of 3:
+        q is q + 1
+    return 1
+define handlerassign(n) as:
+    try:
+        throw of "a"
+    catch e:
+        e is 5
+    return 1
+define dictset(n) as:
+    n.a is 7
+    return 1
+define compound(n) as:
+    n += 1
+    return 1
+define thrower(n) as:
+    local t is n
+    throw of "x"
+define reset(n) as:
+    return n
+x is 100
+define prep() as:
+    for i in range of 12:
+        x is 5
+    return 0
+prep of null
+print of ["base", converged]
+destr of 1
+print of ["destr", converged]
+prep of null
+destrnull of 1
+print of ["destrnull", converged]
+lst is [1, 2]
+prep of null
+idx of lst
+print of ["idx", converged]
+prep of null
+asknull of 1
+print of ["null result", converged]
+prep of null
+askval of 1
+print of ["list", converged]
+prep of null
+boolval of 1
+print of ["bool", converged]
+prep of null
+fnval of 1
+print of ["fn", converged]
+prep of null
+strval of 1
+print of ["str", converged]
+prep of null
+loopassign of 1
+print of ["loopassign", converged]
+prep of null
+handlerassign of 1
+print of ["handlerassign", converged]
+d is {"a": 1}
+prep of null
+dictset of d
+print of ["dictset", converged]
+prep of null
+compound of 1
+print of ["compound", converged]
+prep of null
+try:
+    thrower of 1
+catch e:
+    print of ["thrown", converged]
+prep of null
+unobserved:
+    askval of 1
+print of ["unobserved call", converged]
+
+# the predicate is in another function
+define ask() as:
+    return [converged, stable, improving, diverging, equilibrium]
+define shrink(n) as:
+    local t is n
+    for i in range of 30:
+        t is t / 2
+    return ask of null
+x is 100
+print of (shrink of 50)
+print of (ask of null)
+x is 5
+print of (ask of null)
+print of [converged, stable, improving, diverging, equilibrium]
+
+# a loop that asks a bare predicate and calls a function
+define same(n) as:
+    return n
+x is 100
+steps is 0
+loop while not converged:
+    steps is steps + 1
+    x is x / 2
+    same of x
+print of [x, steps]
+g is 5
+define add_to(n) as:
+    g is g + n
+    return n
+x is 100
+steps is 0
+loop while not converged:
+    steps is steps + 1
+    x is x / 2
+    add_to of x
+print of [x, steps, g]

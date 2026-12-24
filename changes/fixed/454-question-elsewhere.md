@@ -1,0 +1,2 @@
+- A question word such as `prev of x` or `what is x at 3` no longer changes what a compiled program computes. One of them anywhere made all calls of a function share their variables, and functions with a variable of the same name too, so recursive calls overwrote each other's values without an error or freed a value twice (#454, #438).
+- Functions that ask the observer about their variables can call each other and themselves in compiled programs, and `spawn` can run them (#188). These programs were refused.

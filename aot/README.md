@@ -446,19 +446,14 @@ numeric assignments.
 `break` / `continue` are emitted (they map straight to C — the recognizers bail
 on their loop shapes, so they land in the scalar `while`).
 
-**Observer-loop halting** is now byte-exact too. EigenScript halts a `loop while`
-on more than its condition: an observer-based condition (one containing a
-predicate) also gets the per-iteration **stall-check** — it exits after 100
-consecutive *converged* iterations even while the predicate still holds — plus an
-absolute iteration cap; a plain condition gets the cap only. In an observed
-program the AOT emits, between condition and body, `if (eigs_loop_stall_step(g))
-break;` (observer-based) or `if (eigs_loop_cap_step(g)) break;` (plain). Those are
-the *same* runtime cores the interpreter and JIT use (factored out and exported
-in EigenScript #274 — the AOT has no VM frame, so it needs the env-explicit
-form), so a stall-terminated loop halts at the exact same iteration. `loop while
-not diverging` over a constant — whose condition never goes false — halts at
-`steps=100` in both the VM and the AOT (`t31_observer_stall`); `observer_halt`'s
-`loop while improving … break` stays byte-exact (`t30`).
+**Observer-loop halting.** A `loop while` whose condition asks a bare predicate
+stops after 100 passes in a row in which the last observed variable didn't
+change, even while the condition still holds. A condition about a named variable
+(`converged of x`) doesn't do that (`eigen_asks_last`, #486). The passes are
+counted per call (#496). After each pass the emitted loop calls `aot_loop_step`,
+which uses the runtime's own `eigs_loop_stall_step`, so the loop stops at the
+same pass as in the VM: `loop while not diverging` over a constant stops at
+`steps=100` (`t31_observer_stall`, `t1000_quiet_loops`).
 
 `report of x` — the most-specific predicate of x's slot, as a string — is
 recognized (`aot_report` mirrors `CASE(REPORT_NAME)`: resolve the slot →
@@ -516,9 +511,10 @@ garbage → byte-exact) is recorded as **F-OURO-17**; the emitted env was rename
 `g → __eigs_g` (a user var named `g` had shadowed it), and only buffer-*returning*
 functions are buffer-producing (a list return was being indexed as a `double[]`).
 
-`t37`–`t44` pin these. The AOT is still a deliberate subset — one boundary stays
-guarded, not built (*nested* observed functions need a per-call env) — but the
-boundary is no longer "real observer code."
+`t37`–`t44` pin these. The AOT is still a deliberate subset, but the boundary is
+no longer "real observer code." Observing functions can call each other, recurse
+and run on threads since each call keeps its observed variables to itself
+(F-OURO-48).
 
 ## Slices
 
@@ -544,8 +540,7 @@ boundary is no longer "real observer code."
    (locals, returns, indexing, `append`), value-context `not`/`and`/`or`,
    `for var in iter`, the `unobserved:` block, and per-function observation, so a
    complete real observer program (`dynamics/life.eigs`) compiles byte-exact
-   (`t37`–`t44`). See "Real observer code" above. Remaining guarded boundary:
-   nested observed functions (a per-call env).
+   (`t37`–`t44`). See "Real observer code" above.
 
 ## Vectorization vs no-NaN/Inf (a forge-the-language finding)
 

@@ -1773,6 +1773,28 @@ define eigen_parse(tokens) as:
             throw of ("ouroboros: unexpected token '" + (str of (_p_peek_type of p)) + "' at top level (line " + (str of ((_p_cur of p)[2])) + ")")
     return ["block", stmts]
 
+# Does this loop condition ask a bare predicate? Such a loop also stops when
+# nothing has changed for a while (compiler.c: cond_is_observer_based).
+# `converged of x` names its variable and doesn't count.
+define eigen_asks_last(cond) as:
+    local kind is cond[0]
+    if kind == "predicate":
+        return 1
+    if kind == "unary":
+        return eigen_asks_last of (cond[2])
+    if (kind == "binop") or (kind == "call"):
+        local left is cond[1]
+        local right is cond[2]
+        if kind == "binop":
+            left is cond[2]
+            right is cond[3]
+        elif (left[0] == "predicate") and (right[0] == "ident"):
+            return 0
+        if (eigen_asks_last of left) == 1:
+            return 1
+        return eigen_asks_last of right
+    return 0
+
 # ============================================================
 # Evaluator
 # ============================================================

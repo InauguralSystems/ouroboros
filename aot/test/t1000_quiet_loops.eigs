@@ -1,0 +1,172 @@
+# Which loops stop by themselves, and when. The VM counts the passes in which
+# nothing changed, for each call of its own (#496), and only in a loop whose
+# condition asks a bare predicate (#486).
+define id(v) as:
+    return v
+x is 1
+n is 0
+loop while not (id of converged):
+    n is n + 1
+    x is 3
+    if n > 300:
+        break
+print of ["call", n]
+x is 1
+n is 0
+loop while not (id of ([converged])[0]):
+    n is n + 1
+    x is 3
+    if n > 300:
+        break
+print of ["list", n]
+y is 1
+n is 0
+loop while n < 300 and (not (diverging of y)):
+    n is n + 1
+    y is 1
+print of ["named", n]
+y is 1
+n is 0
+loop while n < 300 and not diverging:
+    n is n + 1
+    y is 1
+print of ["bare", n]
+y is 1
+n is 0
+loop while n < 300 and (report of y) != "diverging":
+    n is n + 1
+    y is 1
+print of ["report", n]
+
+# the count goes on from loop to loop within a call, not from call to call
+define wait(n) as:
+    local k is 0
+    local x is n
+    loop while k < 30 and not (converged and k > 28):
+        k is k + 1
+        x is x * 1
+    return k
+for i in range of 8:
+    print of (wait of 5)
+define f(d) as:
+    local t is 0
+    for j in range of 4:
+        j is 7
+        t is t + 1
+    local n is 0
+    loop while n < 29 and not converged:
+        n is n + 1
+    return [n, converged]
+print of (f of 1)
+define g(d) as:
+    for j in range of 4:
+        j is 7
+    local r is [converged, stable]
+    return r
+print of (g of 1)
+define h(d) as:
+    local n is 0
+    for j in range of 12:
+        j is 7
+        if converged:
+            n is 1
+    return [converged, stable, n]
+print of (h of 1)
+k is 3
+define h2(d) as:
+    local n is 0
+    for k in range of 12:
+        k is 7
+        if converged:
+            n is n + 1
+    return [converged, stable, n]
+print of (h2 of 1)
+define h3(d) as:
+    for j in range of 12:
+        local m is 7
+    local a is [converged, stable]
+    for j in range of 12:
+        local q is 7
+        q is j
+    return [a, converged, stable]
+print of (h3 of 1)
+
+# `dispatch` hands the caller's count on
+define settle(n) as:
+    local k is 0
+    local x is n
+    loop while k < 30 and not (converged and k > 28):
+        k is k + 1
+        x is x * 1
+    return k
+define direct(n) as:
+    return settle of n
+define through(n) as:
+    return dispatch of [table, 0, n]
+table is []
+append of [table, settle]
+append of [table, direct]
+define outer(kind) as:
+    local seen is []
+    local i is 0
+    local y is 1
+    loop while i < 12 and not (stable and i > 40):
+        i is i + 1
+        if kind == 0:
+            append of [seen, settle of 5]
+        elif kind == 1:
+            append of [seen, dispatch of [table, 0, 5]]
+        elif kind == 2:
+            append of [seen, dispatch of [table, 1, 5]]
+        elif kind == 3:
+            append of [seen, through of 5]
+        else:
+            local f is table[0]
+            append of [seen, f of 5]
+        y is 1
+    return [i, seen]
+define many(kind) as:
+    local seen is []
+    local i is 0
+    local y is 1
+    loop while i < 95 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    if kind == 1:
+        append of [seen, dispatch of [table, 0, 5]]
+        append of [seen, dispatch of [table, 1, 5]]
+        append of [seen, dispatch of [table, 0, 5]]
+    else:
+        append of [seen, settle of 5]
+    append of [seen, through of 5]
+    loop while i < 105 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    return [i, seen]
+for kind in range of 5:
+    print of (outer of kind)
+print of (many of 1)
+print of (many of 2)
+define fails(n) as:
+    local i is 0
+    local y is 1
+    loop while i < 60 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    throw of "x"
+define catches(n) as:
+    local i is 0
+    local y is 1
+    loop while i < 60 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    try:
+        fails of 1
+    catch e:
+        y is 1
+    loop while i < 200 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    return i
+print of (catches of 1)
+print of (catches of 1)

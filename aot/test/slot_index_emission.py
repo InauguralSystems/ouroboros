@@ -16,7 +16,7 @@ import tempfile
 FIXTURES = {
     "t337_slot_index_locals.eigs": "all",
     "t338_slot_index_callbacks.eigs": "none",
-    "t339_slot_index_traced.eigs": "none",
+    "t339_slot_index_traced.eigs": "any",
     "t340_slot_index_errors.eigs": "any",
     "t341_slot_index_ownership.eigs": "any",
     "t342_slot_index_observed.eigs": "none",

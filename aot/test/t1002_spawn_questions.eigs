@@ -1,0 +1,84 @@
+# Functions that ask questions run on several threads at once, each call with
+# its own variables (#188).
+# Two workers write one module variable that the program asks about.
+total is 0
+define add_up(n) as:
+    local mine is 0
+    for i in range of n:
+        mine is mine + i
+        total is total + 1
+    return [mine, report of mine, trajectory of mine]
+a is spawn of [add_up, 200]
+b is spawn of [add_up, 300]
+ra is thread_join of a
+rb is thread_join of b
+print of [ra[0], ra[1], rb[0], rb[1]]
+print of (total > 0)
+define count(n) as:
+    local x is 0
+    for i in range of n:
+        x is x + 1
+    return [x, when is x, prev of x]
+ws is []
+for k in range of 8:
+    append of [ws, spawn of [count, k + 3]]
+for w in ws:
+    print of (thread_join of w)
+define sum_to(n) as:
+    local x is 0
+    for i in range of n:
+        x is x + i
+    return [x, report of x]
+a is spawn of [sum_to, 10]
+b is spawn of [sum_to, 20]
+print of (thread_join of a)
+print of (thread_join of b)
+i is 0
+loop while i < 4:
+    i is i + 1
+define work(n) as:
+    local k is 0
+    local x is 5
+    loop while k < n:
+        k is k + 1
+        x is x * 1
+    return [__loop_iterations__, __loop_exit__]
+define waits(n) as:
+    local x is n
+    local k is 0
+    loop while not converged and k < 60:
+        k is k + 1
+        x is x / 2
+    return [__loop_iterations__ > 1, __loop_exit__, k == __loop_iterations__]
+define run(n) as:
+    local hs is []
+    for t in range of 4:
+        append of [hs, spawn of [work, 100 + t]]
+        append of [hs, spawn of [waits, 100 + t]]
+    local out is []
+    for h in hs:
+        append of [out, thread_join of h]
+    return out
+print of (run of 1)
+print of [__loop_iterations__, __loop_exit__]
+
+# many passes on two threads, asked in the thread's function and in one it calls
+define reader() as:
+    local seen is 0
+    for i in range of 4000:
+        seen is seen + 1
+        r is report of seen
+    return seen
+define bump(k) as:
+    local v is k
+    r is report of v
+    return v + 1
+define caller() as:
+    local seen is 0
+    for i in range of 4000:
+        seen is bump of seen
+    return seen
+for body in [reader, caller]:
+    h1 is spawn of body
+    h2 is spawn of body
+    print of [thread_join of h1, thread_join of h2]

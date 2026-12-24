@@ -270,23 +270,6 @@ define cg_binop_code(op) as:
         return OP_GE
     throw of ("ouroboros: unsupported binary op '" + op + "'")
 
-# Is a loop condition observer-based? (mirrors compile_ast's cond_is_observer_based:
-# recurse only through unary/binop structure; a predicate makes it observer-based,
-# everything else — names, calls, literals — is opaque and biases toward "plain".)
-define cg_cond_observer(node) as:
-    local t is node[0]
-    if t == "_line":
-        return cg_cond_observer of node[2]
-    if t == "predicate":
-        return 1
-    if t == "unary":
-        return cg_cond_observer of node[2]
-    if t == "binop":
-        if (cg_cond_observer of node[2]) == 1:
-            return 1
-        return cg_cond_observer of node[3]
-    return 0
-
 # --- escape pre-scan (mirror of compiler.c's AST_FUNC escape analysis) ----
 # cg_collect_refs: every name a subtree references — reads (ident) AND
 # binding occurrences (assign targets, for vars, catch names, destructure
@@ -948,12 +931,12 @@ define cg_node(c, node) as:
         cg_node of [c, node[1]]
         local jf is cg_emit_jump of [c, OP_JUMP_IF_FALSE]
         cg_block_discard of [c, node[2]]
-        # Loop-stall classifier (#247, correctness-critical): an observer-based
-        # condition (references a predicate) gets OP_LOOP_STALL_CHECK (opt-in
-        # auto-halt on convergence); a plain condition gets OP_LOOP_CAP_CHECK
-        # (iteration cap only). Encoded in the opcode at compile time.
+        # Loop-stall classifier (#247, correctness-critical): a condition that
+        # asks a bare predicate gets OP_LOOP_STALL_CHECK (opt-in auto-halt on
+        # convergence); a plain condition gets OP_LOOP_CAP_CHECK (iteration
+        # cap only). Encoded in the opcode at compile time.
         local cap_op is OP_LOOP_CAP_CHECK
-        if (cg_cond_observer of node[1]) == 1:
+        if (eigen_asks_last of node[1]) == 1:
             cap_op is OP_LOOP_STALL_CHECK
         local jcap is cg_emit_jump of [c, cap_op]
         cg_emit_jump_back of [c, header]

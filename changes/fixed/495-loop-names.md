@@ -1,0 +1,1 @@
+- `__loop_iterations__` starts at 0 for every loop in compiled programs; it went on from the loop before (#495). Both it and `__loop_exit__` belong to the function, loop body or handler that the loop runs in, so programs that read them and have loops in functions compile now.

@@ -1,0 +1,46 @@
+# Functions that ask about the history of their own variables call themselves
+# and each other. Every call has variables of its own (#454).
+define down(n) as:
+    local x is n * 10
+    x is x + 1
+    local inner is null
+    if n > 0:
+        inner is down of (n - 1)
+    x is x + 1
+    return [n, x, what is x, when is x, inner]
+print of (down of 3)
+
+# parameters that are assigned and passed on
+define walk(n, step) as:
+    n is n + step
+    if n < 5:
+        local got is walk of [n, step + 1]
+        n is n * 10
+        return [n, prev of n, got]
+    return [n, prev of n]
+print of (walk of [0, 1])
+define with_default(a, b is 5) as:
+    a is a + b
+    return [a, b, when is a, prev of a]
+print of (with_default of [1])
+print of (with_default of [1, 2])
+
+# errors leave every call's variables alone
+define fail(n) as:
+    local w is n
+    w is w * 2
+    if n == 0:
+        throw of ("down at " + (str of w))
+    local r is fail of (n - 1)
+    return [w, r]
+define guard(n) as:
+    local w is n
+    try:
+        w is w + 1
+        w is w + (fail of n)[0]
+    catch e:
+        w is w * 10
+        return [w, e, prev of w]
+    return [w]
+print of (guard of 3)
+print of (guard of 0)

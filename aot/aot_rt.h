@@ -209,6 +209,14 @@ static EigsSlot aot_handler_mark;
 typedef struct AotEnvSaved { AotForOwned own; Env *env; const char *name; } AotEnvSaved;
 static EigsSlot aot_env_mark;
 static void aot_env_owner_drop(AotForOwned *r);
+/* The variables of one call that are kept by name (aot_call_env), in the same
+ * chain and for the same reason. With them goes the caller's count of loop
+ * passes in which nothing changed: every call has its own (vm.c,
+ * vm_callframe_init), and only `dispatch` hands its own on. */
+typedef struct AotCallEnv { AotForOwned own; Env *env; int stall; } AotCallEnv;
+static _Thread_local int aot_stall_keep;
+static EigsSlot aot_call_env_mark;
+static void aot_call_env_end(Env *e);
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
     aot_for_owned_top = r;
@@ -223,6 +231,9 @@ static inline void aot_for_owned_drop(void) {
         aot_scope_end(defs);
     } else if (AOT_ENV_OWNERS && (r->slot == &aot_handler_mark || r->slot == &aot_env_mark)) {
         aot_env_owner_drop(r);
+    } else if (r->slot == &aot_call_env_mark) {
+        g_loop_stall_count = ((AotCallEnv *)r)->stall;
+        aot_call_env_end(((AotCallEnv *)r)->env);
     } else if (r->slot) {
         slot_decref(*r->slot);
         *r->slot = r->saved ? slot_from_value(r->saved) : slot_null();
@@ -259,6 +270,42 @@ static inline void aot_owned_close(AotForOwned *r) {
     if (r->slot || r->saved) aot_for_owned_end(r);
 }
 static inline void aot_env_close(Env **e) { env_decref(*e); }
+/* The variables of one call that are kept by name. No other thread sees them.
+ * An environment takes several allocations, so a thread keeps a few for its
+ * next calls (the VM: vm_park_call_env). */
+#define AOT_SPARE_ENVS 4
+static _Thread_local Env *aot_spare_envs[AOT_SPARE_ENVS];
+static _Thread_local int aot_spare_env_n;
+static Env *aot_call_env(void) {
+    if (aot_spare_env_n) return aot_spare_envs[--aot_spare_env_n];
+    Env *e = env_new(NULL);
+    e->mt_shared = 0;
+    return e;
+}
+static inline void aot_call_env_keep(AotCallEnv *c, Env *e) {
+    c->env = e;
+    c->stall = g_loop_stall_count;
+    if (!aot_stall_keep) g_loop_stall_count = 0;
+    aot_stall_keep = 0;
+    aot_for_owned_begin(&c->own, &aot_call_env_mark, NULL);
+}
+static void aot_call_env_end(Env *e) {
+    if (aot_spare_env_n == AOT_SPARE_ENVS || e->count > 32) { env_decref(e); return; }
+    env_clear(e);
+    observer_slot_reset_bounded(e, 40);
+    aot_spare_envs[aot_spare_env_n++] = e;
+}
+static void aot_drop_spare_envs(void) {
+    while (aot_spare_env_n) env_decref(aot_spare_envs[--aot_spare_env_n]);
+}
+/* A call has assigned a variable that isn't observed, because nothing can ask
+ * a bare predicate before the call returns. On the VM the predicate would then
+ * be about a variable that is gone, and answers false. */
+static inline void aot_last_gone(void) {
+    if (g_unobserved_depth) return;
+    g_last_obs_slot_env = NULL;
+    g_last_obs_slot_idx = -1;
+}
 static inline void aot_value_close(Value **v) { val_decref(*v); }
 static inline void aot_for_owned_drain_to(AotForOwned *mark) {
     while (aot_for_owned_top != mark) {
@@ -2459,6 +2506,15 @@ static inline double aot_dot_range_v(Env *g, Value *A, double sa, double ea, Val
  * numeric class: the boxed store recorded nothing, the history stayed empty,
  * and every predicate answered from an empty window (VM 1 / AOT 0, both rc 0).
  * Takes ownership of val, like the set it replaces. */
+/* `where/why/how is x at L`: put what the observer now knows about the binding
+ * on the history entry its assignment has just made (OBSERVE_NAME_POST). */
+static void aot_record_slot(Env *e, int idx, const char *name) {
+    if (!g_trace_obs_hist) return;
+    env_dump_lock(e);
+    const ObserverSlot *s = env_obs_slot(e, idx);
+    if (s) trace_record_obs(name, observer_slot_snapshot(s));
+    env_dump_unlock(e);
+}
 static void aot_observe_val(Env *e, const char *name, Value *val) {
     /* Hold a ref across the store: env_set_local_owned consumes val, and for a
      * numeric Value slot_from_value collapses it -- reading it afterwards for
@@ -2483,34 +2539,11 @@ static void aot_observe_val(Env *e, const char *name, Value *val) {
         observer_slot_update(oe, oidx, val);
         g_last_obs_slot_env = oe;
         g_last_obs_slot_idx = oidx;
-        if (g_trace_obs_hist) {
-            const ObserverSlot *os = &oe->obs[oidx];
-            trace_record_obs(name, observer_slot_snapshot(os));
-        }
+        aot_record_slot(oe, oidx, name);
     }
     val_decref(val);
 }
 
-/* (round 196, #217) An OBSERVED function's locals live in the global env by
- * name (Part 2a), so their observer slots outlived the call: the second call
- * of a function continued the first call's trajectory and the jump back to
- * the initial value read as an oscillation (VM [0, ...] / AOT [1, ...]). The
- * VM's frame env is reset at teardown (observer_slot_reset(frame->env)); the
- * mirror here resets ONE name's slot -- the per-slot body of
- * observer_slot_reset -- and is emitted at function entry for each of the
- * function's own observed locals. Exact while observed functions neither
- * nest nor recurse (the body-call guard refuses that). */
-static void aot_obs_reset_name(Env *e, const char *name) {
-    int idx = -1, depth = 0;
-    Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
-    if (!oe || idx < 0 || !oe->obs || idx >= oe->obs_cap) return;
-    ObserverSlot *s = &oe->obs[idx];
-    observer_slot_dispose(s);
-    if (g_last_obs_slot_env == oe && g_last_obs_slot_idx == idx) {
-        g_last_obs_slot_env = NULL;
-        g_last_obs_slot_idx = -1;
-    }
-}
 typedef struct AotAssignCount { const char *name; long long count; } AotAssignCount;
 static AotAssignCount *aot_assign_counts = NULL;
 static int aot_assign_counts_n = 0;
@@ -2529,19 +2562,14 @@ static long long *aot_assign_count_slot(const char *name) {
     aot_assign_counts[aot_assign_counts_n].count = 0;
     return &aot_assign_counts[aot_assign_counts_n++].count;
 }
-static void aot_assign_count_note(const char *name) {
-    long long *p = aot_assign_count_slot(name);
-    if (p) (*p)++;
-}
-static void aot_assign_count_reset_name(Env *e, const char *name) {
-    long long *native_total = aot_assign_count_slot(name);
-    if (native_total) *native_total = 0;
-    int idx = -1, depth = 0;
-    Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
-    if (!oe || idx < 0) return;
-    env_dump_lock(oe);
-    if (idx < oe->count && oe->assign_counts) oe->assign_counts[idx] = 0;
-    env_dump_unlock(oe);
+static pthread_mutex_t aot_assign_count_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Add `n` assignments to `name`; the total so far. */
+static long long aot_assign_count_add(const char *name, int n) {
+    int threads = g_vm_multithreaded;
+    if (threads) pthread_mutex_lock(&aot_assign_count_lock);
+    long long total = *aot_assign_count_slot(name) += n;
+    if (threads) pthread_mutex_unlock(&aot_assign_count_lock);
+    return total;
 }
 static void aot_observe_num(Env *e, const char *name, double val) {
     env_set_local_owned(e, name, make_float(val));
@@ -2559,10 +2587,7 @@ static void aot_observe_num(Env *e, const char *name, double val) {
         /* `where/why/how is x at L`: stamp the slot's entropy/dH onto the most
          * recent trace history entry (created by aot_trace_assign just before
          * this call), exactly like OBSERVE_NAME_POST under g_trace_obs_hist. */
-        if (g_trace_obs_hist) {
-            const ObserverSlot *os = &oe->obs[oidx];
-            trace_record_obs(name, observer_slot_snapshot(os));
-        }
+        aot_record_slot(oe, oidx, name);
     }
 }
 /* #871, mirrored from the VM's vm_pred_unobserved: a predicate asked inside an
@@ -2650,11 +2675,19 @@ static int aot_predicate_of(Env *e, const char *name, int kind, int is_compiled_
  * 2 = a C-emitted value class (buffer/dict/tensor, env-unbound here) ->
  * the unobserved-binding answer, which is round 87's standing guess. */
 Value* builtin_observe(Value *arg);
-static ObserverSlot aot_slot_query_view(Env *e, int idx, const ObserverSlot *s) {
-    ObserverSlot q = *s;
-    double h;
-    if (observer_entropy_now(e, idx, &h)) q.ent_entropy = h;
-    return q;
+/* What the observer knows about a binding, with the entropy of the value it has
+ * now: 0 if nothing. Otherwise the binding is locked until env_dump_unlock,
+ * because the view shares its windows. */
+static int aot_slot_view(Env *e, int idx, ObserverSlot *view) {
+    double entropy;
+    int measured = observer_entropy_now(e, idx, &entropy);
+    if (!e) return 0;
+    env_dump_lock(e);
+    const ObserverSlot *s = env_obs_slot(e, idx);
+    if (!s) { env_dump_unlock(e); return 0; }
+    *view = *s;
+    if (measured) view->ent_entropy = entropy;
+    return 1;
 }
 static int aot_slot_value_opaque(Env *e, int idx) {
     if (!e || idx < 0) return 0;
@@ -2707,14 +2740,14 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
     } else if (kind >= 3 && kind <= 5 && name) {
         int idx = -1, depth = 0;
         Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
-        const ObserverSlot *s = env_obs_slot(oe, idx);
+        ObserverSlot q;
         val_decref(result);
-        if (s && s->used) {
-            ObserverSlot q = aot_slot_query_view(oe, idx, s);
-            result = observer_slot_readout(&q, kind);
-        } else {
-            result = make_float(kind == 5 ? 1.0 : 0.0);
+        result = NULL;
+        if (aot_slot_view(oe, idx, &q)) {
+            if (q.used) result = observer_slot_readout(&q, kind);
+            env_dump_unlock(oe);
         }
+        if (!result) result = make_float(kind == 5 ? 1.0 : 0.0);
     } else if (kind >= 2 && kind <= 5) {
         val_decref(result);
         result = make_float(kind == 5 ? 1.0 : 0.0);
@@ -2740,13 +2773,14 @@ static Value *aot_report(Env *e, const char *name, int band) {
     int oidx = -1;
     Env *oe = aot_obs_resolve(e, name, &oidx);
     if (!oe) return make_str("equilibrium"); /* unreachable: rt_error exited */
-    const ObserverSlot *os_n = env_obs_slot(oe, oidx);
     if (aot_slot_value_opaque(oe, oidx)) return make_str("opaque");
-    if (os_n && os_n->used) {
-        ObserverSlot q = aot_slot_query_view(oe, oidx, os_n);
-        return make_str(observer_slot_report(&q));
+    const char *answer = "equilibrium";
+    ObserverSlot q;
+    if (aot_slot_view(oe, oidx, &q)) {
+        if (q.used) answer = observer_slot_report(&q);
+        env_dump_unlock(oe);
     }
-    return make_str("equilibrium");
+    return make_str(answer);
 }
 /* mirrors CASE(REPORT_VALUE_NAME) */
 static Value *aot_report_value(Env *e, const char *name, int band) {
@@ -2755,10 +2789,12 @@ static Value *aot_report_value(Env *e, const char *name, int band) {
     int oidx = -1;
     Env *oe = aot_obs_resolve(e, name, &oidx);
     if (!oe) return make_str("equilibrium");
-    const ObserverSlot *vs_n = env_obs_slot(oe, oidx);
     if (aot_slot_value_opaque(oe, oidx)) return make_str("opaque");
-    if (vs_n) return make_str(observer_slot_report_value(vs_n));
-    return make_str("equilibrium");
+    env_dump_lock(oe);
+    const ObserverSlot *s = env_obs_slot(oe, oidx);
+    const char *answer = s ? observer_slot_report_value(s) : "equilibrium";
+    env_dump_unlock(oe);
+    return make_str(answer);
 }
 /* mirrors CASE(TRAJECTORY_NAME) */
 static Value *aot_trajectory(Env *e, const char *name, int band) {
@@ -2766,12 +2802,11 @@ static Value *aot_trajectory(Env *e, const char *name, int band) {
     int oidx = -1;
     Env *oe = aot_obs_resolve(e, name, &oidx);
     if (!oe) return observer_slot_trajectory(NULL);
-    const ObserverSlot *s = env_obs_slot(oe, oidx);
-    if (s) {
-        ObserverSlot q = aot_slot_query_view(oe, oidx, s);
-        return observer_slot_trajectory(&q);
-    }
-    return observer_slot_trajectory(s);
+    ObserverSlot q;
+    if (!aot_slot_view(oe, oidx, &q)) return observer_slot_trajectory(NULL);
+    Value *answer = observer_slot_trajectory(&q);
+    env_dump_unlock(oe);
+    return answer;
 }
 /* The error for a variable the compiler knows has no value here. */
 static Value *aot_undefined_name(Env *e, const char *name) {
@@ -2810,18 +2845,20 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
      * "undefined variable" like every other read (pinned 90bcec0+). It
      * answered the no-observation tuple here, silently, while the VM died. */
     if (!oe) return aot_undefined_name(e, name);
-    const ObserverSlot *s = env_obs_slot(oe, oidx);
-    if (s && s->used) {
-        ObserverSlot q = aot_slot_query_view(oe, oidx, s);
-        Value *list = make_list(4);
-        list_append_owned(list, make_str(aot_slot_value_opaque(oe, oidx) ? "opaque"
-                                                                         : observer_slot_report(&q)));
-        list_append_owned(list, observer_slot_readout(&q, 3));
-        list_append_owned(list, observer_slot_readout(&q, 4));
-        list_append_owned(list, observer_slot_readout(&q, 6));
-        return list;
+    int opaque = aot_slot_value_opaque(oe, oidx);
+    Value *list = NULL;
+    ObserverSlot q;
+    if (aot_slot_view(oe, oidx, &q)) {
+        if (q.used) {
+            list = make_list(4);
+            list_append_owned(list, make_str(opaque ? "opaque" : observer_slot_report(&q)));
+            list_append_owned(list, observer_slot_readout(&q, 3));
+            list_append_owned(list, observer_slot_readout(&q, 4));
+            list_append_owned(list, observer_slot_readout(&q, 6));
+        }
+        env_dump_unlock(oe);
     }
-    return AOT_FOREIGN(builtin_observe(NULL));
+    return list ? list : AOT_FOREIGN(builtin_observe(NULL));
 }
 /* ---- temporal interrogatives (the trace tape) ----
  * `prev of x`, `what is x at L`. trace_assign feeds the per-name prev-map +
@@ -2844,7 +2881,7 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
  * Wrap by hand exactly as vm.c's dot-read does, per its own NOTE: num ->
  * slot_from_f64, heap -> slot_from_heap (borrow, no incref), null -> null. */
 static void aot_trace_assign_val(const char *name, Value *val) {
-    aot_assign_count_note(name);
+    aot_assign_count_add(name, 1);
     trace_assign(name, eigs_container_slot(val));
 }
 /* The history of a name holds the assignments of every variable called that,
@@ -2857,7 +2894,7 @@ static void aot_trace_own(const char *name, double v) {
     trace_assign(name, slot_from_f64(v));
 }
 static void aot_trace_assign(const char *name, double v) {
-    aot_assign_count_note(name);
+    aot_assign_count_add(name, 1);
     EigsSlot s = slot_from_f64(v);
     trace_assign(name, s);
 }
@@ -2949,8 +2986,8 @@ static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
     return make_null();
 }
 static int64_t aot_when_count(Env *e, const char *name) {
-    long long *native_total = aot_assign_count_slot(name);
-    if (native_total && *native_total > 0) return *native_total;
+    long long native_total = aot_assign_count_add(name, 0);
+    if (native_total > 0) return native_total;
     long long env_total = env_get_assign_count(e, name, env_hash_name(name));
     if (env_total > 0) return env_total;
     EigsSlot unused;
@@ -3603,6 +3640,7 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
         if (!cb.prev && g_error_kind != EK_USER && !vm_error_has_handler())
             eigs_clear_error_value();
     }
+    if (!cb.prev && value_owner()) aot_drop_spare_envs();   /* a worker ends */
     aot_callback_top = cb.prev;
     return result;
 }
@@ -4425,7 +4463,10 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
     if (!rec) return NULL;
     val_incref(fn);
     val_decref(table);
-    return aot_call_closure(fn, rec, ctx, 1);
+    aot_stall_keep = 1;
+    Value *res = aot_call_closure(fn, rec, ctx, 1);
+    aot_stall_keep = 0;
+    return res;
 }
 /* The builtin's path. Its handler takes one argument, also when that is a
  * list and the handler is a compiled function of several parameters. A native
@@ -4435,7 +4476,9 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
+    aot_stall_keep = 1;
     Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, lst)));
+    aot_stall_keep = 0;
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
     if (native && res == ctx) val_incref(res);

@@ -1,0 +1,1 @@
+- A bare predicate such as `improving` asks about the last assigned variable in compiled programs, also when another function assigned it (#455).

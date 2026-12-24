@@ -1,0 +1,2 @@
+- A `loop while` whose condition asks about a named variable, as in `converged of x`, no longer ends by itself after 100 passes without a change, in compiled programs and in programs run by the self-hosting compiler (#486).
+- A loop on a bare predicate counts the passes without a change for its own call in compiled programs. The count went on from earlier calls, so such loops ended too soon (#496).

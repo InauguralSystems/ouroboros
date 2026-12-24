@@ -1,0 +1,109 @@
+# What the observer knows about a loop variable in a function (#487). Over a
+# name that the function also binds elsewhere, or a new one, the loop has a
+# variable of its own. Its observations go on from pass to pass, and when the
+# same loop runs again in one call. After the loop the other variable is as
+# before. A loop over a parameter, or over the variable of a loop around it,
+# shares that one.
+define over_local(q) as:
+    local v is 5
+    for v in [1, 20]:
+        v is v * 10
+        v is v * 10
+        print of ["in", report of v, observe of v]
+    return [report of v, v, observe of v]
+print of (over_local of 1)
+define over_observed(q) as:
+    local w is 5
+    w is 500
+    w is 50000
+    for w in [1, 20]:
+        w is w * 10
+        print of ["in", report of w, observe of w]
+    return [report of w, w, observe of w]
+print of (over_observed of 1)
+define fresh(q) as:
+    for w in [1, 20]:
+        w is w * 10
+        print of ["in", report of w, observe of w]
+    try:
+        print of (report of w)
+    catch e:
+        print of e.message
+    for w in [2, 3]:
+        w is w * 10
+        print of ["again", report of w, observe of w]
+    local w is 7
+    return [w, report of w]
+print of (fresh of 1)
+define param(p) as:
+    p is p + 1
+    for p in [1, 20]:
+        p is p * 10
+        print of ["in", report of p, observe of p]
+    return [p, report of p, observe of p]
+print of (param of 1)
+define nested(q) as:
+    local w is 1
+    for w in [1, 20]:
+        w is w * 10
+        for w in [5, 6]:
+            w is w * 100
+            print of ["inner", report of w, observe of w]
+        print of ["outer", report of w, observe of w]
+    return [w, report of w, observe of w]
+print of (nested of 1)
+define leaves(q) as:
+    local w is 1
+    w is 3
+    try:
+        for w in [1, 20]:
+            w is w * 10
+            w is w // (20 - w // 10)
+    catch e:
+        print of ["caught", w, report of w, observe of w]
+    for w in [4]:
+        if w > 3:
+            break
+        w is 9
+    return [w, report of w, observe of w]
+print of (leaves of 1)
+define early(q) as:
+    for w in [4, 5]:
+        w is w + 1
+        if q == w:
+            return [w, report of w]
+    return "end"
+print of [early of 5, early of 6, early of 0]
+define bare(q) as:
+    for w in range of 40:
+        w is 3
+    return [converged, stable, report of q]
+print of (bare of 1)
+define bare_in(q) as:
+    local seen is []
+    for w in range of 14:
+        w is 3
+        append of [seen, converged]
+    return seen
+print of (bare_in of 1)
+define repeated(q) as:
+    for i in [1, 2]:
+        for w in [1, 20]:
+            w is w * 10
+            print of observe of w
+    return converged
+print of (repeated of 1)
+define asked_later(q) as:
+    for w in range of 40:
+        w is 3
+    local a is converged
+    local b is converged
+    return [a, b, report of q]
+print of (asked_later of 1)
+define both(q) as:
+    for i in range of 3:
+        for w in range of 5:
+            w is 3
+            print of [stable, converged, report of w]
+    return [stable, converged]
+print of (both of 1)

@@ -1,0 +1,1 @@
+- `report of`, `observe of` and `trajectory of` a loop variable in a compiled function no longer go on from the variable that had the name before the loop, and after the loop they answer for that variable again (#487).

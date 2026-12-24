@@ -395,9 +395,9 @@ localized from the generated C plus a minimal repro:
   buffer-producing (`retbuf`); a boxed-list index in numeric context reads via
   `aot_index_get`.
 
-The AOT is still a deliberate subset (one boundary remains guarded, not built:
-*nested* observed functions need a per-call env), but "real observer code doesn't
-compile" is no longer the boundary.
+The AOT is still a deliberate subset, but "real observer code doesn't compile"
+is no longer the boundary. (*Nested* observed functions were refused until
+F-OURO-48 gave every call an environment of its own.)
 
 ### F-OURO-18 — AOT soft-keyword frontend support is ready but PIN-GATED — DONE (re-landed at the v0.21.2 bump; #328 postfix alignment landed with v0.23.0 — t49/t50 pin both)
 
@@ -2229,7 +2229,9 @@ forced by a rule that is not a property of the source is a LANGUAGE
 finding).
 
 **Arm B — `spawn` with an observed/temporal function: SIGSEGV rc 139 or
-silent wrong counts.** Part 2a routes every local of an observed
+silent wrong counts.** *Fixed by F-OURO-48: observed variables belong to the
+call, and both refusals and their fixtures are gone (`t1002_spawn_questions`).
+What follows is the state before that.* Part 2a routes every local of an observed
 function through the PROCESS-GLOBAL env by name
 (`aot_observe_num(__eigs_g, "seen", …)`, `aot_set(__eigs_g, "i", …)`);
 two OS threads race one slot while first-observation grows the obs
@@ -2961,13 +2963,7 @@ parameter, or the variable of a loop around this one that has no scope either. A
 caught value always comes back. The owner record of the loop does it
 (`AotForOwned`, `AotEnvSaved`), because no code of the loop runs on that way out.
 Where the function keeps the variable as a C number, the loop gets a slot of its
-own.
-
-Two
-cases about loop variables stay open in #487: in a top-level function a loop
-shares its observations with an earlier variable of the same name, and a bare
-predicate after a loop whose body defines a function doesn't see that loop's
-variable.
+own. What the observer knows about a loop's variable is in F-OURO-48.
 
 **Known differences.** A nested function that captures a `local` whose statement
 never ran raises `undefined variable`, also where the VM would go on to find a
@@ -3162,3 +3158,70 @@ variable. Compiled code does the same (`t990`).
 leaks `l16`–`l18`, and the refusals named above. The compiler before this fix builds none of `t959` and
 `t960`, stops in `t961`, and passes `t1092`: a `return` at the end of the program has to leave the
 handlers and loops around it as well.
+
+## F-OURO-48 — a question about any variable changed where every function keeps its variables — FIXED + CONSTRAINT (#454, #455, #486, #487, #495, #496, #438)
+
+**BUG, silent-wrong.** One question word anywhere in a program (`prev of`, `what
+is … at`, and so on) moved the variables of all functions into the module's
+environment, with one place per name. A recursive call, or any function with a
+variable of the same name, overwrote the caller's:
+
+```
+define fib(n) as:
+    if n < 2:
+        return n
+    local a is fib of (n - 1)
+    local b is fib of (n - 2)
+    return a + b
+print of (fib of 10)
+y is 1
+print of (prev of y)                       VM 55   AOT 5
+```
+
+Functions that observe had the same design. There the compiler refused calls
+between two of them, and `spawn` (F-OURO-41, Arm B), because it could not keep
+the calls apart.
+
+**What decides now.**
+
+- *A question word only adds records.* A variable stays where it would be without
+  the question, and an assignment to it is recorded where the VM records it: a
+  variable the VM keeps by name always, one in a slot only if its own function
+  asks about that name (`traced_name`; `vm_trace_local_slot`,
+  `stamp_local_traced`).
+- *What the observer knows belongs to the call.* A function that observes gets an
+  environment per call for the variables that questions name (`aot_call_env`,
+  registered like loops and scopes, so an error releases it too). Calls can nest,
+  recurse and run on threads.
+- *A bare predicate asks about the last observed variable, whoever assigned it*
+  (#455). `find_last_askers` finds the functions from which one can be asked;
+  those observe. An assignment in any other function can't be asked about later,
+  because its variable is gone when the call returns. The VM then answers false,
+  so all it has to do is forget the last one (`aot_last_gone`).
+- *A loop stops after 100 quiet passes only if its condition asks a bare
+  predicate* (`eigen_asks_last`, also in the self-hosted compiler), not for
+  `converged of x` (#486). The count belongs to the call, and `dispatch` hands
+  the caller's on (#496).
+- *`__loop_iterations__` and `__loop_exit__` belong to the scope the loop runs in*
+  and start at 0 for each loop (#495, `G_LOOP_HOMES`).
+- *A loop variable has observations of its own* (#487). They go on from pass to
+  pass, and when the same loop runs again in the call; where the VM gives the
+  body a scope, every pass starts with none (`emit_observed_loop`).
+
+**Refused, each with a program in `aot/test/refuse/`:** a nested function or
+lambda that reads the names of a loop which runs in the scope around it, also in
+`eval` text (`loop_exit_in_nested_function`, `loop_exit_eval_text`).
+`task_spawn` stays refused (F-OURO-41, Arm A).
+
+**Still different (#487):** after a loop whose body defines a function, a bare
+predicate asks about that pass's variable on the VM, because the function keeps
+the scope alive until the collector runs. Compiled code answers false.
+
+**Cost,** in instructions of a small program that does little else: calls of a
+function that observes one local take 20% more, for the environment. A program
+that only has a question word somewhere takes 30% fewer, because its variables
+stay in C.
+
+**Fixtures.** Parity `t997`–`t1004`. The compiler before this fix gives wrong
+answers in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the
+others.

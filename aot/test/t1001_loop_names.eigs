@@ -1,0 +1,208 @@
+# __loop_iterations__ and __loop_exit__ belong to the scope that the loop runs in
+# (#495): the program, a call, a pass of a `for` or a `catch` body.
+q is 100
+define reads(n) as:
+    return [__loop_iterations__, __loop_exit__]
+define both(n) as:
+    local before is __loop_iterations__
+    local k is 0
+    loop while k < n:
+        k is k + 1
+        if k == 3:
+            continue
+    local after is __loop_iterations__
+    for z in [1, 2]:
+        j is 0
+        loop while j < z:
+            j is j + 1
+        after is after * 100 + __loop_iterations__
+    return [before, after, __loop_iterations__, __loop_exit__, reads of 0]
+define owned(n) as:
+    for q in [1, 2]:
+        local before is __loop_iterations__
+        j is 0
+        loop while j < q:
+            j is j + 1
+        print of ["own", before, __loop_iterations__, prev of j]
+        if q == 2:
+            break
+    return [__loop_iterations__, __loop_exit__]
+define owned2(n) as:
+    local k is 0
+    loop while k < 5:
+        k is k + 1
+        for q in [1, 2]:
+            local before is __loop_iterations__
+            j is 0
+            loop while j < q:
+                j is j + 1
+                if j == 1:
+                    continue
+            print of ["own2", before, __loop_iterations__]
+        if k == 3:
+            break
+    return [__loop_iterations__, __loop_exit__]
+define broken(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+        if k == 2:
+            break
+    try:
+        print of [__loop_iterations__, __loop_exit__]
+        throw of "x"
+    catch e:
+        print of ["c", __loop_iterations__]
+        k is 0
+        loop while k < 1:
+            k is k + 1
+        print of ["catch", __loop_iterations__]
+    return [k, __loop_iterations__, __loop_exit__]
+define rec(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    if n > 0:
+        local r is rec of (n - 1)
+        append of [r, __loop_iterations__]
+        return r
+    return [__loop_iterations__]
+define early(n) as:
+    local k is 0
+    loop while k < 100:
+        k is k + 1
+        if k == n:
+            return [__loop_iterations__, k]
+    return 0
+i is 0
+loop while i < 4:
+    i is i + 1
+print of (both of 5)
+print of (owned of 5)
+print of (owned2 of 5)
+print of (broken of 5)
+print of (rec of 4)
+print of (early of 4)
+print of [__loop_iterations__, __loop_exit__]
+
+# at module level
+i is 0
+loop while i < 3:
+    i is i + 1
+print of [__loop_iterations__, __loop_exit__]
+i is 0
+loop while i < 5:
+    i is i + 1
+print of [__loop_iterations__, __loop_exit__]
+loop while i < 5:
+    i is i + 1
+print of [__loop_iterations__, __loop_exit__]
+i is 0
+loop while i < 5:
+    i is i + 1
+    low is 0
+    loop while low < 2:
+        low is low + 1
+    print of ["inner", __loop_iterations__]
+    if i == 3:
+        break
+print of [__loop_iterations__, __loop_exit__]
+i is 0
+loop while i < 5:
+    i is i + 1
+    if i == 3:
+        continue
+    print of ["at", __loop_iterations__]
+print of [__loop_iterations__, __loop_exit__]
+i is 0
+loop while i < 3:
+    i is i + 1
+for q in [1, 2]:
+    print of ["before", __loop_iterations__]
+    low is 0
+    loop while low < 2:
+        low is low + 1
+    print of ["in for", __loop_iterations__]
+print of ["after for", __loop_iterations__]
+try:
+    throw of "a"
+catch e:
+    low is 0
+    loop while low < 1:
+        low is low + 1
+    print of ["in catch", __loop_iterations__]
+print of ["after catch", __loop_iterations__]
+i is 0
+loop while i < 5:
+    i is i + 1
+    for q in [1]:
+        low is 0
+        loop while low < 9:
+            low is low + 1
+    if i == 4:
+        break
+print of ["break", __loop_iterations__, __loop_exit__]
+
+# loops that are compiled to vector code count too
+i is 0
+loop while i < 4:
+    i is i + 1
+a is buffer of 50
+b is buffer of 50
+i is 0
+loop while i < 50:
+    b[i] is i * 2.0
+    i is i + 1
+print of __loop_iterations__
+i is 0
+loop while i < 50:
+    a[i] is b[i] * 3.0 + 1.0
+    i is i + 1
+print of [__loop_iterations__, a[49]]
+s is 0
+i is 0
+loop while i < 50:
+    s is s + a[i]
+    i is i + 1
+print of [__loop_iterations__, s]
+define sums(v) as:
+    local s is 0
+    local i is 0
+    loop while i < 50:
+        s is s + v[i]
+        i is i + 1
+    return [s, __loop_iterations__]
+print of (sums of a)
+print of __loop_iterations__
+
+# read in a lambda, in `eval` text and in expressions
+i is 0
+loop while i < 4:
+    i is i + 1
+print of (eval of "__loop_iterations__ + 1")
+define both_ways(n) as:
+    return [__loop_iterations__, eval of "[__loop_exit__]"]
+print of (both_ways of 3)
+g is (x) => x + __loop_iterations__
+print of (g of 1)
+i is 0
+loop while i < 9:
+    i is i + 1
+    if i > 5:
+        break
+print of (g of 1)
+print of [x + __loop_iterations__ for x in [1, 2]]
+print of f"{__loop_iterations__} {__loop_exit__}"
+match __loop_iterations__:
+    case 6:
+        print of "six"
+    case _:
+        print of "other"
+
+# a function's loop leaves the program's values alone
+define counted() as:
+    local i is 0
+    loop while i < 2:
+        i is i + 1
+    return __loop_iterations__
+print of [counted of null, __loop_iterations__, __loop_exit__]
