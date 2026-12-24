@@ -1,0 +1,1 @@
+- Programs with many functions compile faster: DMG takes 26 s instead of 43 s. For every function, the compiler went through all other function definitions to find the first statement that uses it (#488).

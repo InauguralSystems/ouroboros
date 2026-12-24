@@ -14173,6 +14173,7 @@ define emit_program(ast) as:
         # refused) while the alias-call-before-bind shape stays refused.
         local tl_call is []
         local tl_loaded is []     # what the files that statement i loads name
+        local tl_code is []       # the statements that aren't definitions
         for hci in range of (len of stmts):
             local hcn is unwrap of stmts[hci]
             local hcv is 0
@@ -14181,6 +14182,7 @@ define emit_program(ast) as:
                 loaded_names of [stmts[hci], argv[0], tl_loaded[hci], {}]
             if ((type of hcn) == "list") and ((len of hcn) > 0):
                 if hcn[0] != "func":
+                    append of [tl_code, hci]
                     hcv is has_call_node of [hcn]
             tl_call is (append of [tl_call, hcv])
         for mi2 in range of (len of stmts):
@@ -14189,17 +14191,14 @@ define emit_program(ast) as:
                 if mnu[0] == "func":
                     g_module_names[(mnu[1])] is 1
                     local fnm2 is mnu[1]
-                    for fui in range of (len of stmts):
+                    for fui in tl_code:
                         if g_first_use[fnm2] == null:
-                            local fuu is unwrap of stmts[fui]
-                            if ((type of fuu) == "list") and ((len of fuu) > 0):
-                                if fuu[0] != "func":
-                                    if ((uses_ident of [stmts[fui], fnm2]) == 1) or ((tl_loaded[fui])[fnm2] == 1):
-                                        local sld is fui
-                                        loop while (sld < (len of stmts)) and (tl_call[sld] != 1):
-                                            sld is sld + 1
-                                        if sld < (len of stmts):
-                                            g_first_use[fnm2] is sld
+                            if ((uses_ident of [stmts[fui], fnm2]) == 1) or ((tl_loaded[fui])[fnm2] == 1):
+                                local sld is fui
+                                loop while (sld < (len of stmts)) and (tl_call[sld] != 1):
+                                    sld is sld + 1
+                                if sld < (len of stmts):
+                                    g_first_use[fnm2] is sld
         # Transitive closure: min-propagate first-use through function-body
         # mentions until fixpoint. A function whose closed first-use is still
         # null is unreachable from the top level -- its writes never execute,
