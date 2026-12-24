@@ -1,0 +1,9 @@
+# EXPECT: asks how often or when its definition ran
+# ouroboros#424: the VM counts the definitions of the name; compiled code does
+# not record them.
+define f(n) as:
+    define g(x) as:
+        return x + n
+    print of (when is g)
+    return g of 1
+print of (f of 7)

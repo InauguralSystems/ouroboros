@@ -1,0 +1,8 @@
+# EXPECT: may not have run
+# ouroboros#424: before its definition runs, the name means the builtin.
+define f(n) as:
+    local a is max of [n, 2]
+    define max(x, y) as:
+        return x * 100 + y
+    return a + (max of [n, 2])
+print of (f of 7)

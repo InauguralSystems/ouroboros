@@ -173,6 +173,12 @@ typedef struct AotForOwned {
     Value *saved;
 } AotForOwned;
 static _Thread_local AotForOwned *aot_for_owned_top = NULL;
+/* The nested functions of one activation, loop iteration or catch body (see
+ * "nested functions" below), owned through the same chain so that an error
+ * passing by releases them too. The mark's address tags such an entry. */
+typedef struct AotScope { AotForOwned own; Value *defs; } AotScope;
+static EigsSlot aot_scope_mark;
+static void aot_scope_end(Value *defs);
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
     aot_for_owned_top = r;
@@ -180,7 +186,12 @@ static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *sa
 static inline void aot_for_owned_drop(void) {
     AotForOwned *r = aot_for_owned_top;
     aot_for_owned_top = r->prev;
-    if (r->slot) {
+    if (r->slot == &aot_scope_mark) {
+        AotScope *scope = (AotScope *)r;
+        Value *defs = scope->defs;
+        scope->defs = NULL;
+        aot_scope_end(defs);
+    } else if (r->slot) {
         slot_decref(*r->slot);
         *r->slot = r->saved ? slot_from_value(r->saved) : slot_null();
         r->saved = NULL;
@@ -213,13 +224,8 @@ typedef struct AotCallback {
     int try_depth;
     AotForOwned *loop_mark;
     AotErrorSilence *silence_mark;
-    Value *src_fn, *src_arg;     /* the call that entered the runtime */
 } AotCallback;
 static _Thread_local AotCallback *aot_callback_top;
-/* The innermost call from compiled code into the runtime (borrowed; read
- * only by a callback made while that call is running). */
-typedef struct AotSource { Value *fn, *arg; } AotSource;
-static _Thread_local AotSource aot_source;
 
 /* EigenScript b8c610ea/9e6d1541: each while loop owns its counter.  The
  * exported runtime step still uses the publication global, so bracket it with
@@ -232,17 +238,12 @@ static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
     g_loop_iterations = saved;
     return stop;
 }
-static _Thread_local AotSource aot_try_source[AOT_TRY_MAX];
-static _Thread_local Env *aot_try_closure[AOT_TRY_MAX];
-static _Thread_local Env *aot_active_closure;
 static void aot_try_push(jmp_buf *b) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
     aot_try_silence[aot_try_n] = aot_silence_top;
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
     aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
-    aot_try_source[aot_try_n] = aot_source;
-    aot_try_closure[aot_try_n] = aot_active_closure;
     aot_try_bufs[aot_try_n++] = b;
 }
 static void aot_try_pop(void) { if (aot_try_n > 0) aot_try_n--; }
@@ -360,8 +361,6 @@ static void aot_error_exit(void) {
         aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
         g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
         g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
-        aot_source = aot_try_source[aot_try_n - 1];
-        aot_active_closure = aot_try_closure[aot_try_n - 1];
         longjmp(*aot_try_bufs[aot_try_n - 1], 1);
     }
     /* User `throw` preserves and prints its payload; ordinary structured
@@ -373,7 +372,22 @@ static void aot_error_exit(void) {
     aot_print_frames(aot_pending_frame_n ? aot_pending_frame_n : aot_error_frame_n);
     exit(1);
 }
-static __thread VM aot_silence_vm;
+/* Allocated by the first runtime call a thread makes without a VM. A VM is
+ * 13 MB; as a plain thread-local it came out of every worker's stack. */
+static __thread VM *aot_silence_vm;
+static pthread_key_t aot_silence_vm_key;
+static pthread_once_t aot_silence_vm_once = PTHREAD_ONCE_INIT;
+static void aot_silence_vm_make_key(void) {
+    if (pthread_key_create(&aot_silence_vm_key, free) != 0) abort();
+}
+static __attribute__((noinline)) void aot_silence_vm_alloc(void) {
+    pthread_once(&aot_silence_vm_once, aot_silence_vm_make_key);
+    aot_silence_vm = calloc(1, sizeof *aot_silence_vm);
+    if (!aot_silence_vm || pthread_setspecific(aot_silence_vm_key, aot_silence_vm) != 0) {
+        fputs("AOT: out of memory\n", stderr);
+        abort();
+    }
+}
 static EigsChunk aot_silence_chunk;
 static uint8_t aot_silence_code[1];
 static void aot_error_silence_begin(AotErrorSilence *s) {
@@ -382,16 +396,18 @@ static void aot_error_silence_begin(AotErrorSilence *s) {
     s->saved_vm = eigs_current->vm;
     aot_silence_top = s;
     if (!eigs_current->vm) {
+        if (__builtin_expect(!aot_silence_vm, 0)) aot_silence_vm_alloc();
         /* Only occupied stack and frame entries are live. Reinitializing
          * their full reserved capacity on every boxed operator is wasteful. */
-        aot_silence_vm.sp = 0;
-        aot_silence_vm.frame_count = 0;
-        aot_silence_vm.execute_depth = 0;
-        aot_silence_vm.current_line = 0;
-        aot_silence_vm.binary_prev_line = 0;
-        aot_silence_vm.binary_prev_trace_line = 0;
-        aot_silence_vm.owner = eigs_current;
-        eigs_current->vm = &aot_silence_vm;
+        VM *vm = aot_silence_vm;
+        vm->sp = 0;
+        vm->frame_count = 0;
+        vm->execute_depth = 0;
+        vm->current_line = 0;
+        vm->binary_prev_line = 0;
+        vm->binary_prev_trace_line = 0;
+        vm->owner = eigs_current;
+        eigs_current->vm = vm;
     }
     s->frame_count = g_vm.frame_count;
     s->current_line = g_vm.current_line;
@@ -663,8 +679,9 @@ static Env *aot_boot(void) {
     return g_global_env;
 }
 static void aot_closure_cleanup(void);
-static Env *aot_capture_env(Env *, const char *);
 static void aot_close_runtime(void) {
+    /* A worker still running compiled code needs everything below. */
+    handle_table_drain(eigs_current->state);
     aot_closure_cleanup();
     eigs_close(eigs_current->state);
 }
@@ -795,11 +812,6 @@ static void aot_missing_name(Env *env, const char *name) {
     aot_error_exit();
 }
 static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
-    if (!strncmp(name, "@cap", 4)) {
-        Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) aot_missing_name(g, name);
-        val_incref(v); return v;
-    }
     EigsSlot *sp = aot_name_slot(g, name, c);
     if (!sp) aot_missing_name(g, name);
     Value *v = aot_slot_value(sp);
@@ -807,11 +819,6 @@ static Value *aot_get_named_ic(Env *g, const char *name, AotNameIC *c) {
     return v;
 }
 static Value *aot_getb_named_ic(Env *g, const char *name, AotNameIC *c) {
-    if (!strncmp(name, "@cap", 4)) {
-        Value *v = env_get(aot_capture_env(g, name), name);
-        if (!v) aot_missing_name(g, name);
-        return v;
-    }
     EigsSlot *sp = aot_name_slot(g, name, c);
     if (!sp) aot_missing_name(g, name);
     return aot_slot_value(sp);
@@ -835,7 +842,6 @@ static Value *aot_get(Env *g, const char *name) {
     return v;
 }
 static Value *aot_get_named(Env *g, const char *name) {
-    g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
     if (!v) aot_missing_name(g, name);
     val_incref(v);
@@ -843,7 +849,6 @@ static Value *aot_get_named(Env *g, const char *name) {
 }
 /* borrowed variant (call-argument reads: no incref, callee doesn't consume) */
 static Value *aot_getb_named(Env *g, const char *name) {
-    g = aot_capture_env(g, name);
     Value *v = env_get(g, name);
     if (!v) aot_missing_name(g, name);
     return v;
@@ -852,133 +857,288 @@ static void aot_set(Env *g, const char *name, Value *val) {
     env_set_local_owned(g, name, val);     /* adopts val's birth ref */
 }
 
-/* One executed nested definition: the function Value, its captured bindings
- * and the scope that defined it, through which it finds its siblings. */
-typedef struct AotClosure {
-    Value *fn;
-    Env *env;
-    struct AotLex *lex;
-    struct AotClosure *lex_next;    /* same scope, one per wrapper */
-    struct AotClosure *next;        /* every closure, newest first */
-    struct AotClosure *bucket_next;
-} AotClosure;
-/* The nested functions of one enclosing activation. */
-typedef struct AotLex { AotClosure *defs; struct AotLex *next; } AotLex;
-static AotClosure *aot_closures;
-static AotLex *aot_lexes;
-static AotClosure **aot_closure_buckets;
-static size_t aot_closure_cap, aot_closure_n;
-/* Defaults for compiled code outside any nested-function scope; a function
- * that has one shadows them. */
-static AotLex *const __lex __attribute__((unused)) = NULL;
-static AotClosure *const __cl __attribute__((unused)) = NULL;
+/* ---- nested functions (#424) ----------------------------------------------
+ * A nested definition makes a new closure every time it runs. A closure is
+ * made of ordinary runtime values, so one that escapes is counted, collected
+ * and shared between threads by the runtime's own rules:
+ *
+ *   record  [scope or null, descriptor, capture, ...]
+ *   scope   [enclosing scope or null, record, value, record, ...]
+ *   value   a VAL_FN whose body forwards its arguments to the compiled code
+ *
+ * The compiled function takes its record as a hidden first argument. A direct
+ * call finds the record in the caller's scope; a call through the value finds
+ * it in the value's own environment. Neither depends on which definition ran
+ * last or on who is calling. A record and its captures never change after the
+ * definition, and a definition that has not run leaves its scope entry null.
+ *
+ * The value is a VAL_FN because the runtime does not tell a native function
+ * which Value was called. The forwarder is the smallest interpreted body that
+ * says so: `return __aot_apply of [__aot_self, arguments...]`. Compiled
+ * callers recognise it and skip the interpreter (aot_call_closure). */
+typedef struct AotNested {
+    const char *name;          /* source name */
+    Value *(*run)(Value *rec, const EigsSlot *args, int argc);  /* owned result */
+    const char *forwarder;     /* EigenScript source of the value's body */
+    int nparams, required;
+    int by_value;              /* the program reads the name as a value */
+    int wants_scope;           /* its body reaches other nested functions */
+    EigsChunk *body;           /* the forwarder, compiled at boot */
+} AotNested;
+enum { AOT_REC_SCOPE, AOT_REC_INFO, AOT_REC_CAPS };
+enum { AOT_SCOPE_UP, AOT_SCOPE_DEFS };
 
-static size_t aot_closure_hash(const Value *fn, size_t cap) {
-    return (size_t)(((uintptr_t)fn >> 4) * (uintptr_t)11400714819323198485ull >> 20) & (cap - 1);
+static Value *aot_closure_apply(Value *arg);
+static Value *aot_key_apply(Value *arg);
+/* One shared Value: its address is how a compiled caller recognises a
+ * closure, and as a default parameter it marks an argument as omitted. */
+static Value aot_apply_fn = {.type = VAL_BUILTIN, .refcount = 1 << 28,
+                             .data.builtin = aot_closure_apply};
+/* The key aot_sort_by hands to sort_by. */
+static Value aot_key_fn = {.type = VAL_BUILTIN, .refcount = 1 << 28,
+                           .data.builtin = aot_key_apply};
+/* Stands for a captured name that had no value when the definition ran. */
+static Value aot_unbound = {.type = VAL_BUILTIN, .refcount = 1 << 28,
+                            .data.builtin = aot_closure_apply};
+static inline EigsSlot aot_unbound_slot(void) {
+    val_incref(&aot_unbound);
+    return slot_from_heap(&aot_unbound);
 }
-static AotClosure *aot_closure_of(const Value *fn) {
-    if (!aot_closure_cap) return NULL;
-    AotClosure *c = aot_closure_buckets[aot_closure_hash(fn, aot_closure_cap)];
-    while (c && c->fn != fn) c = c->bucket_next;
-    return c;
-}
-/* Adopts fn. A redefinition in the same scope replaces the name for later
- * lookups; the replaced closure stays valid wherever its value escaped. */
-static AotClosure *aot_lex_define(AotLex **scope, Value *fn) {
-    if (!*scope) {
-        AotLex *l = calloc(1, sizeof *l); if (!l) abort();
-        l->next = aot_lexes; aot_lexes = l; *scope = l;
+
+/* Compile the one function `source` defines. NULL when it does not parse. */
+static EigsChunk *aot_compile_fn(const char *source) {
+    int saved_errors = g_parse_errors;
+    g_parse_errors = 0;
+    TokenList tokens = tokenize(source);
+    ASTNode *ast = parse(&tokens);
+    EigsChunk *factory = ast && !g_parse_errors
+        ? compile_ast(ast, g_builtin_env, source, aot_current_file) : NULL;
+    int failed = g_parse_errors;
+    g_parse_errors = saved_errors;
+    free_ast(ast);
+    free_tokenlist(&tokens);
+    EigsChunk *body = NULL;
+    if (!failed && factory && factory->fn_count == 1) {
+        body = factory->functions[0];
+        chunk_incref(body);
     }
-    if (aot_closure_n >= aot_closure_cap) {
-        size_t cap = aot_closure_cap ? aot_closure_cap * 2 : 64;
-        AotClosure **b = calloc(cap, sizeof *b); if (!b) abort();
-        for (AotClosure *o = aot_closures; o; o = o->next) {
-            size_t h = aot_closure_hash(o->fn, cap);
-            o->bucket_next = b[h]; b[h] = o;
+    chunk_decref(factory);
+    return body;
+}
+/* A function value running `body` in `scope`. Consumes scope. */
+static Value *aot_make_closure(EigsChunk *body, Env *scope) {
+    env_mark_captured(scope);
+    Value *fn = make_fn(body->name, body->local_names, body->param_count, scope);
+    env_decref(scope);
+    chunk_incref(body);
+    fn->data.fn.body = (ASTNode **)body;
+    fn->data.fn.body_count = -1;
+    return fn;
+}
+
+/* Forwarders are compiled before the program starts, on its first thread:
+ * chunks hold names interned by the thread that compiled them. */
+static AotNested *const *aot_nested_tab;
+static void aot_nested_boot(AotNested *const *tab) {
+    aot_nested_tab = tab;
+    /* A named native takes any argument type, bools included. */
+    val_decref(make_native_fn(aot_closure_apply, "<closure>"));
+    val_decref(make_native_fn(aot_key_apply, "<key>"));
+    for (; *tab; tab++) {
+        if (!(*tab)->by_value) continue;
+        (*tab)->body = aot_compile_fn((*tab)->forwarder);
+        if (!(*tab)->body) {
+            fprintf(stderr, "AOT: cannot compile the forwarder for '%s'\n", (*tab)->name);
+            exit(1);
         }
-        free(aot_closure_buckets); aot_closure_buckets = b; aot_closure_cap = cap;
     }
-    AotClosure *c = calloc(1, sizeof *c); if (!c) abort();
-    c->fn = fn; c->env = env_new(g_builtin_env); c->lex = *scope;
-    AotClosure **p = &(*scope)->defs;
-    while (*p && (*p)->fn->data.builtin != fn->data.builtin) p = &(*p)->lex_next;
-    if (*p) *p = (*p)->lex_next;
-    c->lex_next = (*scope)->defs; (*scope)->defs = c;
-    size_t h = aot_closure_hash(fn, aot_closure_cap);
-    c->bucket_next = aot_closure_buckets[h]; aot_closure_buckets[h] = c;
-    c->next = aot_closures; aot_closures = c; aot_closure_n++;
-    return c;
 }
-/* A nested function read by its source name. A definition that has not run
- * leaves the name unbound, as in the VM. */
-static AotClosure *aot_lex_closure(AotLex *scope, AotClosure *running, BuiltinFn wrap, const char *name) {
-    if (!scope && running) scope = running->lex;
-    for (AotClosure *c = scope ? scope->defs : NULL; c; c = c->lex_next)
-        if (c->fn->data.builtin == wrap) return c;
-    rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
-    aot_error_exit();
-    return NULL;
-}
-static Env *aot_closure_enter(AotClosure *c) {
-    Env *prev = aot_active_closure;
-    aot_active_closure = c->env;
-    return prev;
-}
-static void aot_closure_leave(Env **prev) { aot_active_closure = *prev; }
 
-/* The runtime calls a native callback as wrapper(arg): the function Value,
- * and with it the closure, is not passed. Recover it from the call that
- * entered the runtime: the called value itself, the table entry `dispatch`
- * was asked for, or the one argument with this wrapper. Arguments prove
- * nothing when interpreted code runs in between, since that code can reach
- * any closure. Without proof the wrapper must have a single closure in the
- * whole program; anything else is refused, because a wrong pick is a
- * silently wrong answer. */
-Value *builtin_sandbox_run(Value *arg);
-Value *builtin_vm_run_bytecode(Value *arg);
-Value *builtin_eval(Value *arg);
-static Value aot_dispatch_value = {.type = VAL_BUILTIN, .data.builtin = builtin_dispatch};
-static Value *const aot_dispatch_fn = &aot_dispatch_value;
-static AotClosure *aot_callback_source(const AotCallback *cb, BuiltinFn wrap) {
-    Value *fn = cb->src_fn, *arg = cb->src_arg;
-    if (!fn || fn->type != VAL_BUILTIN) return NULL;
-    BuiltinFn b = fn->data.builtin;
-    if (b == wrap) return aot_closure_of(fn);
-    if (b == builtin_eval || b == builtin_sandbox_run || b == builtin_vm_run_bytecode) return NULL;
-    if (!arg || arg->type != VAL_LIST) return NULL;
-    if (b == builtin_dispatch) {
-        /* The builtin validated the table and key before calling. */
-        EIGS_VIEW(tv); EIGS_VIEW(kv); EIGS_VIEW(ev);
-        EigsNum k = eigs_number_arg(list_get_view(arg, 1, &kv), "dispatch");
-        int i = k.is_int ? (int)k.value.i64 : (int)k.value.f64;
-        Value *entry = list_get_view(list_get_view(arg, 0, &tv), i, &ev);
-        return entry->type == VAL_BUILTIN && entry->data.builtin == wrap ? aot_closure_of(entry) : NULL;
-    }
-    AotClosure *hit = NULL;
-    for (int i = 0; i < arg->data.list.count; i++) {
-        EigsSlot e = list_slot(arg, i);
-        if (!slot_is_heap(e)) continue;
-        Value *v = slot_as_ptr(e);
-        if (v->type == VAL_FN) return NULL;
-        if (v->type != VAL_BUILTIN || v->data.builtin != wrap) continue;
-        AotClosure *c = aot_closure_of(v);
-        if (hit && hit != c) return NULL;
-        hit = c;
-    }
-    return hit;
+static inline const AotNested *aot_rec_info(Value *rec) {
+    return (const AotNested *)(uintptr_t)slot_smi_val(list_slot(rec, AOT_REC_INFO));
 }
-static AotClosure *aot_callback_closure(BuiltinFn wrap, const char *name) {
-    AotClosure *hit = aot_callback_top ? aot_callback_source(aot_callback_top, wrap) : NULL;
-    if (hit) return hit;
-    int many = 0;
-    for (AotClosure *c = aot_closures; c && !many; c = c->next)
-        if (c->fn->data.builtin == wrap) { many = hit != NULL; hit = c; }
-    if (hit && !many) return hit;
-    rt_error(EK_VALUE, g_trace_current_line,
-             "AOT: a runtime callback to '%s' does not say which of its closures to run", name);
-    aot_error_exit();
-    return NULL;
+static inline Value *aot_rec_scope(Value *rec) { return slot_as_ptr(list_slot(rec, AOT_REC_SCOPE)); }
+static inline Value *aot_scope_up(Value *scope) { return slot_as_ptr(list_slot(scope, AOT_SCOPE_UP)); }
+
+static void aot_scope_open(AotScope *s, Value *up, int ndefs) {
+    int n = AOT_SCOPE_DEFS + 2 * ndefs;
+    Value *d = make_list_heap(n);
+    if (up) val_incref(up);
+    list_append_reserved_owned(d, up ? slot_from_heap(up) : slot_null());
+    for (int i = 1; i < n; i++) list_append_reserved_owned(d, slot_null());
+    s->defs = d;
+    aot_for_owned_begin(&s->own, &aot_scope_mark, NULL);
 }
+/* Cleanup attribute: does nothing when a return or an error got there first. */
+static inline void aot_scope_close(AotScope *s) {
+    if (s->defs) aot_for_owned_end(&s->own);
+}
+/* References to v, leaving out the one the runtime keeps while v waits for
+ * the cycle collector to look at it. */
+static inline int aot_held(const Value *v) {
+    int n = __atomic_load_n(&v->refcount, __ATOMIC_ACQUIRE);
+    return n - __atomic_load_n(&v->gc_buffered, __ATOMIC_RELAXED);
+}
+/* Give up a reference to v while something else we hold keeps one: not the
+ * last, and no reason to look for a cycle at v. */
+static inline void aot_unhold(Value *v) { __atomic_sub_fetch(&v->refcount, 1, __ATOMIC_RELEASE); }
+
+/* A definition in a loop can run again while another thread is inside the
+ * closure it replaces. As for the runtime's shared environments, the swap and
+ * the other thread's read take this lock, and the read takes a reference. */
+static pthread_mutex_t aot_scope_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Does nothing but its scope refer to this definition? A thread running the
+ * closure holds its value or its environment. */
+static int aot_def_unused(const EigsSlot *def) {
+    int by_value = !slot_is_null(def[1]);
+    if (aot_held(slot_as_ptr(def[0])) != 1 + by_value) return 0;
+    if (!by_value) return 1;
+    const Value *fn = slot_as_ptr(def[1]);
+    return aot_held(fn) == 1
+        && __atomic_load_n(&fn->data.fn.closure->env_refcount, __ATOMIC_ACQUIRE) == 1;
+}
+/* Release a definition. The value's environment refers to the record too. */
+static void aot_def_drop(EigsSlot rec, EigsSlot fn) {
+    if (slot_is_null(fn)) { slot_decref(rec); return; }
+    aot_unhold(slot_as_ptr(rec));
+    slot_decref(fn);
+}
+/* The activation is over. Its scope and the closures that use it refer to
+ * each other; when nothing else refers to them they are taken apart here, so
+ * the collector only sees the scopes that a closure outlives. */
+static void aot_scope_end(Value *defs) {
+    EigsSlot *d = list_values_storage(defs);
+    int n = defs->data.list.count, alone = aot_held(defs) == 1;
+    if (!alone) {
+        int inside = 1, locked = g_vm_multithreaded;
+        /* No other thread can take a closure out of the scope meanwhile. */
+        if (locked) pthread_mutex_lock(&aot_scope_lock);
+        for (int i = AOT_SCOPE_DEFS; i < n; i += 2)
+            if (!slot_is_null(d[i]) && !slot_is_null(list_slot(slot_as_ptr(d[i]), AOT_REC_SCOPE)))
+                inside += aot_def_unused(d + i);
+        alone = aot_held(defs) == inside;
+        if (locked) pthread_mutex_unlock(&aot_scope_lock);
+    }
+    if (alone) {
+        for (int i = AOT_SCOPE_DEFS; i < n; i += 2) {
+            if (slot_is_null(d[i])) continue;
+            EigsSlot rec = d[i], fn = d[i + 1];
+            EigsSlot *up = &list_values_storage(slot_as_ptr(rec))[AOT_REC_SCOPE];
+            d[i] = d[i + 1] = slot_null();
+            if (!slot_is_null(*up)) { *up = slot_null(); aot_unhold(defs); }
+            aot_def_drop(rec, fn);
+        }
+        /* The enclosing activation, or the record it was entered through,
+         * still holds the enclosing scope. */
+        if (!slot_is_null(d[AOT_SCOPE_UP])) aot_unhold(slot_as_ptr(d[AOT_SCOPE_UP]));
+        d[AOT_SCOPE_UP] = slot_null();
+    }
+    val_decref(defs);
+}
+
+static Value *aot_new_record(Value *scope, const AotNested *info, int ncaps, const EigsSlot *caps) {
+    Value *rec = make_list_heap(AOT_REC_CAPS + ncaps);
+    if (info->wants_scope) val_incref(scope);
+    list_append_reserved_owned(rec, info->wants_scope ? slot_from_heap(scope) : slot_null());
+    list_append_reserved_owned(rec, slot_from_int((int64_t)(uintptr_t)info));
+    for (int i = 0; i < ncaps; i++) list_append_reserved_owned(rec, caps[i]);
+    return rec;
+}
+/* The function value for a record, which its environment keeps. */
+static Value *aot_record_value(const AotNested *info, Value *rec) {
+    Env *env = env_new(g_builtin_env);
+    env_set_local(env, "__aot_apply", &aot_apply_fn);
+    env_set_local_owned(env, "__aot_self", make_int((int64_t)(uintptr_t)rec));
+    /* Only the count matters. Interpreted code loads the number above:
+     * loading the list itself would trip the runtime's owner check when
+     * another thread calls the closure. */
+    env_set_local(env, "__aot_keep", rec);
+    return aot_make_closure(info->body, env);
+}
+
+/* Run a definition. Takes over the references in caps. */
+static void aot_define(AotScope *s, int at, const AotNested *info, int ncaps, const EigsSlot *caps) {
+    Value *rec = aot_new_record(s->defs, info, ncaps, caps);
+    EigsSlot fn = info->by_value ? slot_from_heap(aot_record_value(info, rec)) : slot_null();
+    EigsSlot *defs = list_values_storage(s->defs) + AOT_SCOPE_DEFS + 2 * at;
+    EigsSlot old_rec = defs[0], old_fn = defs[1];
+    int locked = g_vm_multithreaded && !slot_is_null(old_rec);
+    gc_weak_edge_inserted();
+    if (locked) pthread_mutex_lock(&aot_scope_lock);
+    __atomic_store_n(&defs[0].u, slot_from_heap(rec).u, __ATOMIC_RELEASE);
+    __atomic_store_n(&defs[1].u, fn.u, __ATOMIC_RELEASE);
+    if (locked) pthread_mutex_unlock(&aot_scope_lock);
+    if (!slot_is_null(old_rec)) aot_def_drop(old_rec, old_fn);
+}
+/* Evaluate a lambda that uses a nested function: a closure over the scope
+ * alone (one that captures a variable is refused at build time). */
+static Value *aot_lambda(Value *scope, const AotNested *info) {
+    Value *rec = aot_new_record(scope, info, 0, NULL);
+    Value *fn = aot_record_value(info, rec);
+    aot_unhold(rec);
+    return fn;
+}
+/* The record a direct call passes on (borrowed from the scope). */
+static inline Value *aot_def(Value *scope, int at, Env *env, const char *name) {
+    EigsSlot s;
+    s.u = __atomic_load_n(&list_values_storage(scope)[AOT_SCOPE_DEFS + 2 * at].u, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(slot_is_null(s), 0)) aot_missing_name(env, name);
+    return slot_as_ptr(s);
+}
+static Value *aot_def_own(Value *scope, int i, Env *env, const char *name) {
+    int locked = g_vm_multithreaded;
+    if (locked) pthread_mutex_lock(&aot_scope_lock);
+    EigsSlot s = list_values_storage(scope)[i];
+    slot_incref(s);
+    if (locked) pthread_mutex_unlock(&aot_scope_lock);
+    if (__builtin_expect(slot_is_null(s), 0)) aot_missing_name(env, name);
+    return slot_as_ptr(s);
+}
+/* The same record when a definition that can run again may replace it during
+ * the call. */
+static inline Value *aot_tmp(Value *v);
+static inline Value *aot_def_held(Value *scope, int at, Env *env, const char *name) {
+    if (__builtin_expect(!g_vm_multithreaded, 1)) return aot_def(scope, at, env, name);
+    return aot_tmp(aot_def_own(scope, AOT_SCOPE_DEFS + 2 * at, env, name));
+}
+/* The function read as a value (owned). */
+static inline Value *aot_def_fn(Value *scope, int at, Env *env, const char *name) {
+    return aot_def_own(scope, AOT_SCOPE_DEFS + 2 * at + 1, env, name);
+}
+
+/* A captured name inside its nested function. The slot starts out borrowed
+ * from the record; reading a number as a Value boxes it here, never in the
+ * record, which other threads may be reading. */
+typedef struct AotCap { EigsSlot s, home; } AotCap;
+static inline AotCap aot_cap_load(Value *rec, int i) {
+    EigsSlot s = list_slot(rec, AOT_REC_CAPS + i);
+    return (AotCap){s, s};
+}
+static inline void aot_cap_drop(AotCap *c) {
+    if (c->s.u != c->home.u) slot_decref(c->s);
+}
+static __attribute__((noinline)) void aot_cap_check(AotCap *c, Env *env, const char *name) {
+    Value *v = slot_as_ptr(c->s);
+    if (v == &aot_unbound) aot_missing_name(env, name);
+    if (!g_vm_multithreaded) return;
+    /* The VM asks at every read whether this thread may see the container. */
+    AotErrorSilence es;
+    aot_error_silence_begin(&es);
+    val_incref(v);
+    Value *view = value_for_reader(v);
+    aot_error_silence_end(&es);
+    if (!view) aot_error_exit();
+    if (view == v) { val_decref(v); return; }
+    aot_cap_drop(c);
+    c->s = slot_from_heap(view);
+}
+static inline EigsSlot *aot_cap(AotCap *c, Env *env, const char *name) {
+    if (slot_is_heap(c->s) && (slot_as_ptr(c->s) == &aot_unbound || g_vm_multithreaded))
+        aot_cap_check(c, env, name);
+    return &c->s;
+}
+
 /* VM callers (including a builtin invoking a callback) need an actual
  * VAL_FN with a live closure environment. Compile the small generated
  * argument-forwarding lambda once per source site. Its native body receives
@@ -991,35 +1151,15 @@ static AotLambdaTemplate *aot_lambda_templates;
 
 static Value *aot_lexical_lambda(AotLambdaTemplate *site, Env *scope, const char *source) {
     if (!site->body) {
-        int saved_errors = g_parse_errors;
-        g_parse_errors = 0;
-        TokenList tokens = tokenize(source);
-        ASTNode *ast = parse(&tokens);
-        EigsChunk *factory = ast && !g_parse_errors
-            ? compile_ast(ast, g_builtin_env, source, aot_current_file) : NULL;
-        int failed = g_parse_errors;
-        g_parse_errors = saved_errors;
-        free_ast(ast);
-        free_tokenlist(&tokens);
-        if (failed || !factory || factory->fn_count != 1) {
-            chunk_decref(factory);
+        site->body = aot_compile_fn(source);
+        if (!site->body) {
             env_decref(scope);
             rt_error(EK_VALUE, g_trace_current_line, "cannot compile lexical lambda");
         }
-        site->body = factory->functions[0];
-        chunk_incref(site->body);
-        chunk_decref(factory);
         site->next = aot_lambda_templates;
         aot_lambda_templates = site;
     }
-    EigsChunk *body = site->body;
-    env_mark_captured(scope);
-    Value *fn = make_fn(body->name, body->local_names, body->param_count, scope);
-    env_decref(scope);
-    chunk_incref(body);
-    fn->data.fn.body = (ASTNode **)body;
-    fn->data.fn.body_count = -1;
-    return fn;
+    return aot_make_closure(site->body, scope);
 }
 
 static void aot_closure_cleanup(void) {
@@ -1030,13 +1170,10 @@ static void aot_closure_cleanup(void) {
         site->body = NULL;
         site->next = NULL;
     }
-    while (aot_closures) { AotClosure *c = aot_closures; aot_closures = c->next;
-        env_decref(c->env); val_decref(c->fn); free(c); }
-    while (aot_lexes) { AotLex *l = aot_lexes; aot_lexes = l->next; free(l); }
-    free(aot_closure_buckets); aot_closure_buckets = NULL; aot_closure_cap = aot_closure_n = 0;
-}
-static Env *aot_capture_env(Env *fallback, const char *name) {
-    return !strncmp(name, "@cap", 4) && aot_active_closure ? aot_active_closure : fallback;
+    for (AotNested *const *t = aot_nested_tab; t && *t; t++) {
+        chunk_decref((*t)->body);
+        (*t)->body = NULL;
+    }
 }
 
 /* A module namespace is an authoritative Env projection, exactly as IMPORT.
@@ -1864,13 +2001,6 @@ static inline double aot_dot(Value *a, Value *b) {
  * a hand-written fallback is not faithful (measured, this VM's `dot` over
  * LISTS yields 0 while sum/norm fold elementwise), so the oracle answers by
  * construction at a cost only non-buffer shapes pay. */
-static Value *aot_call_vm_fn(Value *fn, Value *arg) {
-    AotSource saved_source = aot_source;
-    aot_source = (AotSource){fn, arg};
-    Value *res = aot_call_eigs_fn(fn, arg);
-    aot_source = saved_source;
-    return res;
-}
 static Value *aot_call_name(Env *g, const char *name, Value *arg);
 static Value *aot_call_vm_builtin(Value *fn, Value *arg);   /* round 144, #191 */
 static double aot_num_ck_at(Value *v, const char *site);
@@ -3155,34 +3285,48 @@ static inline __attribute__((always_inline)) void aot_tmp_drain_to(int m) {
  * an intervening builtin cannot inherit its argument shape. Consume this
  * flag before running any user code, including nested or recursive calls. */
 static _Thread_local BuiltinFn aot_single_list_target;
+/* The same for an interpreted function or a closure: the callee Value. It is
+ * consumed by the call that directly follows. */
+static _Thread_local const Value *aot_single_list_fn;
 static inline Value *aot_single_arg(Value *fn, Value *arg) {
-    if (arg && arg->type == VAL_LIST && fn && fn->type == VAL_BUILTIN)
-        aot_single_list_target = fn->data.builtin;
+    if (arg && arg->type == VAL_LIST && fn) {
+        if (fn->type == VAL_BUILTIN) aot_single_list_target = fn->data.builtin;
+        else if (fn->type == VAL_FN) aot_single_list_fn = fn;
+    }
     return arg;
+}
+/* A native function's caller takes a result found in its argument for a
+ * borrowed one and adds a reference (vm_borrow_compensate, aot_finish_call).
+ * Compiled code returns a reference of its own, so give one back. */
+static inline Value *aot_settle_owned(Value *arg, Value *res) {
+    if (!res || !arg || res->refcount < 2) return res;
+    int found = res == arg;
+    if (arg->type == VAL_LIST)
+        for (int i = 0; !found && i < arg->data.list.count && i < VM_BORROW_SCAN_CAP; i++)
+            found = list_get_ref(arg, i) == res;
+    if (found) val_decref(res);
+    return res;
 }
 static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
-                      .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top,
-                      .src_fn = aot_source.fn, .src_arg = aot_source.arg};
-    aot_source = (AotSource){0};
+                      .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
     cb.single_list = wrapper == aot_single_list_target;
     aot_single_list_target = NULL;
     int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
     long tensor_mark = aot_tframe_enter();
     int runtime_try_depth = g_try_depth;
-    Env *call_env = g_builtin_call_env, *closure = aot_active_closure;
+    Env *call_env = g_builtin_call_env;
     int unobs = g_unobserved_depth, line = g_trace_current_line;
     const char *file = aot_current_file;
     aot_callback_top = &cb;
     Value *result;
     if (setjmp(cb.handler) == 0) {
-        result = AOT_FOREIGN(fn(arg));
+        result = aot_settle_owned(arg, AOT_FOREIGN(fn(arg)));
     } else {
         aot_error_frame_n = frame_n;
         aot_depth = depth;
         g_try_depth = runtime_try_depth;
         g_builtin_call_env = call_env;
-        aot_active_closure = closure;
         g_unobserved_depth = unobs;
         aot_tmp_drain_to(tmp);
         aot_tframe_leave(&tensor_mark);
@@ -3193,7 +3337,6 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
         result = make_null();
     }
     aot_callback_top = cb.prev;
-    aot_source = (AotSource){cb.src_fn, cb.src_arg};
     return result;
 }
 #define AOT_CALLBACK(name) \
@@ -4015,10 +4158,7 @@ static Value *aot_dispatch_v(Value *table, Value *keyv, Value *ctx) {
     memset(&lst, 0, sizeof lst);
     lst.type = VAL_LIST;
     *list_values_storage_ref(&lst) = items; lst.data.list.count = 3; lst.data.list.capacity = 3;
-    AotSource saved_source = aot_source;
-    if (aot_closure_n) aot_source = (AotSource){aot_dispatch_fn, &lst};
     Value *res = AOT_FOREIGN(AOT_GATED(builtin_dispatch, &lst));
-    aot_source = saved_source;
     if (g_exit_requested) exit(g_exit_code);
     if (g_has_error) aot_error_exit();
     if (res == ctx || res == table || res == keyv) val_incref(res);
@@ -4095,10 +4235,7 @@ static Value *aot_dispatch(Value *table, double key, Value *ctx) {
     lst.type = VAL_LIST;
     *list_values_storage_ref(&lst) = items; lst.data.list.count = 3; lst.data.list.capacity = 3;
 
-    AotSource saved_source = aot_source;
-    if (aot_closure_n) aot_source = (AotSource){aot_dispatch_fn, &lst};
     Value *res = AOT_FOREIGN(AOT_GATED(builtin_dispatch, &lst));
-    aot_source = saved_source;
     if (g_exit_requested) exit(g_exit_code);
     if (g_has_error) aot_error_exit();
     /* aot_call_name's direct-borrow compensation, verbatim: incref a result
@@ -4122,7 +4259,7 @@ static Value *aot_finish_call(Value *owned_fn, Value *arg, Value *result) {
     if (g_exit_requested) exit(g_exit_code);
     if (arg != result) {
         if (arg && arg->type == VAL_LIST && result) {
-            for (int i = 0; i < arg->data.list.count; i++) {
+            for (int i = 0; i < arg->data.list.count && i < VM_BORROW_SCAN_CAP; i++) {
                 if (list_get_ref(arg, i) == result) { val_incref(result); break; }
             }
         }
@@ -4135,6 +4272,7 @@ static Value *aot_finish_call(Value *owned_fn, Value *arg, Value *result) {
     }
     return result ? result : make_null();
 }
+static Value *aot_call_fn(Value *fn, Value *arg);
 static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     Value *fn = env_get(g, name);
     if (!fn) { rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name); aot_error_exit(); return NULL; }
@@ -4146,10 +4284,8 @@ static Value *aot_call_name(Env *g, const char *name, Value *arg) {
     if (fn->type != VAL_BUILTIN && fn->type != VAL_FN)
         rt_error(EK_TYPE, g_trace_current_line, "cannot call %s",
                  val_type_name(fn->type));
-    Value *res;
-    if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
-    else                         res = AOT_FOREIGN(aot_call_vm_fn(fn, arg));
-    return aot_finish_call(NULL, arg, res);
+    if (fn->type == VAL_FN) { val_incref(fn); return aot_call_fn(fn, arg); }
+    return aot_finish_call(NULL, arg, aot_call_vm_builtin(fn, arg));
 }
 
 /* One `match` case comparison (#140 follow-on). The VM compiles match as
@@ -4168,6 +4304,12 @@ static void aot_raise_arity(int argc, int required, int pc) {
     rt_error(EK_VALUE, g_trace_current_line,
              "call passes %d argument%s but the callee takes %s%d",
              argc, argc == 1 ? "" : "s", required < pc ? "at least " : "", required);
+}
+
+/* vm_check_arity: a function of at most one parameter takes any count. */
+static inline void aot_check_arity(int argc, int required, int pc) {
+    if (pc < 2 || argc == pc || (argc < pc && argc >= required)) return;
+    aot_raise_arity(argc, argc < pc ? required : pc, pc);
 }
 
 /* Defensive fallback for a boxed parameter read outside the argument list.
@@ -4213,6 +4355,95 @@ static inline double aot_arg_num_at(Value *a, int k, const char *site) {
     return aot_num_ck_bat(aot_arg_at(a, k), site);
 }
 
+/* The same two reads for a closure's boxed entry, whose arguments arrive as
+ * a borrowed run of slots. */
+static inline Value *aot_av_ref(const EigsSlot *av, int argc, int k) {
+    return k < argc ? aot_slot_borrow(av[k]) : aot_arg_missing();
+}
+static inline double aot_av_num(const EigsSlot *av, int argc, int k, const char *site) {
+    double d;
+    if (k < argc && aot_slot_num_if(av[k], &d)) return d;
+    return aot_num_ck_bat(aot_av_ref(av, argc, k), site);
+}
+
+/* The forwarder's native half: [record, arguments...]. A defaulted parameter
+ * the caller left out arrives as the marker and is not counted. */
+AOT_CALLBACK(aot_closure_apply) {
+    const EigsSlot *av = list_values_storage(__a);
+    Value *rec = (Value *)(uintptr_t)slot_smi_val(av[0]);
+    int argc = 0, n = __a->data.list.count - 1;
+    while (argc < n && av[argc + 1].u != slot_from_heap(&aot_apply_fn).u) argc++;
+    int tmp = aot_tmp_mark();
+    Value *res = AOT_FOREIGN(aot_rec_info(rec)->run(rec, av + 1, argc));
+    aot_tmp_drain_to(tmp);
+    return res;
+}
+/* sort_by's key while aot_sort_by runs: calls the closure of that record. */
+static _Thread_local Value *aot_key_rec;
+AOT_CALLBACK(aot_key_apply) {
+    const EigsSlot one = eigs_container_slot(__a);
+    Value *rec = aot_key_rec;
+    int tmp = aot_tmp_mark();
+    Value *res = AOT_FOREIGN(aot_rec_info(rec)->run(rec, &one, 1));
+    aot_tmp_drain_to(tmp);
+    return res;
+}
+/* The record of a closure this program made, or NULL for any other function. */
+static inline Value *aot_fn_record(const Value *fn) {
+    const Env *e = fn->data.fn.closure;
+    if (!e || e->count < 2) return NULL;
+    const EigsSlot *v = __atomic_load_n(&e->values, __ATOMIC_ACQUIRE);
+    if (v[0].u != slot_from_heap(&aot_apply_fn).u) return NULL;
+    return (Value *)(uintptr_t)slot_smi_val(v[1]);
+}
+/* Call a closure without entering the interpreter. The ownership chain holds
+ * both operands, so an error raised inside releases them on its way out. */
+static Value *aot_call_closure(Value *fn, Value *rec, Value *arg, int single) {
+    const AotNested *info = aot_rec_info(rec);
+    const EigsSlot one = eigs_container_slot(arg);
+    const EigsSlot *av = &one;
+    int argc = 1;
+    if (!single && arg && arg->type == VAL_LIST) {
+        /* One parameter takes the list whole; an empty one lets its default fire. */
+        if (info->nparams < 2) argc = arg->data.list.count > 0 || info->required;
+        else { av = list_values_storage(arg); argc = arg->data.list.count; }
+    }
+    AotForOwned hold_fn, hold_arg;
+    aot_for_owned_begin(&hold_fn, NULL, fn);
+    aot_for_owned_begin(&hold_arg, NULL, arg);
+    aot_check_arity(argc, info->required, info->nparams);
+    int tmp = aot_tmp_mark();
+    Value *res = AOT_FOREIGN(info->run(rec, av, argc));
+    aot_tmp_drain_to(tmp);
+    aot_for_owned_end(&hold_arg);
+    aot_for_owned_end(&hold_fn);
+    return res;
+}
+/* Call a VAL_FN, consuming both operands. Its result is always a reference
+ * of its own, unlike a builtin's (aot_finish_call). */
+static Value *aot_call_fn(Value *fn, Value *arg) {
+    int single = aot_single_list_fn == fn;
+    aot_single_list_fn = NULL;
+    Value *rec = aot_fn_record(fn);
+    if (rec) return aot_call_closure(fn, rec, arg, single);
+    if (single && fn->data.fn.param_count > 1) {
+        /* The runtime spreads a list over several parameters; a list that is
+         * one argument has to arrive inside another. */
+        Value *whole = make_list_heap(1);
+        list_append_reserved_owned(whole, eigs_slot_adopt(arg));
+        arg = whole;
+    }
+    Value *res = aot_call_eigs_fn(fn, arg);
+    if (g_exit_requested) exit(g_exit_code);
+    val_decref(arg);
+    val_decref(fn);
+    if (g_has_error) {
+        val_decref(res);
+        aot_error_exit();
+    }
+    return res ? res : make_null();
+}
+
 /* Call a callee that is an EXPRESSION rather than a name (#140) — `m.fn of x`,
  * `table[i] of x`. That is how EigenScript's module pattern works: `import x`
  * binds a dict of functions and every use is a dot call, so requiring a
@@ -4228,13 +4459,9 @@ static Value *aot_call_value(Value *fn, Value *arg) {
         val_decref(fn);
         rt_error(EK_TYPE, g_trace_current_line, "cannot call %s", type);
     }
-    Value *res;
-    if (fn->type == VAL_BUILTIN) {
-        res = aot_call_vm_builtin(fn, arg);
-        aot_single_list_target = NULL;  /* a builtin may have no callback */
-    } else {
-        res = AOT_FOREIGN(aot_call_vm_fn(fn, arg));
-    }
+    if (fn->type == VAL_FN) return aot_call_fn(fn, arg);
+    Value *res = aot_call_vm_builtin(fn, arg);
+    aot_single_list_target = NULL;  /* a builtin may have no callback */
     return aot_finish_call(fn, arg, res);
 }
 
@@ -4259,6 +4486,30 @@ static Value *aot_call_resolve(Env *g, const char *name, AotNameIC *c) {
     val_incref(fn);
     return fn;
 }
+/* sort_by calls its key once per element. A closure of this program that takes
+ * one parameter is called directly; its forwarder would enter the interpreter
+ * for every element. The key is held here because it may replace itself in the
+ * list it was passed in. */
+extern Value *builtin_sort_by(Value *arg);
+static Value *aot_sort_by(Value *arg) {
+    Value *key = NULL, *rec = NULL;
+    if (arg && arg->type == VAL_LIST && arg->data.list.count == 2 && slot_type(list_slot(arg, 1)) == VAL_FN) {
+        key = slot_as_ptr(list_slot(arg, 1));
+        rec = aot_fn_record(key);
+    }
+    if (!rec || aot_rec_info(rec)->nparams != 1) return AOT_FOREIGN(AOT_GATED(builtin_sort_by, arg));
+    Value *outer = aot_key_rec, *pair = make_list_heap(2);
+    val_incref(key);
+    list_append_reserved_owned(pair, slot_read_owned(list_slot(arg, 0)));
+    list_append_reserved_owned(pair, slot_from_heap(&aot_key_fn));
+    aot_key_rec = rec;
+    Value *res = AOT_FOREIGN(AOT_GATED(builtin_sort_by, pair));
+    aot_key_rec = outer;
+    list_values_storage(pair)[1] = slot_null();   /* the key above is static */
+    val_decref(pair);
+    val_decref(key);
+    return res;
+}
 /* (round 144, #191) Builtins that RUN THE VM (sandbox_run, vm_run_bytecode)
  * execute under the linked interpreter, where the VM's own error printing
  * is safe and is what the oracle prints: a descriptor's uncaught error
@@ -4269,6 +4520,9 @@ static Value *aot_call_resolve(Env *g, const char *name, AotNameIC *c) {
  * Inside such a call the depth is 0, as in the VM; an error that ESCAPES
  * the call was already printed by the VM (immediately, or via the flush),
  * so the exit here does not print it a second time. */
+Value *builtin_sandbox_run(Value *arg);
+Value *builtin_vm_run_bytecode(Value *arg);
+Value *builtin_eval(Value *arg);
 /* (round 188, #203) the compiled caller of a VM builtin that runs a chunk has
  * no VM frame, so a child's uncaught error printed its own frames and
  * stopped: the VM prints the HOST frame too (`at <module> (<path>:100)`). A
@@ -4282,8 +4536,6 @@ static _Thread_local EigsChunk aot_host_chunk;
 static _Thread_local uint8_t aot_host_code[2];
 static _Thread_local int aot_host_lines[1];
 static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
-    AotSource saved_source = aot_source;
-    aot_source = (AotSource){fn, arg};
     if (fn->data.builtin == builtin_sandbox_run || fn->data.builtin == builtin_vm_run_bytecode || fn->data.builtin == builtin_eval) {
         Env *saved_call_env = g_builtin_call_env;
         Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
@@ -4343,7 +4595,6 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         g_builtin_call_env = caller_env;
         Value *res = AOT_FOREIGN(AOT_GATED_VM(fn->data.builtin, arg));
         g_builtin_call_env = saved_call_env;
-        aot_source = saved_source;
         if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &aot_host_chunk) {
             g_vm.frame_count--;
             srcbuf_decref(aot_host_chunk.src);
@@ -4363,9 +4614,8 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         }
         return res;
     }
-    Value *res = AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg)); /* #1637 bool gate */
-    aot_source = saved_source;
-    return res;
+    if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
+    return AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg)); /* #1637 bool gate */
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
@@ -4402,9 +4652,7 @@ static Value *aot_call_name_ic(Env *g, const char *name, Value *arg, AotNameIC *
     if (fn->type != VAL_BUILTIN && fn->type != VAL_FN)
         rt_error(EK_TYPE, g_trace_current_line, "cannot call %s",
                  val_type_name(fn->type));
-    Value *res;
-    if (fn->type == VAL_BUILTIN) res = aot_call_vm_builtin(fn, arg);
-    else                         res = AOT_FOREIGN(aot_call_vm_fn(fn, arg));
-    return aot_finish_call(NULL, arg, res);
+    if (fn->type == VAL_FN) { val_incref(fn); return aot_call_fn(fn, arg); }
+    return aot_finish_call(NULL, arg, aot_call_vm_builtin(fn, arg));
 }
 #endif /* AOT_RT_H */

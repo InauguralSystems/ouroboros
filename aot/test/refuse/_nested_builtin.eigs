@@ -1,0 +1,7 @@
+# Companion module of nested_module_builtin.
+define pick(n) as:
+    for i in range of 2:
+        define max(a, b) as:
+            return a * 100 + b + n
+        print of (max of [1, i])
+    return max of [n, 2]

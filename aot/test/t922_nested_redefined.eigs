@@ -1,0 +1,97 @@
+# ouroboros#424: a definition in a loop runs again while a worker is alive.
+# Each closure lives as long as something can still call it, and no longer.
+gate is channel of 1
+define held(c) as:
+    return recv of c
+idle is spawn of [held, gate]
+define direct(n) as:
+    local i is 0
+    local sum is 0
+    loop while i < n:
+        define g(d) as:
+            return d + n
+        sum is sum + (g of i)
+        i is i + 1
+    return sum
+print of (direct of 200000)
+define by_value(n) as:
+    local i is 0
+    local sum is 0
+    loop while i < n:
+        define g(d) as:
+            return d + n
+        local v is g
+        sum is sum + (v of i)
+        i is i + 1
+    return sum
+print of (by_value of 200000)
+define recursive(n) as:
+    local i is 0
+    local sum is 0
+    loop while i < n:
+        define down(d) as:
+            if d < 1:
+                return n
+            return down of (d - 1)
+        sum is sum + (down of 3)
+        i is i + 1
+    return sum
+print of (recursive of 50000)
+define recursive_value(n, v) as:
+    define down(d) as:
+        if d < 1:
+            return v
+        return down of (d - 1)
+    local f is down
+    return f of n
+sum is 0
+i is 0
+loop while i < 50000:
+    sum is sum + (recursive_value of [3, i])
+    i is i + 1
+print of sum
+# The worker calls the closure by name while it is being replaced.
+define replaced(n) as:
+    local word is "ab"
+    local i is 0
+    local h is null
+    loop while i < n:
+        define step(d) as:
+            return d + (len of word)
+        if i == 0:
+            define walk(k) as:
+                local sum is 0
+                local j is 0
+                loop while j < k:
+                    sum is sum + (step of j)
+                    j is j + 1
+                return sum
+            h is spawn of [walk, 20000]
+        i is i + 1
+    return thread_join of h
+print of (replaced of 40000)
+# The value it was given outlives its replacements and the call that made it.
+define outlives(n) as:
+    local word is "abc"
+    local i is 0
+    local h is null
+    loop while i < n:
+        define step(d) as:
+            if d > 100000:
+                return step of (d - 100000)
+            return d + (len of word)
+        if i == 0:
+            define walk(k) as:
+                local sum is 0
+                local j is 0
+                loop while j < k:
+                    sum is sum + (step of (j + 100000))
+                    j is j + 1
+                return sum
+            h is spawn of [walk, 20000]
+        i is i + 1
+    return h
+print of (thread_join of (outlives of 10))
+print of (thread_join of (outlives of 20000))
+send of [gate, "end"]
+print of (thread_join of idle)

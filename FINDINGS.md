@@ -2824,3 +2824,102 @@ correlated guard; the module leaves the AOT envelope until one unconditional
 `bnote is 0` lands upstream in EigenScript. The AOT is the only consumer that
 has to know what the construct means before running it, which is why it is
 the one that noticed.
+
+## F-OURO-45 — nested functions: a closure belongs to the scope its `define` ran in, and a use whose meaning depends on run order is refused — FIXED + CONSTRAINT (#423, #424, #426, #430, #432)
+
+**BUG, silent-wrong and crashes.** The lift (#86) kept one capture
+environment per nested function, keyed by the function's name for the whole
+program and overwritten each time the `define` ran. Every other live closure
+then read the last definition's captures, or died on
+`undefined variable '__cap…'`:
+
+```
+define mk(k) as:
+    define key(i) as:
+        return i * k
+    return key
+up is mk of 1
+down is mk of -1
+print of (sort_by of [[2, 3, 1], up])     VM [1, 2, 3]   AOT [3, 2, 1], rc 0
+```
+
+The name itself leaked the same way: a nested `max` replaced the builtin in
+every function of the program.
+
+**What a definition belongs to.** Measured on v0.49.0:
+
+| construct in a function | its own scope? |
+|---|---|
+| `if`, `match`, `loop while`, `unobserved`, `try` | no: a `define` in it lasts until the call returns |
+| `catch e` | yes, for `e` and for functions defined in it; a plain `is` in it writes the enclosing variable |
+| comprehension | yes, for its variable, filter and element; the list it walks is evaluated outside |
+| `for v` | when a closure anywhere in the function mentions `v`, or a closure in the body mentions any name but its own parameters, or `v` is a module name or asked about and not a parameter |
+
+The compiler mirrors this (`nst_for_scope`). Each scope that has definitions
+holds a list of their closures. A closure is a record of its captures, handed
+to the C function as a hidden first argument, so nothing is looked up by name
+and nothing is shared between calls or threads. Nested functions get private
+names before any analysis runs. The design is described where it lives: "nested
+functions: scopes and private names" in `compile.eigs` and "Nested functions"
+in `aot_rt.h`.
+
+**Two rows of that rule are language findings, matched meanwhile.** Whether a
+function defined in a loop exists after it depends on what that function's body
+happens to mention (EigenScript#3304). A parameter default sees a `local` of
+the enclosing function only if some closure's body mentions it as well
+(EigenScript#3306). `t925_nested_vm_canary` fails when a pin changes either.
+Where the answer depends on names in other files, the AOT refuses.
+
+**Refused, each by name and with a program in `aot/test/refuse/`:** two
+definitions of one name in one scope; a name that is a nested function and a
+variable; a use that can run before the definition when the name also means
+something else; `when`, `prev` and `at` of a nested function; the history of a
+captured variable; a captured name the enclosing function assigns afterwards
+(the capture is a copy); a nested function inside a nested function; a captured
+name that the enclosing function assigns without `local` when the module may or
+may not have bound it by then.
+
+**The last one refuses some programs that used to be right.** In
+
+```
+if verbose > 0:
+    x is 1
+define f(v) as:
+    x is v                 # the module's `x`, or a variable of this call?
+    define g(d) as:
+        return x + d
+    return g
+h is f of 5
+x is 100
+print of (h of 0)          VM 5 without `verbose`, 100 with it
+```
+
+the old compiler always printed 5. Binding `x` before the `if`, or using
+another name in `f`, compiles.
+
+**Known difference.** A nested function that captures a `local` whose statement
+never ran raises `undefined variable`, also where the VM would go on to find a
+builtin of that name.
+
+**Lifetime (#426, #430, #432).** A compiled function returns a counted
+reference; a builtin may return one of its arguments. The two were told apart by
+comparing the result with every element of the argument list, so `len of xs`
+took time proportional to `xs` (#430) and a callback that returned its argument
+leaked it (#432). Now the callback settles that itself (`aot_settle_owned`) and
+the comparison stops at the runtime's own `VM_BORROW_SCAN_CAP`. A closure and
+its scope can hold each other; `aot_scope_end` and `aot_define` drop the
+closures nothing else uses, and the cycle collector handles the rest.
+
+**Fixtures.** Parity `t905`–`t925`; refusals `refuse/nested_*`; `rtrefuse`'s
+closure case is now the parity test `t920_nested_interpreted`; leaks
+`l9_nested_functions` and `l10_returned_argument`; the cost of a call with a big
+list, `t924_list_argument_cost`.
+
+**Planted faults.** Runtime faults against `l9` (allowance 4): record kept
+twice 250,001 allocations; lambda's record kept 13,204; replaced definition kept
+66,185; dropped record still counted 101,036; ended scope still counted 17,610;
+enclosing scope still counted 8,804; boxed capture not dropped 2,204; record of
+a running call not dropped 250. Scope never closed, or the unused test always
+true: abort. Against `l10` (allowance 1): result not settled 22,005; comparison
+without the cap 4,401. The pre-fix compiler leaks 39,605 there, and fails
+`t905`–`t907` and `t924`.

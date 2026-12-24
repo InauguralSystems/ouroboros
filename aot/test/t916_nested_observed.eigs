@@ -1,0 +1,58 @@
+# ouroboros#424: observer questions about a nested function. A function has no
+# trajectory, so the answers do not depend on which definition ran last. The
+# module variable `g` keeps its own history.
+g is 5
+define about(n) as:
+    define g(x) as:
+        return x + n
+    print of (who is g)
+    print of (type of (what is g))
+    print of (report of g)
+    print of (report_value of g)
+    print of (trajectory of g)
+    print of (observe of g)
+    print of [converged of g, stable of g, improving of g, oscillating of g, diverging of g, equilibrium of g]
+    if converged of g:
+        print of "yes"
+    else:
+        print of "no"
+    local k is 0
+    loop while not (stable of g):
+        k is k + 1
+        if k > 2:
+            break
+    print of [k, (how is g) + 1, (report of g) + "!", (observe of g)[0]]
+    print of [where is g, why is g]
+    return g of 1
+print of (about of 4)
+g is 6
+g is 7
+print of (report of g)
+# Before the definition has run there is nothing to ask about.
+define early(n) as:
+    print of (report of later)
+    define later(x) as:
+        return x + n
+    return later of 1
+try:
+    early of 1
+catch e:
+    print of e.message
+# An observed program: closures and containers they capture.
+define shared(n) as:
+    local xs is [n, 2]
+    define push(y) as:
+        xs[0] is y
+        append of [xs, y * 2]
+        return xs
+    push of 9
+    return xs
+print of (shared of 7)
+define each(n) as:
+    local out is []
+    for i in range of n:
+        define add(x) as:
+            return x + i
+        append of [out, add]
+    return [f of 10 for f in out]
+print of (each of 3)

@@ -33,6 +33,9 @@ for prog in test/leak/*.eigs; do
   allow=$(grep -E "^$name " "$LEDGER" 2>/dev/null | awk '{print $2}')
   if printf '%s\n' "$out" | grep -qE 'ERROR: AddressSanitizer: (heap|stack|global|use|double)'; then
     echo "FAIL: leak $name (AddressSanitizer error, not a leak)"; printf '%s\n' "$out" | grep -m1 'ERROR: AddressSanitizer'; fail=1
+  elif [ "$rc" -ne 0 ] && [ "$allocs" -eq 0 ]; then
+    # A run that died early frees nothing LeakSanitizer gets to see.
+    echo "FAIL: leak $name exited $rc without a leak report"; printf '%s\n' "$out" | tail -3; fail=1
   elif [ -z "$allow" ]; then
     echo "FAIL: leak $name has no allowance row in $LEDGER (measured: $allocs allocation(s))"; fail=1
   elif [ "$allocs" -gt $((allow + LEAK_SLACK)) ]; then

@@ -395,7 +395,7 @@ g_first_use is {}
 # guard already refuses earlier uses. For a name bound only inside a
 # conditional body, a loop, or a function (no plain top-level bind) the
 # emitter cannot know statically whether a read runs bound, so it emits a
-# runtime bit beside the static -- `static int eig_x_b`, set at every store
+# runtime bit beside the static -- `static int eig_x$b`, set at every store
 # -- and the reads that the VM would die on (`prev of x`, a numeric read)
 # check it first. `what is x at L` is not checked: the VM answers null
 # there. A conditional bind BEFORE the plain one also earns the bit: the
@@ -411,13 +411,13 @@ g_cur_localmarked is {}
 # The function-scope twin, rebuilt per function: locals bound ONLY inside a
 # conditional body (a name in g_cur_bound_nb that is neither a parameter nor
 # a top-level-statement assign of the body, nor a module name). Their bit is
-# a C local `int eig_x_b = 0` declared with the variable -- per CALL, which is
+# a C local `int eig_x$b = 0` declared with the variable -- per CALL, which is
 # what makes `f of 3` then `f of 0` die on the second call where the tape
 # still holds the first call's history (s_fn_loop_taken_then_not).
 # (round 151, #197) module names with a boundness bit that the CURRENT
 # function stores plainly: on the VM the store is outward only if the
 # module binding exists at call time, else it creates a call-local. Each
-# such name gets a call-local shadow (`<cn>__loc` / `<cn>__isloc`); stores
+# such name gets a call-local shadow (`<cn>$loc` / `<cn>$isloc`); stores
 # route on the module bit, reads on the shadow flag.
 g_cur_shadowbit is {}
 # (round 153) try/catch: does the CURRENT function (or the module body)
@@ -429,7 +429,7 @@ g_cur_has_try is 0
 g_cur_try_depth is 0
 g_mod_has_try is 0
 # (round 162, #152) generic parameters REBOUND in the current function:
-# each carries an ownership flag (<cn>__own) -- the incoming reference is
+# each carries an ownership flag (<cn>$own) -- the incoming reference is
 # the caller's (borrowed), every rebind stores an OWNED value; the flag says
 # whether the current value is ours to release. g_cur_genp_release is the
 # epilogue that releases them on every exit path.
@@ -2738,6 +2738,16 @@ define emit_val(node, nm, bt) as:
         local ik is node[1]
         local ie is unwrap of node[2]
         local iat is node[3]
+        if ie[0] == "ident":
+            local form is QUESTION_WORDS[ik]
+            if (iat != null) or (((len of node) >= 5) and (node[4] != null)):
+                form is form + " .. at"
+            local plain is ""
+            if (form == "what") and ((captured_source of ie[1]) != null):
+                plain is "aot_interrogate_named(__eigs_g, NULL, 0, " + (emit_val of [ie, nm, bt]) + ")"
+            local closed is closure_observed of [form, ie[1], plain]
+            if closed != "":
+                return closed
         # #868 `when <n>` qualifier (5th element since #99): generated main
         # arms this name's occurrence ring before execution, and this site
         # mirrors OP_INTERROGATE_NAMED_WHEN's ordinal validation/query.
@@ -2831,6 +2841,9 @@ define emit_val(node, nm, bt) as:
         # name answers null on the VM (measured: c_mod_whatis_nottaken, rc 0),
         # unlike `prev of z`, which dies.
         return "aot_query_at_val(" + (str of ik) + ", \"" + ie[1] + "\", " + (emit_val of [iat, nm, bt]) + ")"
+    if t == "_scoped_lambda":
+        g_nst_value[(node[1])[1]] is 1
+        return "aot_lambda(" + (scope_ref of node[2]) + ", &__nst_" + (cn of (node[1])[1]) + ")"
     if t == "_module_for_lambda":
         g_fn_as_value[node[1]] is 1
         local args is []
@@ -2863,15 +2876,18 @@ define emit_val(node, nm, bt) as:
             return "({ val_incref(" + (cn of node[1]) + "); " + (cn of node[1]) + "; })"
         if g_tensor[node[1]] == 1:
             return checked_local of [node[1], "aot_tensor_to_value(" + (cn of node[1]) + ")"]
+        if g_lifted_names[node[1]] == 1:
+            return nested_ref of [node[1], "aot_def_fn"]
+        if (g_envloc[node[1]] == 1) or (g_cur_for_slot[node[1]] != null) or (g_boxshadow[node[1]] == 1):
+            # A variable of this function hides a function of its name.
+            return env_read of node[1]
         if g_funcs[node[1]] != null:
             # (#86) a user function used as a VALUE (e.g. a sort_by key):
             # box it as a builtin via a generated Value*->Value* wrapper.
             g_fn_as_value[node[1]] is 1
-            if g_lifted_names[node[1]] == 1:
-                return "({ Value* _lfv = " + (lex_closure of node[1]) + "->fn; val_incref(_lfv); _lfv; })"
             # (round 98) the per-function singleton; increfed per read so a
             # consuming caller cannot free the shared identity.
-            return "({ if (!__fnv_" + (cn of node[1]) + ") __fnv_" + (cn of node[1]) + " = make_native_fn(__wrap_" + (cn of node[1]) + ", \"" + (c_escape of (module_fn_name of node[1])) + "\"); val_incref(__fnv_" + (cn of node[1]) + "); __fnv_" + (cn of node[1]) + "; })"
+            return "(val_incref(__fnv_" + (cn of node[1]) + "), __fnv_" + (cn of node[1]) + ")"
         return env_read of node[1]
     if t == "index":
         # target[idx] on a boxed value (list/dict/string/buffer). A buffer index
@@ -3018,6 +3034,9 @@ define emit_val(node, nm, bt) as:
         if callee[0] == "predicate":
             local pa is unwrap of node[2]
             if pa[0] == "ident":
+                local closed is closure_observed of ["predicate", pa[1], ""]
+                if closed != "":
+                    return closed
                 if (module_public of pa[1]) == 1:
                     return "make_bool(aot_predicate_of(" + (module_env of pa[1]) + ", \"" + (module_key of pa[1]) + "\", " + (str of callee[1]) + ", 0))"
                 local pfn is 0
@@ -3067,6 +3086,9 @@ define emit_val(node, nm, bt) as:
         if (callee[1] == "report") or (callee[1] == "report_value") or (callee[1] == "trajectory") or (callee[1] == "observe"):
             local ra is unwrap of node[2]
             if ra[0] == "ident":
+                local closed is closure_observed of [callee[1], ra[1], ""]
+                if closed != "":
+                    return closed
                 local rfn is "0"
                 if g_func_names[(ra[1])] == 1:
                     rfn is "1"
@@ -4185,7 +4207,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # Keep one owned RHS and reuse emit_stmt for precisely the same routing
         # (including #362's sole per-call assignment ordinal counter).
         G_SH_N[0] is G_SH_N[0] + 1
-        local dn is "__aot_destructure_" + (str of (G_SH_N[0]))
+        local dn is "@destructure_" + (str of (G_SH_N[0]))
         local old_dict is g_dict[dn]
         g_dict[dn] is 1
         local ds is ind + "{ Value* " + (cn of dn) + " = " + (emit_val of [node[2], nm, bt]) + "; aot_destructure_check(" + (cn of dn) + ", " + (str of (len of node[1])) + ");\n"
@@ -4197,19 +4219,29 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         g_dict[dn] is old_dict
         return ds
     if t == "capbind":
-        # (#86) bind a lifted nested-define's captures: alias each captured
-        # Value into the env under its mangled name (emit_val increfs; the
-        # lifted body reads it as an env global — same Value, so mutation
-        # through the capture stays live, matching the VM's closure).
-        # Every executed definition is a new closure in this activation's
-        # scope (ouroboros#293, #424).
-        local fnc is cn of node[1]
-        local cbs is ind + "{ AotClosure* _clo = aot_lex_define(&__lex, make_native_fn(__wrap_" + fnc + ", \"" + (c_escape of (module_fn_name of node[1])) + "\"));\n"
-        local cpairs is node[2]
-        for ck in range of (len of cpairs):
-            cbs is cbs + ind + "aot_set(_clo->env, \"" + (cpairs[ck])[1] + "\", " + (emit_val of [["ident", (cpairs[ck])[0]], nm, bt]) + ");\n"
-        cbs is cbs + ind + "}\n"
-        return cbs
+        # (#86) run a nested define: a new closure whose record aliases each
+        # captured Value, so mutation through the capture stays live, matching
+        # the VM's closure (ouroboros#293, #424).
+        local home is g_nst_home[node[1]]
+        local slots is []
+        for cap in node[2]:
+            append of [slots, capture_slot of [(cap[0])[1], nm, bt]]
+        local caps is "NULL"
+        if (len of slots) > 0:
+            caps is "(EigsSlot[]){" + (join of [slots, ", "]) + "}"
+        return ind + "aot_define(&__sc_" + home[0] + ", " + (str of home[1]) + ", &__nst_" + (cn of node[1]) + ", " + (str of (len of slots)) + ", " + caps + ");\n"
+    if t == "_scope_open":
+        g_cur_for_owned is 1
+        local up is "NULL"
+        if node[2] != null:
+            up is scope_ref of node[2]
+        local sc is "__sc_" + node[1]
+        local mark is ""
+        if node[4] == "call":
+            # The function's own scope closes last, once its variables have
+            # let go of the closures.
+            mark is " _forb = aot_for_owned_top;"
+        return ind + "AotScope " + sc + " __attribute__((cleanup(aot_scope_close))) = {0}; aot_scope_open(&" + sc + ", " + up + ", " + (str of node[3]) + ");" + mark + "\n"
     if t == "dot_assign":
         # Hold an owned receiver through the RHS, which can rebind it.
         # The getter borrows the receiver and returns an owned operand.
@@ -4513,7 +4545,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (g_traced == 1) and (g_interrogated_names[fvar] == 1):
                 throw of ("AOT: interrogated module for binder in an observed program ('" + fvar + "'): the binder is loop-scoped through a renamed env slot, but the tape is process-global and name-keyed, so `prev of`/`what is` would read a different history. Refused rather than answer from the wrong slot.")
             G_FORREN[0] is (G_FORREN[0]) + 1
-            local frn is fvar + "__for" + (str of (G_FORREN[0]))
+            local frn is fvar + "$for" + (str of (G_FORREN[0]))
             rename_binder_uses of [fbody, fvar, frn]
             fvar is frn
         # (round 182, EigenScript#1064) save/restore kind for a binder over a
@@ -4521,7 +4553,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # (a numeric parameter, a numeric local, a forunbox binder), boxed
         # slots (lv) and env-resident names (aot_set) each restore on their own
         # storage where the exhausted and break paths converge (after the C
-        # loop). A generic (Value*/__own) parameter and observed programs keep
+        # loop). A generic (Value*/$own) parameter and observed programs keep
         # the old persisting path (#198).
         local fsv_kind is ""
         local _lsc_early is 0
@@ -8893,8 +8925,21 @@ define discard_actuals(elems, nm, bt) as:
         pre is pre + "val_decref(" + (emit_val of [elems[k], nm, bt]) + "); "
     return pre
 
-# Args for a call, each emitted per its parameter type.
+# Args for a call. A nested function takes its closure's record first,
+# resolved before the arguments as any callee is.
 define emit_args(node, fname, nm, bt) as:
+    local own is emit_source_args of [node, fname, nm, bt]
+    if g_nst_home[fname] == null:
+        return own
+    G_SH_N[0] is G_SH_N[0] + 1
+    local rec is "__c_" + (str of (G_SH_N[0]))
+    local args is rec
+    if own[1] != "":
+        args is rec + ", " + own[1]
+    return ["Value* " + rec + " = " + (nested_ref of [fname, "aot_def"]) + "; " + own[0], args]
+
+# The arguments as written, each emitted per its parameter type.
+define emit_source_args(node, fname, nm, bt) as:
     local arg is unwrap of node[2]
     if g_funcs[fname] == null:
         # null["ptypes"] is silently null and null ptypes emit every arg
@@ -9266,7 +9311,7 @@ define collect_plain_assigns(node, acc) as:
 
 # Does `name` occur in `node` in ANY role — ident read, assign target,
 # for-var, catch-var, or a capbind capture (a lifted nested define that
-# referenced it)? Over-counting is safe (refusal); under-counting is the
+# reads it)? Over-counting is safe (refusal); under-counting is the
 # silent-wrong class.
 define sh_touches(node, name) as:
     if (type of node) != "list":
@@ -9281,11 +9326,6 @@ define sh_touches(node, name) as:
         return 1
     if (node[0] == "try") and (node[2] == name):
         return 1
-    if node[0] == "capbind":
-        local cps is node[2]
-        for c in range of (len of cps):
-            if (cps[c])[0] == name:
-                return 1
     for k in range of (len of node):
         if (sh_touches of [node[k], name]) == 1:
             return 1
@@ -9305,9 +9345,9 @@ define sh_count_decls(node, name) as:
         n is n + (sh_count_decls of [node[k], name])
     return n
 
-# Does a deferred-execution body (nested define pre-lift, lambda) reference
-# the name? Its C emission cannot see a block-scoped shadow (and a capbind
-# capture is a value snapshot, not the VM's live chain-walk read).
+# Does a lambda, or a nested function's captures, reference the name? Neither
+# can see a block-scoped shadow, and a capture is a value snapshot, not the
+# VM's live chain-walk read.
 define sh_deferred_ref(node, name) as:
     if (type of node) != "list":
         return 0
@@ -9471,6 +9511,10 @@ define aot_is_builtin_name(name) as:
     # both misattributed to it (their real refusals are a generic-parameter
     # rebind in an observed program and a `lambda`). Answered here instead.
     if (name == "report") or (name == "report_value"):
+        return 0
+    # Nor can a compiler-made name be a builtin; `eval` would print its
+    # syntax error the same way.
+    if (contains of [name, "@"]) or (contains of [name, "$"]):
         return 0
     local r is 0
     try:
@@ -9775,6 +9819,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_native_int is {}
     local name is fn[1]
     G_CUR_FN[0] is module_fn_name of name
+    G_EMIT_FN[0] is name
     G_DBR_EMIT[0] is {}
     G_BOUND_SO_FAR[0] is {}
     local _bs0 is G_BOUND_SO_FAR[0]
@@ -10409,13 +10454,13 @@ define emit_function(fn, finfo, gnm, gbt) as:
         # values across the catch's longjmp (only volatile locals are
         # guaranteed to otherwise).
         sig is "static " + finfo["ret"] + " __attribute__((optimize(\"O0\"))) (" + (cn of name) + ")("
-    local lifted is g_lifted_names[name] == 1
-    if lifted:
-        sig is sig + "AotClosure* __cl"
+    local nested is g_nst_scope[name] != null
+    if nested:
+        sig is sig + "Value* __cl"
     elif (len of params) == 0:
         sig is sig + "void"
     for k in range of (len of params):
-        if k > 0 or lifted:
+        if k > 0 or nested:
             sig is sig + ", "
         if (ptypes[k]) == "buf":
             sig is sig + "Value* " + (cn of params[k])
@@ -10440,10 +10485,15 @@ define emit_function(fn, finfo, gnm, gbt) as:
     if (len of tkeys) > 0:
         hasT is 1
     local decls is ""
-    if lifted:
-        decls is decls + "    Env* __cl_prev __attribute__((cleanup(aot_closure_leave))) = aot_closure_enter(__cl);\n"
-    if (has_capbind of body) == 1:
-        decls is decls + "    AotLex* __lex = NULL;   /* this activation's nested functions */\n"
+    if nested:
+        decls is decls + "    (void)__cl;\n"
+        local caps is g_nst_caps[name]
+        if caps != null:
+            for k in range of (len of caps):
+                local cap is caps[k]
+                local cell is "__cap_" + (str of k)
+                decls is decls + "    AotCap " + cell + " __attribute__((cleanup(aot_cap_drop))) = aot_cap_load(__cl, " + (str of k) + ");\n"
+                g_cur_for_slot[cap[1]] is "(*aot_cap(&" + cell + ", " + (outer_env of []) + ", \"" + (c_escape of (source_spelling of [(cap[0])[1], G_MODULE_OWNERS[name]])) + "\"))"
     if hasT == 1:
         decls is decls + "    long _tmark __attribute__((cleanup(aot_tframe_leave))) = aot_tframe_enter();\n"
         for k in range of (len of params):
@@ -10727,8 +10777,6 @@ define emit_function(fn, finfo, gnm, gbt) as:
     local display_name is name
     if g_lift_source[name] != null:
         display_name is g_lift_source[name]
-    if G_LOOP_LAMBDA_NAMES[name] == 1:
-        display_name is "<lambda>"
     local frame is "aot_frame_enter(\"" + (c_escape of display_name) + "\")"
     if G_MODULE_OWNERS[name] != null:
         frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
@@ -10744,22 +10792,536 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_cond_env is {}
     return _result
 
-# ---- nested `define` lifting (#86) ----
-# The VM makes a closure; the AOT lambda-lifts: the nested fn becomes a
-# top-level function whose captured names are rewritten to mangled ENV
-# globals, bound at the definition site (["capbind", ...] statement). A
-# Value-class capture aliases the same Value, so mutation stays live —
-# matching the VM: mutation THROUGH a capture is seen (`box[0] is 9`; t110
-# covers it). Rebinding the NAME is the broken case -- for every type, not just
-# numerics -- and lift_nested_at refuses it.
+# ---- nested functions: scopes and private names (#424) ----
+# A `define` inside a function binds its name in the scope current when it
+# runs, and a use finds the nearest such binding. The rest of this compiler
+# keys functions by name, program-wide. So before any analysis each nested
+# function gets a name no source text can spell, and exactly the uses that
+# mean it are renamed with it. A use whose meaning depends on run order is
+# refused.
 #
-# This sentence used to claim numeric captures "throw". They never did; no such
-# throw was written. The commit that FIXED the bug quoted this very sentence as
-# false in its own message, rewrote a different comment, and left this copy
-# standing -- where t110, added by that same commit and containing a numeric
-# capture that is never rebound and does not throw, falsified it on arrival.
-# The nested fn's name stays callable (g_funcs) and usable
-# as a VALUE argument (emit_val emits make_builtin of a boxed wrapper).
+# A scope is one call of a function, one iteration of a `for` whose body the
+# VM gives its own environment, or one run of a `catch` body. `_scope_open`,
+# put first in that body, makes the AotScope that holds the closures its
+# definitions create.
+G_SC_N is [0]
+G_SC_PARENT is {}      # scope -> nearest enclosing scope with definitions, or null
+G_SC_DEFS is {}        # scope -> {name in the AST: private name}
+g_nst_home is {}       # nested function -> [scope, position in it]
+g_nst_again is {}      # nested function -> 1 when one scope can run its definition twice
+g_nst_scope is {}      # nested function or lambda -> scope its closure is made in
+g_nst_caps is {}       # nested function -> its captured names, in record order
+g_nst_value is {}      # nested function -> 1 when a use reads it as a value
+g_nst_wants is {}      # nested function -> 1 when its body reaches a scope
+g_nst_source is {}     # nested function -> its name in the AST
+g_nst_risk is {}       # nested function -> why a use before it is refused
+g_nst_sees is {}       # nested function -> `vis` (see nst_rename) at its definition
+
+G_BOUND_AT is {}       # module name -> first top-level statement certain to bind it
+
+# The names that running `stmts` binds whatever happens in them.
+define always_binds(stmts, out) as:
+    for s in stmts:
+        local st is unwrap of s
+        local t is st[0]
+        if t == "assign":
+            out[st[1]] is 1
+        elif t == "destructure":
+            for name in st[1]:
+                out[name] is 1
+        elif t == "unobserved":
+            always_binds of [st[1], out]
+        elif t == "if":
+            local then_ is {}
+            local else_ is {}
+            always_binds of [st[2], then_]
+            always_binds of [st[3], else_]
+            for name in keys of then_:
+                if else_[name] == 1:
+                    out[name] is 1
+    return 0
+
+# A function's plain `x is v` writes the module's `x` when there is one by
+# then, and otherwise makes a variable of the call. Is it certainly the first,
+# in top-level function `fn`?
+define module_bound_before(name, fn) as:
+    local at_ is G_BOUND_AT[name]
+    if (g_module_names[name] != 1) or (at_ == null):
+        return 0
+    if (g_first_use[fn] != null) and (g_first_use[fn] <= at_):
+        return 0
+    return 1
+
+# The names declared `local` in a function, leaving out nested functions.
+define nst_declared(node, out) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if node[0] == "func":
+        return 0
+    if (node[0] == "assign") and ((len of node) >= 4):
+        out[node[1]] is 1
+    for part in nst_parts of node:
+        nst_declared of [part, out]
+    return 0
+
+# Inside `fns`, a top-level function and perhaps one nested in it, is `name`
+# the module's variable although they assign it?
+define assigns_module(name, fns) as:
+    if (module_bound_before of [name, (fns[0])[1]]) == 0:
+        return 0
+    local own is {}
+    for fn in fns:
+        for p in fn[2]:
+            own[p] is 1
+        nst_declared of [fn[3], own]
+        nst_binders of [fn[3], own]
+    if own[name] == 1:
+        return 0
+    return 1
+
+define nst_reset() as:
+    G_SC_N[0] is 0
+    G_SC_PARENT is {}
+    G_SC_DEFS is {}
+    g_nst_home is {}
+    g_nst_again is {}
+    g_nst_scope is {}
+    g_nst_caps is {}
+    g_nst_value is {}
+    g_nst_wants is {}
+    g_nst_source is {}
+    g_nst_risk is {}
+    g_nst_sees is {}
+    g_lifted_names is {}
+    g_lift_source is {}
+    G_LIFT_N[0] is 0
+
+# The nodes directly under `node`. A list of bare names (parameters,
+# destructure targets) is left out: `list` is a legal parameter name, and
+# ["list"] would read as a node.
+define nst_parts(node) as:
+    local t is node[0]
+    if (type of t) != "str":
+        return node
+    if t == "lambda":
+        return [node[2]]
+    if t == "destructure":
+        return [node[2]]
+    local out is []
+    if t == "func":
+        append of [out, node[3]]
+        if (len of node) > 4:
+            append of [out, node[4]]
+        return out
+    if t == "dict":
+        for pair in node[1]:
+            append of [out, pair[0]]
+            append of [out, pair[1]]
+        return out
+    if t == "match":
+        append of [out, node[1]]
+        for arm in node[2]:
+            append of [out, arm[0]]
+            append of [out, arm[1]]
+        return out
+    for part in node:
+        if (type of part) == "list":
+            append of [out, part]
+    return out
+
+define nst_is_node(node) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    return 1
+
+# The first function defined anywhere under `node`, or null.
+define nst_first_def(node) as:
+    if (nst_is_node of node) == 0:
+        return null
+    if node[0] == "func":
+        return node[1]
+    for part in nst_parts of node:
+        local found is nst_first_def of part
+        if found != null:
+            return found
+    return null
+
+# compiler.c collect_referenced_names: every name a closure's body mentions,
+# its own locals included.
+define nst_mentions(node, out) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    local t is node[0]
+    if (t == "ident") or (t == "assign") or (t == "for") or (t == "func"):
+        out[node[1]] is 1
+    if t == "func":
+        return nst_mentions of [node[3], out]
+    if t == "destructure":
+        for name in node[1]:
+            out[name] is 1
+    if t == "try":
+        if node[2] != null:
+            out[node[2]] is 1
+    for part in nst_parts of node:
+        nst_mentions of [part, out]
+    return 0
+
+# compiler.c scan_for_captures: the names the closures under `node` mention
+# beyond their own parameters. The VM does not look for closures in
+# conditions, subjects, iterables and parameter defaults (EigenScript#3306),
+# so neither does this.
+define nst_closure_names(node, out) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    local t is node[0]
+    if (t == "func") or (t == "lambda"):
+        local params is node[1]
+        local body is node[2]
+        if t == "func":
+            params is node[2]
+            body is node[3]
+        local names is {}
+        nst_mentions of [body, names]
+        for p in params:
+            names[p] is 0
+        for name in keys of names:
+            if names[name] == 1:
+                out[name] is 1
+        return 0
+    if t == "interrogate":
+        return 0
+    if t == "for":
+        return nst_closure_names of [node[3], out]
+    if t == "loop":
+        return nst_closure_names of [node[2], out]
+    if t == "if":
+        nst_closure_names of [node[2], out]
+        return nst_closure_names of [node[3], out]
+    if t == "match":
+        for arm in node[2]:
+            nst_closure_names of [arm[1], out]
+        return 0
+    for part in nst_parts of node:
+        nst_closure_names of [part, out]
+    return 0
+
+# compiler.c AST_FOR (EigenScript#3304): does the body of this loop get a
+# scope of its own?
+# 0 no; 1 yes; 2 yes, but only because the binder is a module name or is
+# asked about. The VM decides that one source file at a time and these
+# tables cover the whole program, so 2 can be wrong and its uses are checked.
+define nst_for_scope(node, cx) as:
+    local v is node[1]
+    local captured is cx.captured
+    if captured[v] == 1:
+        return 1
+    local here is {}
+    nst_closure_names of [node[3], here]
+    if (len of (keys of here)) > 0:
+        return 1
+    local params is cx.params
+    if params[v] == 1:
+        return 0
+    local asked is cx.asked
+    if (g_module_names[v] == 1) or (asked[v] == 1):
+        return 2
+    return 0
+
+# A name as its source spells it: an import prefixes a module's names.
+define source_spelling(name, owner) as:
+    if owner != null:
+        for prefix in [owner + "__bnd__", owner + "__"]:
+            if starts_with of [name, prefix]:
+                return name[(len of prefix):]
+    return name
+
+# The definitions that `stmts` make in their own scope, each with whether a
+# loop there can repeat it, and the scopes directly inside.
+define nst_find(stmts, cx, defs, inner, again) as:
+    for s in stmts:
+        if (nst_is_node of s) == 1:
+            local st is unwrap of s
+            local t is st[0]
+            if t == "func":
+                append of [defs, [st, again]]
+            elif t == "if":
+                nst_find of [st[2], cx, defs, inner, again]
+                nst_find of [st[3], cx, defs, inner, again]
+            elif t == "loop":
+                nst_find of [st[2], cx, defs, inner, 1]
+            elif t == "unobserved":
+                nst_find of [st[1], cx, defs, inner, again]
+            elif t == "match":
+                for arm in st[2]:
+                    nst_find of [arm[1], cx, defs, inner, again]
+            elif t == "try":
+                nst_find of [st[1], cx, defs, inner, again]
+                append of [inner, [st[3], "catch", st[2]]]
+            elif t == "for":
+                local own is nst_for_scope of [st, cx]
+                if own == 0:
+                    nst_find of [st[3], cx, defs, inner, 1]
+                elif own == 1:
+                    append of [inner, [st[3], "for", st[1]]]
+                else:
+                    append of [inner, [st[3], "for?", st[1]]]
+    return 0
+
+define nst_two_kinds(shown, cx) as:
+    throw of ("AOT: '" + shown + "' in function '" + cx.fn + "' is both a nested function and a variable. The VM keeps one binding that changes kind as the program runs; compiled calls are bound at build time, so this is refused.")
+
+define nst_loop_escape(shown, cx) as:
+    throw of ("AOT: nested define '" + shown + "' in '" + cx.fn + "' is defined inside a loop body and referenced by name outside that loop. Whether the VM still finds the definition there depends on what else the loop and the rest of the program mention, so this is refused rather than guessed (ouroboros#194).")
+
+# Name the definitions a body makes in its own scope, then do the same for
+# the scopes inside it. `kind` says what opens the scope, `binder` is the
+# name a `for` or `catch` binds in it.
+define nst_open(body, kind, binder, up, cx) as:
+    local defs is []
+    local inner is []
+    nst_find of [body, cx, defs, inner, 0]
+    local here is up
+    if (len of defs) > 0:
+        here is str of (G_SC_N[0])
+        G_SC_N[0] is G_SC_N[0] + 1
+        G_SC_PARENT[here] is up
+        local tops is cx.tops
+        local params is cx.params
+        local assigned is cx.assigned
+        local scoped is cx.scoped
+        local names is {}
+        for i in range of (len of defs):
+            local def is (defs[i])[0]
+            local name is def[1]
+            local shown is source_spelling of [name, cx.owner]
+            if names[name] != null:
+                throw of ("AOT: function '" + shown + "' is defined more than once in '" + cx.fn + "'. The VM rebinds the name at each define's execution point; one C function cannot express both bodies, so this is refused rather than silently picking one.")
+            if tops[name] == 1:
+                throw of ("AOT: nested define '" + shown + "' in '" + cx.fn + "' collides with a top-level function")
+            if (params[name] == 1) or (assigned[name] != null) or (name == binder):
+                nst_two_kinds of [shown, cx]
+            local private is "@lift" + (str of (G_LIFT_N[0])) + "_" + name
+            G_LIFT_N[0] is G_LIFT_N[0] + 1
+            names[name] is private
+            def[1] is private
+            g_lifted_names[private] is 1
+            g_lift_source[private] is shown
+            g_nst_source[private] is name
+            g_nst_home[private] is [here, i]
+            g_nst_again[private] is (defs[i])[1]
+            g_nst_scope[private] is here
+            if cx.owner != null:
+                G_MODULE_OWNERS[private] is cx.owner
+            if kind != "call":
+                scoped[name] is kind
+            if kind == "for?":
+                g_nst_risk[private] is "whether the VM keeps the definition for the loop's next pass"
+                local above is up
+                loop while above != null:
+                    if (G_SC_DEFS[above])[name] != null:
+                        nst_loop_escape of [shown, cx]
+                    above is G_SC_PARENT[above]
+        G_SC_DEFS[here] is names
+        append of [body, null]
+        local at_ is (len of body) - 1
+        loop while at_ > 0:
+            body[at_] is body[at_ - 1]
+            at_ is at_ - 1
+        body[0] is ["_scope_open", here, up, len of defs, kind]
+    for scope in inner:
+        nst_open of [scope[0], scope[1], scope[2], here, cx]
+    return 0
+
+# A use of a nested function. A definition that has not run raises like the
+# VM's missing name, so order matters only when the name also means
+# something else.
+define nst_use(private, dom, cx) as:
+    cx.uses is cx.uses + 1
+    if (dom[private] != 1) and (g_nst_risk[private] != null):
+        throw of ("AOT: '" + g_lift_source[private] + "' is used in '" + cx.fn + "' at a point where its definition may not have run. What the name means there depends on " + g_nst_risk[private] + ", which is not known at build time, so this is refused.")
+    return private
+
+# A use of a name that some loop or catch body in this function defines,
+# from outside that body.
+define nst_use_outside(name, cx) as:
+    local kind is (cx.scoped)[name]
+    local shown is source_spelling of [name, cx.owner]
+    if kind == "for?":
+        nst_loop_escape of [shown, cx]
+    if g_module_names[name] == 1:
+        return 0
+    if (aot_is_builtin_name of shown) == 1:
+        # The VM finds the builtin. An imported module's name was rewritten
+        # with the definition's and no longer says so.
+        if name == shown:
+            return 0
+        throw of ("AOT: '" + shown + "' in '" + cx.fn + "' is a builtin outside the block that defines it as a function; an imported module's builtin cannot be told from the definition, so this is refused.")
+    if kind == "for":
+        nst_loop_escape of [shown, cx]
+    return 0
+
+# The names a nested function's body binds for itself: a `local` at its top
+# level that nothing earlier in the body, and not its own right-hand side,
+# reads or writes. A `local` is what PREVENTS outward mutation, but only from
+# where it runs: `x is 1 / local x is 2` writes the encloser's x first (VM 6,
+# where taking the declaration alone answered 105), a read before it reads
+# the encloser's x, `local x is x + 1` reads it on the right, and one inside
+# an `if` may not run at all.
+define nst_own_locals(body) as:
+    local own is {}
+    local seen is {}
+    for s in body:
+        local st is unwrap of s
+        if (st[0] == "assign") and ((len of st) >= 4):
+            nst_mentions of [st[2], seen]
+            if seen[st[1]] != 1:
+                own[st[1]] is 1
+        nst_mentions of [st, seen]
+    return own
+
+define nst_bind(vis, name, how) as:
+    local out is copy_map of vis
+    out[name] is how
+    return out
+
+# Rename the uses under `node`. `vis` maps a name to the nested function it
+# means here, or, when it is a variable of the enclosing function, to who
+# sees it: a definition's body and its parameter defaults (1), only the body
+# (2), or the body and perhaps the defaults (3). The VM keeps a local in the
+# environment only when some closure's body mentions it, and evaluates a
+# default there; a binder is kept there when its loop has a scope. 4 marks a
+# name that can turn out to be the module's.
+# `dom` holds the functions whose definition has certainly run; `sc` is the
+# innermost scope.
+define nst_rename(node, vis, dom, sc, cx) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    local t is node[0]
+    if (type of t) != "str":
+        if (type of t) == "list":
+            if t[0] == "_scope_open":
+                sc is t[1]
+                local names is G_SC_DEFS[sc]
+                local seen is copy_map of vis
+                for name in keys of names:
+                    if (vis[name] != null) or (g_module_names[name] == 1) or ((aot_is_builtin_name of (source_spelling of [name, cx.owner])) == 1):
+                        g_nst_risk[(names[name])] is "whether it is the nested function or the '" + (source_spelling of [name, cx.owner]) + "' outside it"
+                    seen[name] is names[name]
+                vis is seen
+        for part in node:
+            nst_rename of [part, vis, dom, sc, cx]
+        return 0
+    if t == "ident":
+        local private is vis[node[1]]
+        if (type of private) == "str":
+            node[1] is nst_use of [private, dom, cx]
+        elif (private == null) and ((cx.scoped)[node[1]] != null):
+            nst_use_outside of [node[1], cx]
+        return 0
+    if t == "func":
+        return nst_rename_fn of [node, vis, dom, sc, cx]
+    if t == "lambda":
+        for p in node[1]:
+            vis is nst_bind of [vis, p, 0]
+        local before is cx.uses
+        nst_rename of [node[2], vis, dom, sc, cx]
+        if cx.uses > before:
+            append of [node, ["_scope", sc]]
+        return 0
+    if t == "if":
+        nst_rename of [node[1], vis, dom, sc, cx]
+        nst_rename of [node[2], vis, copy_map of dom, sc, cx]
+        return nst_rename of [node[3], vis, copy_map of dom, sc, cx]
+    if t == "loop":
+        nst_rename of [node[1], vis, dom, sc, cx]
+        return nst_rename of [node[2], vis, copy_map of dom, sc, cx]
+    if t == "for":
+        nst_rename of [node[2], vis, dom, sc, cx]
+        local how is ([2, 1, 3])[(nst_for_scope of [node, cx])]
+        return nst_rename of [node[3], (nst_bind of [vis, node[1], how]), copy_map of dom, sc, cx]
+    if t == "try":
+        nst_rename of [node[1], vis, copy_map of dom, sc, cx]
+        return nst_rename of [node[3], (nst_bind of [vis, node[2], 1]), copy_map of dom, sc, cx]
+    if t == "match":
+        nst_rename of [node[1], vis, dom, sc, cx]
+        for arm in node[2]:
+            nst_rename of [arm[0], vis, dom, sc, cx]
+            nst_rename of [arm[1], vis, copy_map of dom, sc, cx]
+        return 0
+    if t == "listcomp":
+        nst_rename of [node[3], vis, dom, sc, cx]
+        local bound is nst_bind of [vis, node[2], 0]
+        nst_rename of [node[1], bound, dom, sc, cx]
+        return nst_rename of [node[4], bound, dom, sc, cx]
+    for part in nst_parts of node:
+        nst_rename of [part, vis, dom, sc, cx]
+    return 0
+
+define nst_rename_fn(node, vis, dom, sc, cx) as:
+    local private is node[1]
+    local shown is g_lift_source[private]
+    if vis[(g_nst_source[private])] != private:
+        nst_two_kinds of [shown, cx]
+    local deeper is nst_first_def of node[3]
+    if deeper != null:
+        throw of ("AOT: '" + (source_spelling of [deeper, cx.owner]) + "' is defined inside '" + shown + "', which is itself nested in '" + cx.fn + "'. Only one level of nesting is compiled.")
+    g_nst_sees[private] is vis
+    for p in node[2]:
+        vis is nst_bind of [vis, p, 0]
+    local inside is copy_map of dom
+    inside[private] is 1
+    if (len of node) > 4:
+        nst_rename of [node[4], vis, inside, sc, cx]
+    local own is nst_own_locals of node[3]
+    for name in keys of own:
+        vis is nst_bind of [vis, name, 0]
+    for name in keys of (collect_assigns of [node[3], {}]):
+        if (type of vis[name]) == "str":
+            throw of ("AOT: nested define '" + shown + "' assigns '" + (source_spelling of [name, cx.owner]) + "', the name of another function defined in '" + cx.fn + "'. The VM rebinds that function's name; a compiled function cannot be rebound, so this is refused.")
+    nst_rename of [node[3], vis, inside, sc, cx]
+    dom[private] is 1
+    return 0
+
+# Prepare one top-level function. `tops` holds the names of all of them.
+define nst_prepare(fn, tops) as:
+    if (nst_first_def of fn[3]) == null:
+        return 0
+    local params is {}
+    local captured is {}
+    local asked is {}
+    local marked is {}
+    local vis is {}
+    nst_closure_names of [fn[3], captured]
+    for p in fn[2]:
+        captured[p] is 0
+    collect_interrogated of [fn[3], asked]
+    nst_declared of [fn[3], marked]
+    local assigned is collect_assigns of [fn[3], {}]
+    for name in keys of assigned:
+        if (g_module_names[name] != 1) or (marked[name] == 1):
+            vis[name] is 2
+            if captured[name] == 1:
+                vis[name] is 1
+        elif (module_bound_before of [name, fn[1]]) == 0:
+            vis[name] is 4
+    for p in fn[2]:
+        params[p] is 1
+        vis[p] is 1
+    local cx is {"fn": module_fn_name of fn[1], "owner": G_MODULE_OWNERS[fn[1]], "tops": tops, "params": params, "captured": captured, "asked": asked, "assigned": assigned, "scoped": {}, "uses": 0}
+    nst_open of [fn[3], "call", null, null, cx]
+    nst_rename of [fn[3], vis, {}, null, cx]
+    return 0
+
+# ---- nested `define` lifting (#86) ----
+# The VM makes a closure each time a nested `define` runs. Here the nested
+# function becomes a C function whose hidden first argument is a record of that
+# closure's captures (aot_rt.h, "Nested functions"). Before anything else looks
+# at the program, nst_prepare gives every nested function a private compiler
+# name and renames the uses that mean it; a use whose meaning depends on run
+# order is refused. lift_nested then moves the function out and leaves a
+# "capbind" statement in its place, which fills the record.
 g_uf_gate is 0
 g_loopexit_gate is 0
 g_loop_seq is 0
@@ -10767,57 +11329,13 @@ g_loop_continue_label is ""
 g_mod_tensor is {}
 G_LIFT_N is [0]
 G_LAMBDA_N is [0]
-# names registered by the lift itself (vs real top-level defines), so a
-# second encloser's same-named private helper is renamed, not refused (#165)
+# nested functions, by compiler name, and the source name of each
 g_lifted_names is {}
-# compiler name -> source name of those renamed helpers
 g_lift_source is {}
 G_CUR_FN is ["<module>"]
+# the compiler's name for the function being emitted, or null in the module body
+G_EMIT_FN is [null]
 g_fn_as_value is {}
-
-# A nested function's C form takes its closure as a hidden first argument.
-# `__lex` is the calling activation's own scope and `__cl` the closure the
-# caller is itself running as; aot_rt.h gives both a null file-scope default.
-define lex_closure(name) as:
-    return "aot_lex_closure(__lex, __cl, __wrap_" + (cn of name) + ", \"" + (c_escape of (module_fn_name of name)) + "\")"
-
-# A boxed wrapper runs in no lexical scope, so it asks the runtime which
-# closure value it was called as.
-define wrap_call(name, args, ret) as:
-    if g_lifted_names[name] != 1:
-        return (cn of name) + "(" + args + ")"
-    local sep is ""
-    if args != "":
-        sep is ", "
-    local rs is "AOT_RESTAMP"
-    if ret == "void":
-        rs is "AOT_RESTAMP_V"
-    return rs + "((" + (cn of name) + ")(aot_callback_closure(__wrap_" + (cn of name) + ", \"" + (c_escape of (module_fn_name of name)) + "\")" + sep + args + "))"
-
-define has_capbind(node) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    if node[0] == "capbind":
-        return 1
-    for k in range of (len of node):
-        if (has_capbind of node[k]) == 1:
-            return 1
-    return 0
-
-define rename_idents(node, rmap) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    if node[0] == "ident":
-        if rmap[node[1]] != null:
-            node[1] is rmap[node[1]]
-        return 0
-    for k in range of (len of node):
-        rename_idents of [node[k], rmap]
-    return 0
 
 # Turn an anonymous expression function into an ordinary, uniquely named
 # function before function classification. The generated function then uses
@@ -10826,11 +11344,10 @@ define rename_idents(node, rmap) as:
 # A module lambda closes over __eigs_g, just like OP_CLOSURE closes over the
 # module environment, so later rebinding is deliberately visible (capture by
 # reference). A lambda inside a function needs a real per-instance closure
-# environment for params/locals. The named-function AOT closure is a capture
-# snapshot, so refuse that smaller shape rather than changing VM semantics.
+# environment for params/locals. A nested function's record is a capture
+# snapshot, so refuse that shape rather than changing VM semantics.
 G_CAPTURE_LOOP_SEQ is [0]
 G_CAPTURE_LOOP_USED is {}
-G_LOOP_LAMBDA_NAMES is {}
 G_LAMBDA_RESERVED is {}
 
 # A lifted function enters the ordinary function name table. Reserve even a
@@ -10906,9 +11423,16 @@ define lift_lambdas(node, enclosing, out_funcs) as:
                     append of [cells, [owner[0], ref]]
                     continue
                 if owner == 1:
+                    if (assigns_module of [en, enclosing[".#fns"]]) == 1:
+                        continue
                     owner is "enclosing function binding"
-                throw of ("AOT: lambda capturing " + owner + " '" + en + "' requires the VM's live closure environment (capture by reference) (ouroboros#337)")
-        lift_lambdas of [lbody, enclosing, out_funcs]
+                local spelled is split of [en, "__bnd__"]
+                throw of ("AOT: lambda capturing " + owner + " '" + spelled[-1] + "' requires the VM's live closure environment (capture by reference) (ouroboros#337)")
+        # A lambda inside this one would close over these parameters too.
+        local inside is copy_map of enclosing
+        for param in lparams:
+            inside[param] is "enclosing lambda parameter"
+        lift_lambdas of [lbody, inside, out_funcs]
         local lname is "__aot_lambda_" + (str of (G_LAMBDA_N[0]))
         G_LAMBDA_N[0] is G_LAMBDA_N[0] + 1
         loop while G_LAMBDA_RESERVED[lname] == 1:
@@ -10921,8 +11445,18 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         if (len of cells) > 0 and enclosing[".#line"] != null:
             ret is ["_line", enclosing[".#line"], ret, enclosing[".#file"]]
         append of [out_funcs, ["func", lname, lparams, [ret]]]
+        g_lift_source[lname] is "<lambda>"
+        if (len of node) > 3:
+            # Its body uses a nested function, so each evaluation makes a
+            # closure over that function's scope (nst_rename).
+            local home is (node[3])[1]
+            g_nst_scope[lname] is home
+            node[0] is "_scoped_lambda"
+            node[1] is ["ident", lname]
+            node[2] is home
+            node[3] is null
+            return 0
         if (len of cells) > 0:
-            G_LOOP_LAMBDA_NAMES[lname] is 1
             node[0] is "_module_for_lambda"
             node[1] is lname
             node[2] is cells
@@ -10973,7 +11507,11 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         append of [node, id]
         return 0
     if node[0] == "func":
-        local fb is {}
+        # A lambda in a nested function sees the encloser's names as well.
+        local fb is {".#fns": [node]}
+        if enclosing[".#module"] != 1:
+            fb is copy_map of enclosing
+            fb[".#fns"] is [(enclosing[".#fns"])[0], node]
         for fp in range of (len of node[2]):
             fb[((node[2])[fp])] is 1
         local fa is collect_assigns of [node[3], {}]
@@ -10986,7 +11524,7 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         lift_lambdas of [node[li], enclosing, out_funcs]
     return 0
 
-# (round 112) Scope-aware sibling of rename_idents for a `for` BINDER: rename
+# (round 112) For a `for` BINDER: rename
 # every use of `old` in the loop body EXCEPT inside a nested `for` that
 # binds the same name (its body refers to the inner binder; its iterable
 # is evaluated in the outer scope and IS renamed) and inside `func` nodes
@@ -11045,9 +11583,6 @@ define observes_name(node, name) as:
 G_FORREN is [0]
 G_COMP_N is [0]
 
-# Lift every nested func in `node` (a stmt list or block), given the
-# ENCLOSING function's bound-name dict. Appends lifted fns to out_funcs
-# and replaces each define stmt with a capbind, in place.
 # Names bound by a `for` binder anywhere in these statements. A binder is a
 # rebind for capture purposes -- HEAD's own genp for-binder writes the C
 # variable, which a snapshot capture never sees.
@@ -11062,18 +11597,6 @@ define collect_for_binders(node, out) as:
         collect_for_binders of [node[fk], out]
     return 0
 
-# (round 123, #194) A define inside a `for` body is loop-scoped on the VM:
-# a reference to its name after the loop dies "undefined variable" (measured
-# on the pin: `for x in [1,2,3]: define inner ...` then `inner of 100` after
-# the loop, inside a function). A `loop while` body is NOT (measured: the
-# same shape prints 136; the gate's sibling_block_rebind family defines
-# inside `loop while` and calls after it, VM 8) -- the `for` binder's env
-# is what scopes the definition. The lifted C function is module-wide, so
-# such a reference would answer instead. Count the name's ident uses in the
-# whole function body against those inside the loop node; any use outside
-# refuses by name. Escaping through a VALUE (`g is inner` in the body, `g of
-# 100` after) is not a name use and is emitted: the VM's closure reads the
-# last binder (139).
 # The enclosing function's OWN for binders: the generic collector descends
 # into nested define bodies, and a nested define's own binder then read as
 # an enclosing binding -- its plain `x is 7` refused as an outward mutation
@@ -11092,347 +11615,367 @@ define collect_for_binders_nofunc(node, out) as:
         collect_for_binders_nofunc of [node[fk], out]
     return 0
 
-define count_ident(node, name) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
+# The names read under `node` from outside it. Lambdas are lifted and
+# comprehension binders renamed by now, and `for` binders are refused below,
+# so only a catch name can hide one.
+define nst_free_reads(node, hidden, out) as:
+    if (nst_is_node of node) == 0:
         return 0
     if node[0] == "ident":
-        if node[1] == name:
-            return 1
+        if hidden[node[1]] != 1:
+            out[node[1]] is 1
         return 0
-    local c is 0
-    for k in range of (len of node):
-        c is c + (count_ident of [node[k], name])
-    return c
-
-# Rename every `func` node named `old` in a subtree (the define's own
-# name field is a bare string, which rename_idents does not touch).
-define rename_func_defs(node, old, new) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    if (node[0] == "func") and (node[1] == old):
-        node[1] is new
-    for k in range of (len of node):
-        rename_func_defs of [node[k], old, new]
+    if (node[0] == "try") and (node[2] != null):
+        nst_free_reads of [node[1], hidden, out]
+        local inside is copy_map of hidden
+        inside[node[2]] is 1
+        return nst_free_reads of [node[3], inside, out]
+    for part in nst_parts of node:
+        nst_free_reads of [part, hidden, out]
     return 0
 
-define collect_nested_defs(node, acc) as:
-    if (type of node) != "list":
+define rename_captures(node, rmap) as:
+    if (nst_is_node of node) == 0:
         return 0
-    if (len of node) == 0:
+    if node[0] == "ident":
+        if rmap[node[1]] != null:
+            node[1] is rmap[node[1]]
+        return 0
+    if (node[0] == "try") and (rmap[node[2]] != null):
+        rename_captures of [node[1], rmap]
+        local inside is copy_map of rmap
+        inside[node[2]] is null
+        return rename_captures of [node[3], inside]
+    for part in nst_parts of node:
+        rename_captures of [part, rmap]
+    return 0
+
+# The definitions of scope `sc`, seen from the function being emitted: its own
+# scopes are C locals, an enclosing function's are reached from its record.
+define scope_ref(sc) as:
+    local fn is G_EMIT_FN[0]
+    local home is g_nst_scope[fn]
+    if home == null:
+        return "__sc_" + sc + ".defs"
+    g_nst_wants[fn] is 1
+    local ref is "aot_rec_scope(__cl)"
+    loop while home != sc:
+        ref is "aot_scope_up(" + ref + ")"
+        home is G_SC_PARENT[home]
+        if home == null:
+            throw of ("AOT: internal: '" + (module_fn_name of fn) + "' cannot reach scope " + sc)
+    return ref
+
+# Where the function being emitted looks up a name that nothing nearer binds.
+define outer_env() as:
+    local owner is G_MODULE_OWNERS[G_EMIT_FN[0]]
+    if owner != null:
+        return "__modenv_" + (cn of owner)
+    return "__eigs_g"
+
+# Read a nested function through `getter`: aot_def for a direct call (its
+# record) or aot_def_fn for its value. Both raise when the definition has not
+# run. (An interrogative such as `how` cannot be assigned, even as a parameter.)
+define nested_ref(name, getter) as:
+    local home is g_nst_home[name]
+    if getter == "aot_def_fn":
+        g_nst_value[name] is 1
+    elif (g_nst_again[name] == 1) and (g_nst_scope[G_EMIT_FN[0]] != null):
+        # Another thread can be running this function while the enclosing one
+        # runs the definition again.
+        g_stmt_tmp_used is 1
+        getter is "aot_def_held"
+    return getter + "(" + (scope_ref of home[0]) + ", " + (str of home[1]) + ", " + (outer_env of []) + ", \"" + (c_escape of g_lift_source[name]) + "\")"
+
+# An observer form asked of a nested function or a captured variable, or ""
+# when `name` is neither. A function's binding has no trajectory, so once its
+# definition has run (nested_ref checks) the answers below are fixed. A
+# captured variable's trajectory belongs to the call that owns it, and a
+# compiled closure holds only the value.
+define closure_observed(form, name, plain) as:
+    if g_nst_home[name] != null:
+        local answer is NESTED_OBSERVED[form]
+        if form == "who":
+            answer is "make_str(\"" + (c_escape of g_lift_source[name]) + "\")"
+        if answer == null:
+            throw of ("AOT: `" + form + "` of nested function '" + (module_fn_name of name) + "' asks how often or when its definition ran, which compiled code does not record.")
+        return "((void)" + (nested_ref of [name, "aot_def"]) + ", " + answer + ")"
+    local source is captured_source of name
+    if source == null:
+        return ""
+    if form == "what":
+        return plain
+    if form == "who":
+        return "((void)" + (g_cur_for_slot[name]) + ", make_str(\"" + (c_escape of source) + "\"))"
+    throw of ("AOT: `" + form + "` of '" + source + "' in '" + (G_CUR_FN[0]) + "': the variable belongs to the enclosing function, and a compiled closure captures its value without its history.")
+
+NESTED_OBSERVED is {"report": "make_str(\"opaque\")", "report_value": "make_str(\"opaque\")", "trajectory": "aot_trajectory(NULL, NULL, 1)", "observe": "aot_observe_of(NULL, NULL, 1)", "predicate": "make_bool(0)", "what": "make_float(0)", "where": "make_float(0)", "why": "make_float(0)", "how": "make_float(1)"}
+QUESTION_WORDS is ["what", "who", "when", "where", "why", "how", "prev"]
+
+# The source name of a captured variable (`@cap<N>_<name>`), else null.
+define captured_source(name) as:
+    if not (starts_with of [name, "@cap"]):
+        return null
+    return source_spelling of [name[((index_of of [name, "_"]) + 1):], G_MODULE_OWNERS[G_EMIT_FN[0]]]
+
+# A captured variable's current value, as a slot the new record takes over.
+# A variable with no value yet is captured as such: reading it later raises.
+define capture_slot(name, nm, bt) as:
+    local checks is G_DBR_EMIT[0]
+    local before is checks[name]
+    local unsure is needs_local_check of name
+    checks[name] is 1
+    local node is ["ident", name]
+    local slot is ""
+    if (g_native_int[name] != 1) and ((is_num_expr of [node, nm, bt]) == 1):
+        slot is "slot_from_f64(" + (emit_num of [node, nm, bt, 0]) + ")"
+    else:
+        slot is "eigs_slot_adopt(" + (emit_val of [node, nm, bt]) + ")"
+    checks[name] is before
+    if unsure == 1:
+        return "(" + (cn of name) + "$b ? " + slot + " : aot_unbound_slot())"
+    return slot
+
+# The C that describes nested function `name` to the runtime (AotNested):
+# [declarations, definitions]. A function some use reads as a value also gets
+# a boxed entry, and the EigenScript forwarder the runtime calls it through.
+define nested_descriptor(name) as:
+    local info is g_funcs[name]
+    local ptypes is info["ptypes"]
+    local defaults is info["defaults"]
+    local count is len of ptypes
+    local shown is c_escape of (module_fn_name of name)
+    local c is cn of name
+    local desc is "__nst_" + c
+    local entry is "NULL"
+    local forwarder is "NULL"
+    local by_value is 0
+    local defs is ""
+    if g_nst_value[name] == 1:
+        by_value is 1
+        local args is ["__cl"]
+        local formals is []
+        local actuals is ["__aot_self"]
+        for k in range of count:
+            local site is shown + " parameter"
+            if count > 1:
+                site is site + " " + (str of k)
+                if ptypes[k] == "tensor":
+                    throw of ("AOT: function '" + (module_fn_name of name) + "' used as a value takes a tensor parameter, which has no boxed calling convention")
+            local arg is "aot_av_ref(__av, __argc, " + (str of k) + ")"
+            local dummy is "NULL"
+            if ptypes[k] == "num":
+                arg is "aot_av_num(__av, __argc, " + (str of k) + ", \"" + site + "\")"
+                dummy is "0"
+            local formal is "p" + (str of k)
+            append of [actuals, formal]
+            if (defaults != null) and (defaults[k] != null):
+                # Omitted: the compiled prologue evaluates the default.
+                arg is "(__argc > " + (str of k) + " ? " + arg + " : " + dummy + ")"
+                formal is formal + " is __aot_apply"
+            append of [args, arg]
+            append of [formals, formal]
+        if (fn_has_defaults of name) == 1:
+            append of [args, "__argc"]
+        entry is "__run_" + c
+        local call is c + "(" + (join of [args, ", "]) + ")"
+        # (#1361 r8) __aot_ln is what AOT_RESTAMP writes back on return, as in
+        # the wrappers of ordinary functions.
+        defs is "static Value* " + entry + "(Value* __cl, const EigsSlot* __av, int __argc) { const int __aot_ln = g_trace_current_line; (void)__av; (void)__argc; "
+        if info["ret"] == "double":
+            defs is defs + "return make_float(" + call + "); }\n"
+        elif info["ret"] == "Value*":
+            defs is defs + "return " + call + "; }\n"
+        else:
+            defs is defs + call + "; return make_null(); }\n"
+        local body is "__aot_apply of [" + (join of [actuals, ", "]) + "]"
+        if starts_with of [name, "__aot_lambda_"]:
+            forwarder is "(" + (join of [formals, ", "]) + ") => " + body
+        else:
+            forwarder is "define " + shown + "(" + (join of [formals, ", "]) + ") as:\n    return " + body + "\n"
+        forwarder is "\"" + (c_escape of forwarder) + "\""
+    local wants is 0
+    if g_nst_wants[name] == 1:
+        wants is 1
+    defs is defs + "static AotNested " + desc + " = {\"" + shown + "\", " + entry + ", " + forwarder + ", " + (str of count) + ", " + (str of (fn_required of name)) + ", " + (str of by_value) + ", " + (str of wants) + ", NULL};\n"
+    return ["static AotNested " + desc + ";\n", defs]
+
+# Lift every nested function in `fn` (a top-level one): append each to
+# out_funcs as an ordinary function and leave a capbind in its place.
+define lift_nested(fn, out_funcs) as:
+    if (nst_first_def of fn[3]) == null:
+        return 0
+    local cx is {"fn": module_fn_name of fn[1], "owner": G_MODULE_OWNERS[fn[1]], "binders": {}, "params": {}, "shared": 0}
+    for p in fn[2]:
+        (cx.params)[p] is 1
+    if (g_observed == 1) or (g_prog_traced == 1):
+        cx.shared is 1
+        nst_binders of [fn[3], cx.binders]
+    return lift_nested_block of [fn[3], [], cx, out_funcs]
+
+define nst_binders(node, out) as:
+    if (nst_is_node of node) == 0:
         return 0
     if node[0] == "func":
-        acc[node[1]] is 1
-    for k in range of (len of node):
-        collect_nested_defs of [node[k], acc]
-    return 0
-
-define loopdef_escape_check(node, fbody, fname) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
         return 0
     if node[0] == "for":
-        local ldefs is {}
-        collect_nested_defs of [node, ldefs]
-        local ldn is keys of ldefs
-        for k in range of (len of ldn):
-            local dn is ldn[k]
-            if (count_ident of [fbody, dn]) > (count_ident of [node, dn]):
-                throw of ("AOT: nested define '" + dn + "' in '" + fname + "' is defined inside a loop body and referenced by name outside that loop. On the pinned VM the definition is loop-scoped (undefined variable '" + dn + "' after the loop), while the lifted C function would answer; refused rather than answering (ouroboros#194).")
-    for k in range of (len of node):
-        loopdef_escape_check of [node[k], fbody, fname]
+        out[node[1]] is 1
+    if node[0] == "try":
+        out[node[2]] is 1
+    for part in nst_parts of node:
+        nst_binders of [part, out]
     return 0
 
-define lift_nested(node, bound, out_funcs) as:
-    return lift_nested_at of [node, bound, out_funcs, []]
-
-# `outer_after` carries the statements that follow this block in EVERY enclosing
-# scope. Without it, "after this definition" meant "after it within the
-# innermost statement list", so putting the nested define inside an `if` hid
-# every later rebind and the stale-capture bug was fully alive:
+# `after` holds the statements outside this block that can run after a
+# definition in it. "After the definition" is a property of the enclosing
+# FUNCTION, not of the block the define sits in:
 #
 #   local x is 100 / if y == 0: define inner(d) as: print of x / x is 7
-#   VM 7   AOT 100   both build, both rc 0
+#   VM 7; a scan of the innermost block alone answers 100
 #
-# "After the definition" is a property of the enclosing FUNCTION, not of the
-# block the define happens to sit in -- but saying that is not the same as
-# achieving it. The first version threaded the suffix correctly and then lost
-# the sibling blocks inside it, because collect_assigns_stmt discarded any
-# element that was not a statement. It was accurate about intent and false
-# about behaviour for a whole round.
-define lift_nested_at(node, bound, out_funcs, outer_after) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    for k in range of (len of node):
-        local st is node[k]
-        local inner is st
-        local wrapped is 0
-        if ((type of st) == "list") and ((len of st) > 0):
-            if st[0] == "_line":
-                inner is st[2]
-                wrapped is 1
-        if ((type of inner) == "list") and ((len of inner) > 0):
-            if inner[0] == "func":
-                local fname is inner[1]
-                local fparams is inner[2]
-                local fbody is inner[3]
-                if g_func_names[fname] == 1:
-                    throw of ("AOT: nested define '" + fname + "' collides with a top-level function")
-                local own is {}
-                for p in range of (len of fparams):
-                    own[(fparams[p])] is 1
-                # ...and `local` DECLARATIONS at the nested body's top level. A
-                # declaration is not outward mutation -- it is the construct
-                # that PREVENTS it -- but the frontend emits `local x is e` as
-                # ["assign","x",e,1], the same tag as an outward write with a
-                # 4th marker element that collect_assigns_stmt discards. So the
-                # outward-mutation guard refused the fix and the bug with one
-                # message:
-                #
-                #   define f(y) as: local x is 100
-                #       define b(d) as: local x is 7 / return d
-                #   VM 101, and HEAD~1 compiled it byte-exact; the guard then
-                #   refused it outright.
-                #
-                # TOP LEVEL, AND IT MUST DOMINATE EVERY USE. Top-level-ness
-                # alone is necessary and NOT sufficient -- the first version of
-                # this exemption checked only that, and a declaration then
-                # retroactively legalised writes that ran BEFORE it:
-                #
-                #   define b(d) as: x is 1 / local x is 2 / return d
-                #   VM 6 (outer x clobbered)   AOT 105 (outer x untouched)
-                #   both build, both rc 0 -- and HEAD~1 had REFUSED it loudly
-                #
-                # and a READ before the declaration was worse: the capture
-                # refusal shares this map, so admitting the name suppressed the
-                # capture and the lifted function read its own not-yet-assigned
-                # C local (VM 100, AOT 0).
-                #
-                # The conditional case is the same principle: a declaration
-                # inside an `if` dominates nothing. Measured --
-                #
-                #   define b(d) as: if d == 1: local x is 7 / x is 5
-                #   b of 1 -> outer x untouched;  b of 0 -> outer x CLOBBERED
-                #
-                # -- so it stays refused, now for a stated reason rather than a
-                # positional coincidence.
-                for lp in range of (len of fbody):
-                    local lst is unwrap of fbody[lp]
-                    if (type of lst) == "list":
-                        if (len of lst) >= 4:
-                            if lst[0] == "assign":
-                                local dname is lst[1]
-                                # every statement BEFORE this one, at any depth
-                                local pre is []
-                                local pq is 0
-                                loop while pq < lp:
-                                    append of [pre, fbody[pq]]
-                                    pq is pq + 1
-                                local pre_assigns is collect_assigns of [pre, {}]
-                                local dominates is 1
-                                if pre_assigns[dname] != null:
-                                    dominates is 0
-                                for pr in range of (len of pre):
-                                    if (uses_ident of [pre[pr], dname]) == 1:
-                                        dominates is 0
-                                # ...and the declaration's OWN INITIALIZER. A
-                                # declaration does not dominate a read inside
-                                # itself: `local x is x + 1` reads the ENCLOSING
-                                # x on the right before binding the inner one.
-                                # Scanning only the preceding statements let it
-                                # through and the capture was suppressed:
-                                #
-                                #   VM 101    AOT 1    both build, both rc 0
-                                #
-                                # emitted as `long eig_x = 0; eig_x = eig_x + 1;`
-                                # -- the enclosing 100 never captured. This was
-                                # the SECOND order bug in this exemption, and
-                                # the first fix for the order bug reintroduced
-                                # it one position over.
-                                if (uses_ident of [(lst[2]), dname]) == 1:
-                                    dominates is 0
-                                if dominates == 1:
-                                    own[dname] is 1
-                local nested_assigns is collect_assigns of [fbody, {}]
-                # Statements AFTER this define in the enclosing body. A capture
-                # is a value SNAPSHOT taken HERE, so a later rebind of a
-                # captured name is invisible to the nested function:
-                #
-                #   local x is 100 / define inner(d) as: print of x / x is 7
-                #   print of (inner of 1)
-                #   VM  7      AOT  100      both build, both rc 0
-                #
-                # The comment above this pass claimed such captures "throw".
-                # They did not -- no such throw was ever written -- and it also
-                # scoped the hazard to NUMERIC captures, which is wrong too: a
-                # string rebind snapshots identically (VM "b", AOT "a"). What
-                # the comment gets right is the other half, that mutation
-                # THROUGH a capture stays live, because the Value is aliased:
-                # `x[0] is 9` matches. Rebinding the NAME is the broken case,
-                # and it is now refused rather than described.
-                local after_stmts is []
-                local ak is k + 1
-                loop while ak < (len of node):
-                    append of [after_stmts, node[ak]]
-                    ak is ak + 1
-                for oa in range of (len of outer_after):
-                    append of [after_stmts, outer_after[oa]]
-                local after_assigns is collect_assigns of [after_stmts, {}]
-                local after_binders is {}
-                collect_for_binders of [after_stmts, after_binders]
-                local caps is []
-                local rmap is {}
-                local bnames is keys of bound
-                for b in range of (len of bnames):
-                    local cand is bnames[b]
-                    if own[cand] != 1:
-                        # OUTWARD MUTATION IS CHECKED FIRST AND WITHOUT THE READ
-                        # GATE. `uses_ident` matches only ["ident", name], but an
-                        # assignment target is a BARE STRING at node[1] -- so a
-                        # nested define that only WRITES an enclosing name looked
-                        # like it did not mention it at all, and the guard could
-                        # not fire on its own headline case:
-                        #
-                        #   local x is 100
-                        #   define b(d) as: x is 7 / return d
-                        #   ... return x
-                        #   VM 7   AOT 100   both build, both rc 0
-                        #
-                        # The write went to a fresh C local in the lifted
-                        # function, because the name never entered rmap either.
-                        # Adding a single READ of x to the same define makes it
-                        # refuse correctly, which is what isolates the gate.
-                        if nested_assigns[cand] != null:
-                            throw of ("AOT: nested define '" + fname + "' assigns enclosing name '" + cand + "' (outward mutation is out of envelope)")
-                    if (own[cand] != 1) and ((uses_ident of [fbody, cand]) == 1):
-                        if (after_assigns[cand] != null) or (after_binders[cand] == 1):
-                            throw of ("AOT: nested define '" + fname + "' captures '" + cand + "', which the enclosing function rebinds after this definition. The capture is a value snapshot taken at the definition, so the nested function would keep reading the old value while the VM reads the new one. Refused rather than answering with a stale value.")
-                        local mangled is "@cap" + (str of (G_LIFT_N[0])) + "_" + cand
-                        G_LIFT_N[0] is G_LIFT_N[0] + 1
-                        append of [caps, [cand, mangled]]
-                        rmap[cand] is mangled
-                # A `for` binder in a NESTED define is loop-scoped by the VM
-                # over EVERY binding kind except the define's own parameter --
-                # measured, one row at a time:
-                #
-                #   binder over the define's `local`      VM loop-scopes (15)
-                #   binder over a plain `is` binding      VM loop-scopes (15)
-                #   binder over a CAPTURED enclosing name VM loop-scopes (108)
-                #   binder over a module GLOBAL           VM loop-scopes; the
-                #                                         AOT clobbered it
-                #   binder over a fresh name, read after  VM dies rc 1; AOT ran
-                #   binder over the define's PARAMETER    persists (parity)
-                #
-                # The first guard here keyed on BINDING KIND ("a dominating
-                # top-level local") and the VM's rule keys on DEPTH -- deleting
-                # the word `local` from the guard's own fixture evaded it, and
-                # four more spellings each diverged silently (worst: VM 108 /
-                # AOT 305 through a capture, and a clobbered global). One check
-                # keyed on the right axis subsumes all of them: any binder
-                # whose name is not a parameter refuses. Same top-level-vs-
-                # nested asymmetry as the rest of EigenScript#1056.
-                local nfb is {}
-                collect_for_binders of [fbody, nfb]
-                local nfk is keys of nfb
-                for nfi in range of (len of nfk):
-                    local nfn is nfk[nfi]
-                    local isparam is 0
-                    for nfp in range of (len of fparams):
-                        if (fparams[nfp]) == nfn:
-                            isparam is 1
-                    if isparam == 0:
-                        throw of ("AOT: nested define '" + fname + "' uses '" + nfn + "' as a for binder. Inside a nested define the VM loop-scopes that binder (for every binding kind except a parameter) while the AOT would reuse one C variable, so the post-loop value diverges. Refused rather than answering with the wrong one (EigenScript#1056).")
-                rename_idents of [fbody, rmap]
-                append of [out_funcs, ["func", fname, fparams, fbody]]
-                g_func_names[fname] is 1
-                g_lifted_names[fname] is 1
-                # capbind materializes a native function Value even when the
-                # source only calls the nested name directly; its identity
-                # selects this definition's capture environment.
-                g_fn_as_value[fname] is 1
-                local cb is ["capbind", fname, caps]
-                if wrapped == 1:
-                    st[2] is cb
-                else:
-                    node[k] is cb
-        # recurse into sub-blocks (if/loop/for/try bodies, nested lists)
-        if ((type of st) == "list") and ((len of st) > 0):
-            if st[0] != "func":
-                # (round 183, #186) the suffix list exists only for a nested
-                # define's rebind scan; a statement with no nested define
-                # anywhere below it needs no suffix and no descent. Without
-                # this every statement AND every sub-node of a 4200-statement
-                # body copied the ~4200-entry suffix: the 8424-line corpus
-                # program spent >1200 s here (call-first shape; the
-                # call-last twin took 124 s because the walk ran on a body
-                # the first-use census had already ordered differently).
-                local _ndc is {}
-                collect_nested_defs of [st, _ndc]
-                if (len of (keys of _ndc)) == 0:
-                    continue
-                local sub_after is []
-                local sk is k + 1
-                loop while sk < (len of node):
-                    append of [sub_after, node[sk]]
-                    sk is sk + 1
-                for oa2 in range of (len of outer_after):
-                    append of [sub_after, outer_after[oa2]]
-                # (round 115, #154) Descending into a LOOP body: textual order
-                # is the wrong model there. A rebind that sits BEFORE the
-                # nested define in the source -- an earlier sibling, the other
-                # branch of the same `if`, an earlier `match` case -- runs
-                # AFTER the definition on the next iteration, and the snapshot
-                # capture is stale exactly as in the forward case the suffix
-                # already refuses:
-                #
-                #   loop while i < 2: if i == z: x is 7
-                #                     else: define inner(d) as: return x + d
-                #   VM 8   AOT 101   both build, both rc 0
-                #
-                # So the suffix handed to a loop's body carries the WHOLE body
-                # (both directions), not just the forward siblings. The BODY,
-                # not the loop node: the loop's own `for` binder is bound
-                # before each iteration's define runs and both sides read the
-                # current value, so it must not count as a rebind. The model,
-                # stated once: "can this rebind execute after the definition"
-                # is, for structured control flow, "textually after it, or
-                # anywhere inside an enclosing loop body". Straight-line
-                # `if`/`else` needs no widening -- only one branch runs.
-                local stu is unwrap of st
-                if ((type of stu) == "list") and ((len of stu) > 0):
-                    if stu[0] == "loop":
-                        append of [sub_after, stu[2]]
-                    if stu[0] == "for":
-                        append of [sub_after, stu[3]]
-                    # (round 122, #195) Straight-line `if`/`match`: only ONE
-                    # arm runs, so a rebind in a SIBLING arm cannot execute
-                    # after a define in this arm. The generic descent below
-                    # walks the if node as a list, and the else body is a
-                    # later ELEMENT of that list -- it entered the suffix as
-                    # if it were a following statement, and the refusal named
-                    # a rebind that cannot happen (VM 101, refused with a false
-                    # reason). Descend into each arm with the suffix of the
-                    # `if` STATEMENT (its following siblings + outer), not of
-                    # the arm's position inside the node. Inside a loop body
-                    # the loop's own widening above already carries every arm.
-                    if stu[0] == "if":
-                        lift_nested_at of [stu[2], bound, out_funcs, sub_after]
-                        if (type of stu[3]) == "list":
-                            lift_nested_at of [stu[3], bound, out_funcs, sub_after]
-                        continue
-                    if stu[0] == "match":
-                        local mcs is stu[2]
-                        for mci in range of (len of mcs):
-                            lift_nested_at of [(mcs[mci])[1], bound, out_funcs, sub_after]
-                        continue
-                lift_nested_at of [st, bound, out_funcs, sub_after]
+# In structured control flow a statement can run after a definition when it
+# follows it, or when it is anywhere in a loop body around it: an earlier
+# sibling, the other arm of an `if` and an earlier `match` case all run on
+# the next pass (round 115, #154). A `for` binder is set before each pass, so
+# the loop's BODY is added, not the loop. Only one arm of an `if` or `match`
+# runs, so outside a loop its siblings do not count (round 122, #195).
+define lift_nested_block(stmts, after, cx, out_funcs) as:
+    for k in range of (len of stmts):
+        # (round 183, #186) copy the suffix only for a statement that has a
+        # nested define in it: per statement it is quadratic in the body.
+        if (nst_first_def of stmts[k]) == null:
+            continue
+        local later is []
+        local j is k + 1
+        loop while j < (len of stmts):
+            append of [later, stmts[j]]
+            j is j + 1
+        for block in after:
+            append of [later, block]
+        local st is unwrap of stmts[k]
+        local t is st[0]
+        if t == "func":
+            local bind is lift_nested_fn of [st, later, cx, out_funcs]
+            if (stmts[k])[0] == "_line":
+                (stmts[k])[2] is bind
+            else:
+                stmts[k] is bind
+        elif t == "if":
+            lift_nested_block of [st[2], later, cx, out_funcs]
+            lift_nested_block of [st[3], later, cx, out_funcs]
+        elif t == "match":
+            for arm in st[2]:
+                lift_nested_block of [arm[1], later, cx, out_funcs]
+        elif t == "loop":
+            append of [later, st[2]]
+            lift_nested_block of [st[2], later, cx, out_funcs]
+        elif t == "for":
+            append of [later, st[3]]
+            lift_nested_block of [st[3], later, cx, out_funcs]
+        elif t == "unobserved":
+            lift_nested_block of [st[1], later, cx, out_funcs]
+        elif t == "try":
+            lift_nested_block of [st[3], later, cx, out_funcs]
+            append of [later, st[3]]
+            lift_nested_block of [st[1], later, cx, out_funcs]
     return 0
+
+# A capture is a value SNAPSHOT taken at the definition. Mutation THROUGH it
+# stays live, because the Value is aliased (`x[0] is 9`). Rebinding the NAME
+# afterwards does not reach it, whatever the type:
+#
+#   local x is 100 / define inner(d) as: print of x / x is 7
+#   print of (inner of 1)      VM 7, a snapshot 100
+#
+# so that is refused, and so is a nested function that assigns the name. The
+# assignment check does not ask whether the body also reads it: a define that
+# only writes an enclosing name still changes it (VM 7, AOT 100).
+define lift_nested_fn(node, later, cx, out_funcs) as:
+    local fname is node[1]
+    local shown is g_lift_source[fname]
+    local params is node[2]
+    local body is node[3]
+    local defaults is null
+    if (len of node) > 4:
+        defaults is node[4]
+    local sees is g_nst_sees[fname]
+    local own is nst_own_locals of body
+    local isparam is {}
+    for p in params:
+        own[p] is 1
+        isparam[p] is 1
+    for name in keys of (collect_assigns of [body, {}]):
+        if (own[name] != 1) and ((type of sees[name]) == "num"):
+            throw of ("AOT: nested define '" + shown + "' assigns enclosing name '" + (source_spelling of [name, cx.owner]) + "' (outward mutation is out of envelope)")
+    # A `for` binder in a NESTED define is loop-scoped by the VM over EVERY
+    # binding kind except the define's own parameter -- measured, one row at
+    # a time:
+    #
+    #   binder over the define's `local`      VM loop-scopes (15)
+    #   binder over a plain `is` binding      VM loop-scopes (15)
+    #   binder over a CAPTURED enclosing name VM loop-scopes (108)
+    #   binder over a module GLOBAL           VM loop-scopes; the
+    #                                         AOT clobbered it
+    #   binder over a fresh name, read after  VM dies rc 1; AOT ran
+    #   binder over the define's PARAMETER    persists (parity)
+    #
+    # so any binder whose name is not a parameter refuses.
+    local nfb is {}
+    collect_for_binders of [body, nfb]
+    for name in keys of nfb:
+        if isparam[name] != 1:
+            throw of ("AOT: nested define '" + shown + "' uses '" + (source_spelling of [name, cx.owner]) + "' as a for binder. Inside a nested define the VM loop-scopes that binder (for every binding kind except a parameter) while the AOT would reuse one C variable, so the post-loop value diverges. Refused rather than answering with the wrong one (EigenScript#1056).")
+    # The defaults run in the callee, before the body and its locals.
+    local in_body is {}
+    local in_defaults is {}
+    nst_free_reads of [body, own, in_body]
+    nst_free_reads of [defaults, isparam, in_defaults]
+    local wanted is {}
+    for name in keys of in_body:
+        if (type of sees[name]) == "num":
+            wanted[name] is 1
+    for name in keys of in_defaults:
+        if sees[name] == 1:
+            wanted[name] is 1
+        elif sees[name] == 3:
+            throw of ("AOT: a parameter default of nested define '" + shown + "' reads the loop variable '" + (source_spelling of [name, cx.owner]) + "'. Whether the VM lets a default see it depends on what the rest of its source file mentions, so this is refused.")
+    local seen is copy_map of in_body
+    for name in keys of in_defaults:
+        seen[name] is 1
+    for name in keys of seen:
+        if sees[name] == 4:
+            local spelled is source_spelling of [name, cx.owner]
+            throw of ("AOT: nested define '" + shown + "' reads '" + spelled + "', which '" + cx.fn + "' assigns without `local`. Whether that writes the module's variable or makes one of the function's own depends on whether the module has bound it by then, which is not known at build time, so this is refused. Bind '" + spelled + "' at module level before anything calls '" + cx.fn + "', or use another name in '" + cx.fn + "'.")
+        if (wanted[name] != 1) and ((cx.binders)[name] == 1):
+            throw of ("AOT: nested define '" + shown + "' reads '" + (source_spelling of [name, cx.owner]) + "', which '" + cx.fn + "' also uses as a loop or catch variable, in an observed or traced program. That variable is kept in the shared environment there, so the read could find it instead; refused.")
+    local rebound is collect_assigns of [later, {}]
+    local binders is {}
+    collect_for_binders of [later, binders]
+    local caps is []
+    local body_map is {}
+    local default_map is {}
+    for name in keys of wanted:
+        # A later `for` over a captured name has a variable of its own, except
+        # that a parameter's loop uses the parameter's storage; an observed
+        # or traced program keeps every loop variable in one environment.
+        local clobbers is binders[name] == 1
+        if clobbers and ((cx.params)[name] != 1) and (cx.shared == 0):
+            clobbers is 0
+        if (rebound[name] != null) or clobbers:
+            throw of ("AOT: nested define '" + shown + "' captures '" + (source_spelling of [name, cx.owner]) + "', which the enclosing function rebinds after this definition. The capture is a value snapshot taken at the definition, so the nested function would keep reading the old value while the VM reads the new one. Refused rather than answering with a stale value.")
+        local mangled is "@cap" + (str of (G_LIFT_N[0])) + "_" + name
+        G_LIFT_N[0] is G_LIFT_N[0] + 1
+        append of [caps, [["ident", name], mangled]]
+        if own[name] != 1:
+            body_map[name] is mangled
+        if (isparam[name] != 1) and (sees[name] == 1):
+            default_map[name] is mangled
+    rename_captures of [body, body_map]
+    rename_captures of [defaults, default_map]
+    append of [out_funcs, ["func", fname, params, body, defaults]]
+    g_func_names[fname] is 1
+    g_nst_caps[fname] is caps
+    return ["capbind", fname, caps]
 
 # (round 154) call-graph walk for the depth bracket. Per function body:
 # `direct` = compiled functions called by name; `opaque` = any other call
@@ -11535,7 +12078,8 @@ SH_TBL_CAP is 1024
 
 define sh_fn_ok(name) as:
     local fi is g_funcs[name]
-    if fi == null:
+    if (fi == null) or (g_lifted_names[name] == 1):
+        # a bare C pointer cannot carry a nested function's captures
         return 0
     if (fi["ret"]) != "double":
         return 0
@@ -12754,17 +13298,29 @@ define emit_program(ast) as:
     # #278: anonymous functions are values. Lift them before names and
     # parameter classes are seeded so every later pass sees an ordinary
     # function value. Module captures remain live through the module env.
+    nst_reset of []
+    local _nst_tops is {}
+    for k in range of (len of funcs):
+        _nst_tops[(funcs[k])[1]] is 1
+    G_BOUND_AT is {}
+    for k in range of (len of stmts):
+        local _nst_sure is {}
+        always_binds of [[stmts[k]], _nst_sure]
+        for name in keys of _nst_sure:
+            if G_BOUND_AT[name] == null:
+                G_BOUND_AT[name] is k
+    for k in range of (len of funcs):
+        nst_prepare of [funcs[k], _nst_tops]
     G_LAMBDA_N[0] is 0
     G_CAPTURE_LOOP_SEQ[0] is 0
     G_CAPTURE_LOOP_USED is {}
-    G_LOOP_LAMBDA_NAMES is {}
     G_LAMBDA_RESERVED is {}
     reserve_lambda_names of stmts
     for k in range of (len of rest):
         lift_lambdas of [rest[k], {".#module": 1}, funcs]
     local _lf_initial is len of funcs
     for k in range of _lf_initial:
-        local _lfbound is {}
+        local _lfbound is {".#fns": [funcs[k]]}
         for p in range of (len of (funcs[k])[2]):
             _lfbound[((funcs[k])[2])[p]] is 1
         local _lfa is collect_assigns of [(funcs[k])[3], {}]
@@ -12777,7 +13333,6 @@ define emit_program(ast) as:
     # regardless of definition order. (Names only: seeding full g_funcs entries
     # with empty ptypes would break find_buf_param_use on recursive calls.)
     g_func_names is {}
-    g_lifted_names is {}
     for k in range of (len of funcs):
         g_func_names[(funcs[k])[1]] is 1
     # (#233 tier 1a) One whole-program scan, over EVERY function body and
@@ -12790,54 +13345,7 @@ define emit_program(ast) as:
     # (#86) lift nested defines into ordinary top-level fns BEFORE the
     # ptypes build (the loop below re-reads len(funcs) after appends).
     for k in range of (len of funcs):
-        local lf is funcs[k]
-        local lbound is {}
-        for p in range of (len of lf[2]):
-            lbound[((lf[2])[p])] is 1
-        local lassigns is collect_assigns of [lf[3], {}]
-        local lan is keys of lassigns
-        for j in range of (len of lan):
-            lbound[(lan[j])] is 1
-        # (round 123, #194) `for` binders are enclosing-function bindings
-        # too. Left out of the bound-set, a nested define reading the
-        # binder was not a capture at all: the lifted body read `x` from
-        # the env by name and died "undefined variable" where the VM
-        # prints 36. As a capture the capbind runs at the definition
-        # site -- inside the body, every iteration -- so the snapshot is
-        # the current binder, which is what the VM's closure reads at a
-        # call in the same iteration (11+12+13) and, escaping through a
-        # value, after the loop (measured: the closure reads the last
-        # binder, 3, and `g of 100` is 103). The loop's own binder is
-        # excluded from the rebind suffix by the round-115 widening.
-        local lfb is {}
-        collect_for_binders_nofunc of [lf[3], lfb]
-        local lfbn is keys of lfb
-        for j in range of (len of lfbn):
-            lbound[(lfbn[j])] is 1
-        loopdef_escape_check of [lf[3], lf[3], lf[1]]
-        # (round 131, #165) two enclosers each defining a private helper
-        # of the same name: the second lift collided with the FIRST's
-        # already-lifted sibling in g_func_names and refused "collides
-        # with a top-level function" -- no such top-level exists. A
-        # nested name that is already a LIFTED name is renamed per
-        # encloser before the lift (the define node and every ident
-        # reference in this function, its own recursion included). A
-        # collision with a REAL top-level function keeps the refusal:
-        # references before the define resolve to the top-level one on
-        # the VM, which a rename would silently redirect.
-        local lndefs is {}
-        collect_nested_defs of [lf[3], lndefs]
-        local lndn is keys of lndefs
-        for j in range of (len of lndn):
-            local ldn is lndn[j]
-            if g_lifted_names[ldn] == 1:
-                local lmangled is ldn + "__in_" + (lf[1])
-                local lrm is {}
-                lrm[ldn] is lmangled
-                rename_idents of [lf[3], lrm]
-                rename_func_defs of [lf[3], ldn, lmangled]
-                g_lift_source[lmangled] is ldn
-        lift_nested of [lf[3], lbound, funcs]
+        lift_nested of [funcs[k], funcs]
     # (round 60) Lifted functions have no first-use identity: the order
     # tables were built over top-level stmts BEFORE lifting, so a lifted
     # function's null g_first_use read as "unreachable dead code, accept"
@@ -13387,7 +13895,7 @@ define emit_program(ast) as:
             # (the common shape: DMG binds its state before its main loop)
             # earns nothing, so no hot read gains a check. NUMERIC names
             # only: the bit's decl and store sites live on the numeric
-            # path, and a boxed name granted a bit left `eig_cpu_b`
+            # path, and a boxed name granted a bit left `eig_cpu$b`
             # undeclared at a read site (DMG's `cpu`/`mem`, bound after
             # the functions that read them are first usable -- the gate
             # caught it). A boxed read before its bind stays the silent
@@ -13413,12 +13921,7 @@ define emit_program(ast) as:
         local _rsv is ""
         if ((g_funcs[(funcs[k])[1]])["ret"]) == "void":
             _rsv is "_V"
-        local _rsa is "(__VA_ARGS__)"
-        if g_lifted_names[(funcs[k])[1]] == 1:
-            # The nested function named here is the one the caller's scope
-            # defined, not the one defined last anywhere (#424).
-            _rsa is "(" + (lex_closure of (funcs[k])[1]) + ", ##__VA_ARGS__)"
-        fc is fc + (g_fsigs[(funcs[k])[1]]) + ";\n#define " + _rsn + "(...) AOT_RESTAMP" + _rsv + "(" + _rsn + _rsa + ")\n"
+        fc is fc + (g_fsigs[(funcs[k])[1]]) + ";\n#define " + _rsn + "(...) AOT_RESTAMP" + _rsv + "(" + _rsn + "(__VA_ARGS__))\n"
     fc is fc + fdefs
     g_scalbound is infer_scalar_bounds of [rest, nm]
     g_bufbound is infer_buffer_bounds of [rest, bt]
@@ -13581,6 +14084,7 @@ define emit_program(ast) as:
     # name (that stale label sent an earlier debugging session chasing
     # `lbd_activity_key` for a failure that was in main).
     G_CUR_FN[0] is "<module>"
+    G_EMIT_FN[0] is null
     g_cur_params is {}
     g_cur_ordinals is {}
     # restore the MODULE body's own interrogated set (each emit_function call
@@ -13620,6 +14124,7 @@ define emit_program(ast) as:
     # etc.): Value* -> Value*, arg borrowed per the builtin convention.
     local wraps is ""
     local wprotos is ""
+    local fnv_boot is ""
     local wnames is keys of g_fn_as_value
     for i in range of (len of wnames):
         local wn is wnames[i]
@@ -13631,8 +14136,10 @@ define emit_program(ast) as:
         # both sides. That is branch-deciding: `if handler == some_fn:` over
         # a dispatch table takes the other arm in the native binary. The VM
         # holds one Value in its env for the process's life; this mirrors
-        # that lifetime.
+        # that lifetime. Made at boot: a worker thread can be the first to
+        # read it, and make_native_fn's name table has no lock.
         wprotos is wprotos + "static Value* __fnv_" + (cn of wn) + " = NULL;\n"
+        fnv_boot is fnv_boot + "    __fnv_" + (cn of wn) + " = make_native_fn(__wrap_" + (cn of wn) + ", \"" + (c_escape of (module_fn_name of wn)) + "\");\n"
         local wpt is wi["ptypes"]
         if (len of wpt) != 1:
             # MULTI-PARAMETER value wrappers (#140). The builtin calling
@@ -13673,7 +14180,7 @@ define emit_program(ast) as:
             # calls this callback and then raises on its own (sort_by's "key
             # function must return a number") would name the callback's last
             # line (t370 rows cbsort*, r7 removed it and they went red).
-            local wcallm is wrap_call of [wn, wmulti, wi["ret"]]
+            local wcallm is (cn of wn) + "(" + wmulti + ")"
             wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
             # (#1665 arm D) aot_arg_at boxes a numeric element into the
             # temporary pool (a list slot has no Value to lend), so the call
@@ -13681,7 +14188,7 @@ define emit_program(ast) as:
             # what it keeps with its own reference.
             local wpre is "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; int __wtm = aot_tmp_mark(); "
             # Reject before any typed parameter is unboxed, even if unused.
-            wpre is wpre + "int __supplied = aot_argc(__a, " + wpc + "); if (__supplied < " + wreq + ") aot_raise_arity(__supplied, " + wreq + ", " + wpc + "); "
+            wpre is wpre + "int __supplied = aot_argc(__a, " + wpc + "); aot_check_arity(__supplied, " + wreq + ", " + wpc + "); "
             if (wi["ret"]) == "double":
                 wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_float(__wr); }\n"
             elif (wi["ret"]) == "Value*":
@@ -13703,7 +14210,7 @@ define emit_program(ast) as:
             if (wpt[0]) == "num":
                 wd1 is "0"
             warg is "(aot_argc(__a, 1) > 0 ? " + warg + " : " + wd1 + "), aot_argc(__a, 1)"
-        local wcall is wrap_call of [wn, warg, wi["ret"]]
+        local wcall is (cn of wn) + "(" + warg + ")"
         wprotos is wprotos + "static Value* __wrap_" + (cn of wn) + "(Value* __a);\n"
         if (wi["ret"]) == "double":
             wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; return make_float(" + wcall + "); }\n"
@@ -13711,7 +14218,20 @@ define emit_program(ast) as:
             wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; return " + wcall + "; }\n"
         else:
             wraps is wraps + "AOT_CALLBACK(__wrap_" + (cn of wn) + ") { const int __aot_ln = g_trace_current_line; " + wcall + "; return make_null(); }\n"
-    local hdr is "#include \"aot_rt.h\"\n\nstatic Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(); (void)__eigs_g;\n    aot_args(argc, argv);\n    aot_no_loop_rebinds(__eigs_g);\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
+    # (#424) nested functions: their descriptors, and the table that has the
+    # runtime prepare the ones used as values.
+    local nested_boot is ""
+    local nested_tab is ""
+    for k in range of (len of funcs):
+        if g_nst_scope[(funcs[k])[1]] != null:
+            local nested is nested_descriptor of (funcs[k])[1]
+            wprotos is wprotos + nested[0]
+            wraps is wraps + nested[1]
+            nested_tab is nested_tab + "&__nst_" + (cn of (funcs[k])[1]) + ", "
+    if nested_tab != "":
+        wraps is wraps + "static AotNested *const __nested[] = {" + nested_tab + "NULL};\n"
+        nested_boot is "    aot_nested_boot(__nested);\n"
+    local hdr is "#include \"aot_rt.h\"\n\nstatic Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(); (void)__eigs_g;\n" + fnv_boot + nested_boot + "    aot_args(argc, argv);\n    aot_no_loop_rebinds(__eigs_g);\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
     local ftr is "    aot_shutdown(__eigs_g);\n    return 0;\n}\n"
     return hdr + body + ftr
 
@@ -13959,7 +14479,7 @@ define nested_bind_lines() as:
     for i in range of (len of nk):
         local fname is nk[i]
         local c is cn of fname
-        o is o + "    aot_set(__eigs_g, \"" + (c_escape of fname) + "\", ({ if (!__fnv_" + c + ") __fnv_" + c + " = make_native_fn(__wrap_" + c + ", \"" + (c_escape of fname) + "\"); val_incref(__fnv_" + c + "); __fnv_" + c + "; }));   /* #127: callable from a nested load_file */\n"
+        o is o + "    aot_set(__eigs_g, \"" + (c_escape of fname) + "\", (val_incref(__fnv_" + c + "), __fnv_" + c + "));   /* #127: callable from a nested load_file */\n"
     return o
 
 # (round 188, #203) a call site of a VM builtin that runs a chunk stamps the
@@ -14687,6 +15207,13 @@ define rename_ast(node, ren, shadow) as:
             ne is (G_MODPFX[0]) + "bnd__" + node[2]
             sh5[node[2]] is ne
         return ["try", (rename_ast of [node[1], ren, shadow]), ne, (rename_ast of [node[3], ren, sh5])]
+    if h == "lambda":
+        local inside is copy_map of shadow
+        local params is []
+        for p in node[1]:
+            inside[p] is (G_MODPFX[0]) + "bnd__" + p
+            append of [params, inside[p]]
+        return ["lambda", params, (rename_ast of [node[2], ren, inside])]
     if h == "listcomp":
         # ["listcomp", expr, var, iter, filter] — the variable binds the
         # element expression and the filter, not the iterable.
@@ -14741,6 +15268,9 @@ define specialize_module_builtin_calls(ast) as:
 define callee_env(callee) as:
     if ((len of callee) == 3) and (callee[2] == "sealed"):
         return "g_builtin_env"
+    if g_boxshadow[callee[1]] == 1:
+        # Until its `local` has run, the name still means the module's.
+        return "(aot_env_bound(__eigs_l, \"" + callee[1] + "\") ? __eigs_l : __eigs_g)"
     return envc of callee[1]
 
 # Prefix of the module currently being renamed, read by the binder arms above.

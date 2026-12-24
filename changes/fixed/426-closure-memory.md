@@ -1,0 +1,1 @@
+- Compiled programs free a closure and its captures when nothing uses them any more. Every run of a nested `define` used to keep them, about 1.2 KB, until the program ended (#426).

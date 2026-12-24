@@ -1,0 +1,182 @@
+# ouroboros#424: one definition makes one closure per scope. A scope is one
+# call of the enclosing function, one iteration of a `for` that has its own
+# variables, or one run of a `catch` body.
+# A `for` iteration: each kept function recurses into its own copy.
+define per_iteration(n) as:
+    local out is []
+    for i in range of n:
+        define g(k) as:
+            if k == 0:
+                return i
+            return g of (k - 1)
+        append of [out, g]
+    return out
+for h in per_iteration of 3:
+    print of (h of 1)
+# Siblings of one iteration find each other after the loop has ended.
+define siblings(n) as:
+    local fs is []
+    for i in [1, 2, 3]:
+        define a(x) as:
+            return x + i
+        define b(x) as:
+            return (a of x) * 10
+        append of [fs, b]
+    return [g of n for g in fs]
+print of (siblings of 7)
+# A `loop while` body is not a scope of its own: the name is defined again.
+define while_body(n) as:
+    local fs is []
+    local k is 0
+    loop while k < 3:
+        if k > 0:
+            print of (a of k)
+        define a(x) as:
+            return x + n
+        define b(x) as:
+            return (a of x) * 10
+        append of [fs, b]
+        k is k + 1
+    print of (a of 9)
+    return [g of 1 for g in fs]
+print of (while_body of 7)
+# A `catch` body, with the caught value captured.
+define in_catch(n) as:
+    local out is []
+    for i in range of n:
+        try:
+            throw of f"boom {i}"
+        catch e:
+            define g(a) as:
+                if a == "":
+                    return e
+                return (g of "") + a
+            append of [out, g]
+    return out
+for h in in_catch of 2:
+    print of (h of "!")
+# A definition in a `try` body belongs to the function around it.
+define in_try(n) as:
+    for i in [1, 2]:
+        try:
+            define h(x) as:
+                return x + i
+            throw of "z"
+        catch e:
+            print of [e, h of 10]
+    return n
+in_try of 0
+# Branches, and a `match` arm that does not run.
+define arms(n) as:
+    match n:
+        case 7:
+            define h(x) as:
+                return x + 1
+        case _:
+            print of "other"
+    return h of n
+print of (arms of 7)
+try:
+    print of (arms of 8)
+catch e:
+    print of e.message
+# Loops one inside the other, both captured.
+define grid(n) as:
+    local out is []
+    for r in range of n:
+        for c in range of n:
+            define cell(k) as:
+                return [r, c, k]
+            append of [out, cell]
+        define row(k) as:
+            return r * 100 + k
+        append of [out, row]
+    return [f of 5 for f in out]
+print of (grid of 2)
+# Loops that reuse a captured name have variables of their own.
+define reuse(n) as:
+    local total is n * 10
+    define show(x) as:
+        return [total, x]
+    local out is []
+    for total in ["a", "b"]:
+        define g(x) as:
+            return total + x
+        append of [out, g]
+        print of [total, show of 0]
+    for total in [30, 40]:
+        define g(x) as:
+            return total + x
+        append of [out, g]
+    for total in [1, 2]:
+        print of [total, show of 1]
+    return [(out[0]) of "!", (out[1]) of "!", (out[2]) of 1, (out[3]) of 1, show of 2, total]
+print of (reuse of 4)
+define caught_twice(n) as:
+    local out is []
+    for i in range of n:
+        try:
+            throw of f"a{i}"
+        catch e:
+            define g(x) as:
+                return e + x
+            append of [out, g]
+    try:
+        throw of "b"
+    catch e:
+        append of [out, e]
+    return [(out[0]) of "!", (out[1]) of "!", out[2]]
+print of (caught_twice of 2)
+# Early exits leave the scope behind.
+define exits(n) as:
+    for i in range of 10:
+        define g(x) as:
+            return x * 100 + i
+        if i < 2:
+            continue
+        if i == n:
+            break
+        if i == 4:
+            return g of 4
+        print of (g of i)
+    return -1
+print of [exits of 3, exits of 9]
+# The enclosing function calls itself, between a definition and its use.
+define depth(n) as:
+    define mine(x) as:
+        return [n, x]
+    local below is null
+    if n > 0:
+        below is depth of (n - 1)
+    return [mine of 0, below]
+print of (depth of 3)
+# Mutual recursion, before and after the functions have escaped.
+define parity(n) as:
+    define even(x) as:
+        if x == 0:
+            return n
+        return odd of (x - 1)
+    define odd(x) as:
+        if x == 0:
+            return 0 - n
+        return even of (x - 1)
+    print of [even of 10, odd of 10]
+    return [even, odd]
+p is parity of 1
+q is parity of 2
+print of [(p[0]) of 7, (q[0]) of 8, (p[1]) of 7, (q[1]) of 8]
+# A captured container is shared, not copied.
+define counter(start) as:
+    local box is [start]
+    define bump(by) as:
+        box[0] is box[0] + by
+        return box[0]
+    define show() as:
+        return box
+    return [bump, show]
+c1 is counter of 0
+c2 is counter of 100
+(c1[0]) of 5
+(c2[0]) of 5
+(c1[0]) of 1
+print of [(c1[1]) of [], (c2[1]) of []]

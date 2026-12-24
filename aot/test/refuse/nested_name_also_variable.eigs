@@ -1,0 +1,9 @@
+# EXPECT: is both a nested function and a variable
+# ouroboros#424: one binding that holds a function first and a number later.
+define f(n) as:
+    define g(x) as:
+        return x + 1
+    local a is g of n
+    g is 5
+    return a + g
+print of (f of 7)

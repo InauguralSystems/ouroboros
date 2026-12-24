@@ -1,0 +1,6 @@
+# EXPECT: lambda capturing enclosing function binding 'n'
+# ouroboros#424: a lambda in an imported file keeps its own parameters, and
+# one that captures the enclosing function's is refused by its source name.
+import _nested_capture
+f is _nested_capture.adder of 3
+print of (f of 1)

@@ -1,0 +1,31 @@
+# VM behaviour that is reported as a bug and matched meanwhile. When a new pin
+# changes it, this program fails: then change nst_for_scope (EigenScript#3304)
+# or nst_closure_names (EigenScript#3306) in compile.eigs to follow.
+#
+# #3304: `h` is still there after the loop because its body mentions no name
+# from outside. With one, the loop would have had a scope of its own.
+define outlives(n) as:
+    for i in [1, 2]:
+        define h(x) as:
+            return x * 100
+    return h of n
+print of (outlives of 7)
+# #3306: a parameter default sees a `local` of the enclosing function only if
+# the body of some function in it mentions that name too.
+define hidden(n) as:
+    local base is 10
+    define g(a, b is base) as:
+        return a + b
+    return g of n
+define seen(n) as:
+    local base is 10
+    define g(a, b is base) as:
+        return a + b
+    define other(z) as:
+        return base
+    return g of n
+try:
+    print of (hidden of 1)
+catch e:
+    print of e.message
+print of (seen of 1)

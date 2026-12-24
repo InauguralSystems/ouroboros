@@ -1,0 +1,9 @@
+# ouroboros#424: an uncaught error in a nested function called by a builtin
+# names the line inside that function.
+define make(n) as:
+    define key(a) as:
+        return a[n]
+    return key
+k is make of 1
+print of (sort_by of [[[5, 2], [6, 1]], k])
+print of (sort_by of [[3, 1, 2], k])

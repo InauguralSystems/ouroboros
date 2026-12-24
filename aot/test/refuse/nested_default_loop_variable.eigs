@@ -1,0 +1,13 @@
+# EXPECT: reads the loop variable
+# ouroboros#424: the loop variable has the name of a module variable. Whether
+# the default sees the loop's or the module's depends on what else the loop
+# body mentions (VM [[1, 0], [1, 1]]).
+i is "module"
+define f(n) as:
+    local out is []
+    for i in range of 2:
+        define g(a, b is i) as:
+            return [a, b]
+        append of [out, g of 1]
+    return out
+print of (f of 4)

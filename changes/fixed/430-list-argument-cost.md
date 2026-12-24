@@ -1,0 +1,1 @@
+- Calling a function with a list takes the same time however long the list is. After the call, compiled programs compared the result with every element, so a loop over `len of xs` was quadratic (#430).
