@@ -1,7 +1,7 @@
 # An error that leaves a `for` and is caught in the same function: a variable
 # that had a value before the loop has it again. Compiled code left the loop's
-# value there. For a parameter, and for the variable of a loop or `catch`
-# around without a scope of its own, the VM does leave it.
+# value there. The VM does leave it for a parameter, and for the variable of a
+# loop around this one without a scope of its own (more in t991).
 x is "module"
 define number(z) as:
     local v is 5

@@ -325,9 +325,8 @@ define reads_module(n) as:
         return [g of 0, h of 1, e]
 print of (reads_module of 4)
 
-# Loops over the same name. In a top-level function whose loop body holds no
-# function and uses the variable, the VM reads the caught value instead
-# (EigenScript#3305): refuse/loop_over_caught.eigs.
+# Loops over the same name whose body doesn't use it, or has a scope of its own.
+# In the others the VM reads the caught value (EigenScript#3305): t990.
 define loops(n) as:
     local seen is []
     for pass in [1, 2]:

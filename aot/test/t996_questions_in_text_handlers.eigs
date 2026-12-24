@@ -1,0 +1,61 @@
+# Observer and history questions in a `catch` body in which `eval` text runs.
+# The text can declare a caught name again; a loop's variable is the loop's.
+define loop_inside(n) as:
+    local out is []
+    try:
+        throw of n
+    catch e:
+        eval of "local note is e + 1"
+        for v in [1, 2, 3]:
+            v is v + 1
+            append of [out, [v, what is v, note, report of v]]
+        append of [out, e]
+    return out
+print of (loop_inside of 3)
+
+define loop_outside(n) as:
+    local out is []
+    for v in [1, 2]:
+        v is v * 10
+        try:
+            throw of n + v
+        catch e:
+            eval of "local note is e + 1"
+            for w in [5, 6]:
+                w is w + v
+                append of [out, [w, when is w, when is v, note]]
+            append of [out, [v, what is v, note, e]]
+        append of [out, [v, prev of v, report of v]]
+    return out
+print of (loop_outside of 3)
+
+define declared_again(n) as:
+    local out is []
+    try:
+        throw of n
+    catch e:
+        eval of "local note is e + 1"
+        try:
+            throw of n * 2
+        catch q:
+            for v in [1, 2]:
+                v is v + q
+                append of [out, [v, prev of v, when is v, e, q, note]]
+            eval of "local e is 70"
+            append of [out, [e, what is e, note]]
+        append of [out, [e, prev of e]]
+    return out
+print of (declared_again of 3)
+
+try:
+    throw of 5
+catch e:
+    eval of "local note is e + 1"
+    for v in [1, 2]:
+        print of [v, note, e, what is e, when is e]
+    try:
+        throw of 6
+    catch q:
+        eval of "local e is q * 10"
+        print of [e, what is e, q, note]
+    print of e

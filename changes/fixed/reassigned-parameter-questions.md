@@ -1,1 +1,2 @@
 - `how is x`, `where is x` and `why is x` answer for parameter `x` after the function has assigned it. They always gave 1, 0 and 0.
+- `report of x`, `converged of x` and the like answer for the parameter `x` when a function has that name too. They answered for the function.

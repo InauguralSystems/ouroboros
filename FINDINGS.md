@@ -2884,11 +2884,15 @@ depends on what that function's body happens to mention (EigenScript#3304), and
 so does what a default sees (EigenScript#3306). Both are matched;
 `t925_nested_vm_canary` fails when a pin changes either. In a loop over one of
 the function's own parameters, a closure in the body makes the variable mean the
-parameter (EigenScript#3311); that is refused. An assignment to a loop's
-variable from a loop or `catch` inside that loop is lost at the end of the inner
-scope, when the inner one has a scope (EigenScript#3317). Compiled code gives
-that scope a variable of its own, set from the outer one on every pass
-(`inner_variables`, `t981`). A refusal that rests on a VM bug lists the VM's
+parameter (EigenScript#3311), and in a loop without a scope of its own over the
+variable of the `catch` around it the name means the caught value
+(EigenScript#3305). Only closures in the body see the loop's element. Compiled
+code gives such a loop a variable of its own, which those closures use
+(`check_loop_names`, `t990`). An assignment to a loop's variable from a loop or
+`catch` inside that loop is lost at the end of the inner scope, when the inner
+one has a scope (EigenScript#3317). Compiled code gives that scope a variable of
+its own, set from the outer one on every pass (`inner_variables`, `t981`). A
+refusal that rests on a VM bug lists the VM's
 output in `# VM:` lines, which the refusal tier compares, so a pin that fixes
 the bug fails there.
 
@@ -2907,7 +2911,8 @@ the bug fails there.
 | a `local` over a module variable, when a nested function or one of its defaults reads the name (#446) | `nested_default_shadowing_local` |
 | a captured name assigned without `local`, when the module may or may not have bound it by then | `nested_maybe_module_name`, `function_called_by_loaded_file` |
 | the same when only another file binds the name at module level: the VM keeps the two apart, compiled code doesn't (#453) | `nested_other_file_variable`, `lambda_other_file_variable` |
-| a loop over a parameter with a closure in its body | `loop_over_parameter`, `nested_loop_over_parameter` |
+| a question about the variable of a loop that means a parameter or a caught value there (EigenScript#3311, #3305) | `loop_over_parameter_asked`, `loop_over_caught_asked` |
+| in a nested function, a loop over the name that the `catch` around it binds, when that is a parameter of the nested function and a variable of the enclosing one | `nested_loop_over_caught` |
 | assigning the variable of a loop in a loop or `catch` inside it that has a scope, when the program asks about its history or the function uses the observer | `inner_assignment_asked`, `inner_assignment_observed` |
 | a lambda that captures a variable of its function (#324, #337) | `nested_module_lambda_capture`, `t436_lambda_function_capture` |
 | a nested function inside a nested function | `nested_two_levels` |
@@ -2950,11 +2955,13 @@ parameter, whose count goes on (#362). An element is recorded under the line of
 the `for`. `t969` and `t970` cover this.
 
 An error that leaves a loop and is caught in the same function also puts the old
-value back (`t977`–`t979`, `t989`). For a parameter, and for the variable of a loop or
-`catch` around it without a scope of its own, the VM leaves the loop's value, and
-so does compiled code. The owner record of the loop does it (`AotForOwned`,
-`AotEnvSaved`), because no code of the loop runs on that way out. Where the
-function keeps the variable as a C number, the loop gets a slot of its own.
+value back (`t977`–`t979`, `t989`, `t991`). The VM leaves the loop's value only
+when the loop has no scope of its own and the name already has a slot: it is a
+parameter, or the variable of a loop around this one that has no scope either. A
+caught value always comes back. The owner record of the loop does it
+(`AotForOwned`, `AotEnvSaved`), because no code of the loop runs on that way out.
+Where the function keeps the variable as a C number, the loop gets a slot of its
+own.
 
 Two
 cases about loop variables stay open in #487: in a top-level function a loop
@@ -2979,7 +2986,8 @@ functions that ask observer questions. Its value belongs to the call
 
 **A `define` is in the name's history too.** `prev of x` and `what is x at N`
 read one history per name for the whole program, and the VM adds a function to
-it when its `define` runs (`record_definition`, `t937`).
+it when its `define` runs (`record_definition`, `t937`). `when is f` counts the
+bindings of the name: a top-level function has one (#440, `t994`).
 
 **Lifetime (#426, #430, #432).** A compiled function returns a counted
 reference; a builtin may return one of its arguments. The two were told apart by
@@ -3024,8 +3032,19 @@ An error that ends a worker is raised again by `thread_join`, with the line and
 the frames of the join unless something in the worker had caught errors
 (`t967`).
 
-**Fixtures.** Parity `t905`–`t925`, `t932`–`t958`, `t964`–`t970` and
-`t977`–`t989`; leaks `l9`–`l15` and `l18`; memory `t943`; the cost of a call with a big list, `t924_list_argument_cost`. The
+**Files loaded while the program runs** by a function (`nested_load_binds`,
+`nlb_scan`) are interpreted against the environment of the module that the
+function belongs to. For the main program that is where compiled code keeps
+copies of its C variables, so a name that the file reads is copied there first,
+unless it is a parameter of the function around the `load_file`; one that only a
+function of the file binds for itself is none of the program's. For an imported
+module it is the module's own environment, which both sides use, and only a
+private name (`_name`), which compiled code keeps in a C variable, is refused
+(`loaded_file_private_name`, `t993`).
+
+**Fixtures.** Parity `t905`–`t925`, `t932`–`t958`, `t964`–`t970`,
+`t977`–`t991` and `t993`–`t995`; leaks `l9`–`l15`, `l18` and `l19`; memory
+`t943`; the cost of a call with a big list, `t924_list_argument_cost`. The
 compiler before this fix fails all of `t905`–`t925` but `t918`.
 
 **Planted faults.** Runtime faults against `l9` (allowance 4): record kept
@@ -3113,9 +3132,11 @@ the scope around it.
 
 `emit_handler` gives the variable a C slot for one run, which leaving the handler
 in any way releases. An observed one gets an environment, and so does every one
-in a program that uses `eval`: text that runs in the handler runs in that
-environment, so it sees the value and can assign it, also from a function or
-lambda made there (`AotHandler`, `t973`). Closures capture the
+whose body can run text (`runs_text`): the text runs in that environment, so it
+sees the value, can assign it, and can declare names there, also from a function
+or lambda made there (`AotHandler`, `t973`, `t992`). Compiled code in such a
+handler looks every name of the module up there first (`aot_text_env`), because
+the text may have declared one. Closures capture the
 variable like any local; one that the handler assigns and a lambda reads is in a
 cell (F-OURO-45). The census of
 assignments leaves the variable out (`without_caught`), so nothing known about
@@ -3123,14 +3144,14 @@ an outer variable of that name is applied to it.
 
 **Refused, each with a program in `aot/test/refuse/`:** `eval` text that names the
 variable of a loop around it (`eval_loop_name`), because compiled code runs the
-text at module level; a loop over the caught name where the VM reads the caught
-value (`loop_over_caught`).
+text at module level; text that isn't known at build time, where a parameter or
+loop variable has the caught value's name (`eval_hidden_caught`).
 
 **Language finding.** In a top-level function, `for e in …` inside `catch e` reads
 the caught value on every pass, unless something gives the loop a scope of its
 own (EigenScript#3305). At module level and in nested functions it reads the loop
-variable.
+variable. Compiled code does the same (`t990`).
 
-**Fixtures.** Parity `t959`–`t961` and `t973`–`t976`, self-hosted `catch_line`,
+**Fixtures.** Parity `t959`–`t961`, `t973`–`t976`, `t992` and `t996`, self-hosted `catch_line`,
 leaks `l16`–`l18`, and the refusals named above. The compiler before this fix builds none of `t959` and
 `t960`, and stops in `t961`.

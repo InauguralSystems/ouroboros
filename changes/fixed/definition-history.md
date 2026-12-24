@@ -1,1 +1,1 @@
-- `prev of x`, `what is x at N` and `when is x` include the definitions of a function named `x`.
+- `prev of x` and `what is x at N` include the definitions of a function named `x`, and `when is f` of a top-level function answers 1. It answered 0 (#440).

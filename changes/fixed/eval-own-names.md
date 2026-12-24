@@ -1,3 +1,5 @@
 - `eval` text is refused when it names a variable, parameter or nested function of the function or lambda around it that the VM lets it see, or the variable of a `for` or `catch` around it. Compiled programs looked the name up in the module and could use another value.
-- Text given to `eval` in a `catch` sees the caught value and can assign it, as in the interpreter, also from a function or lambda made there.
+- Text given to `eval` in a `catch` sees the caught value and can assign it, as in the interpreter, also from a function or lambda made there. What the text declares (`local`, `define`, `import`) is visible to the code around it until the handler ends.
 - A value that `eval` text replaces while the statement around it still uses it (`f of [xs, eval of "xs is 5"]`) is freed after the statement. Compiled programs crashed.
+- Text run by a function or lambda of an imported module, by `eval` or by a builtin that calls it (`sort_by`, `dispatch`), uses the variables of that module. It used the main program's.
+- `eval` releases its text when the text raises, and its call frames when the text calls a compiled function that runs text itself.

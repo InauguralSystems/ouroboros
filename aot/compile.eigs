@@ -457,6 +457,7 @@ g_cur_bound_bit is {}
 g_cur_fresh_for is {}
 # Lexical emission state is separate from the persistent read-guard class.
 g_cur_active_for is {}
+g_cur_slot_for is {}
 g_cur_for_slot is {}
 g_cur_for_owned is 0
 
@@ -887,9 +888,17 @@ g_boxshadow is {}
 # scope holds it. An existing frame binding wins on subsequent accesses.
 g_cond_env is {}
 G_SH_N is [0]
+# The environment that g_cur_catch gives `name`. Text in a handler further in
+# can declare a caught name again: `g_catch_text` has the g_text_env of where
+# the name was bound. Text that names a loop's variable is refused.
+define catch_env(name) as:
+    local bound_in is g_catch_text[name]
+    if (g_text_env == null) or ((type of bound_in) != "str") or (bound_in == g_text_env):
+        return g_cur_catch[name]
+    return "aot_text_env(" + g_text_env + ", \"" + (shown_name of name) + "\")"
 define envc(name) as:
     if (type of g_cur_catch[name]) == "str":
-        return g_cur_catch[name]
+        return catch_env of name
     if (module_public of name) == 1:
         if g_boxshadow[name] != 1:
             return module_env of name
@@ -897,10 +906,14 @@ define envc(name) as:
         return "(aot_env_bound(__eigs_l, \"" + name + "\") || !aot_env_bound(__eigs_g, \"" + name + "\") ? __eigs_l : __eigs_g)"
     if g_envloc[name] == 1 or (g_genp[name] == 1 and (obs_name of name) == 1):
         return "__eigs_l"
+    # An imported module's names are in the program's environment under names
+    # of its own.
+    if (g_text_env != null) and ((source_spelling of name) == name):
+        return "aot_text_env(" + g_text_env + ", \"" + name + "\")"
     return "__eigs_g"
 define observed_env(name) as:
     if (type of g_cur_catch[name]) == "str":
-        return g_cur_catch[name]
+        return catch_env of name
     if g_genp[name] == 1 and (obs_name of name) == 1:
         return "__eigs_l"
     return "__eigs_g"
@@ -909,7 +922,7 @@ define observed_env(name) as:
 # uses too.
 define env_key(name) as:
     if (type of g_cur_catch[name]) == "str":
-        return source_spelling of name
+        return shown_name of name
     return name
 define env_at(name) as:
     return (envc of name) + ", \"" + (env_key of name) + "\""
@@ -983,8 +996,41 @@ define env_write_num(name, dexpr) as:
 # Observed `catch` and loop variables that have an environment of their own: the
 # C expression of that Env.
 g_cur_catch is {}
+g_catch_text is {}
 # Can the program run `eval` text, or other code that looks names up?
 g_evals is 0
+# The builtins that run such code, and whether the program uses one as a value,
+# so that any call can turn out to be one.
+_code_runners is ["eval", "sandbox_run", "vm_run_bytecode"]
+g_runner_values is 0
+# The handlers in which such code can run, or that make a closure in which it
+# can, by the id that lift_lambdas gives them.
+g_text_handlers is {}
+# Around such code, compiled code looks here first for a name that it doesn't
+# bind itself: the text can have declared it. The C expression of an Env.
+g_text_env is null
+define runs_text(node) as:
+    if g_evals == 0:
+        return 0
+    if g_runner_values == 1:
+        return 1
+    for runner in _code_runners:
+        if (mentions_ident of [node, runner]) == 1:
+            return 1
+    return 0
+define names_runner_value(node) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if (node[0] == "ident") and (list_contains of [_code_runners, node[1]]):
+        return 1
+    if node[0] == "call":
+        local callee is unwrap of node[1]
+        if (callee[0] == "ident") and (list_contains of [_code_runners, callee[1]]):
+            return names_runner_value of node[2]
+    for part in nst_parts of node:
+        if (names_runner_value of part) == 1:
+            return 1
+    return 0
 # Does a builtin's name mean the builtin here, and not a variable?
 define means_builtin(name, nm) as:
     if (g_cur_for_slot[name] != null) or ((type of g_cur_catch[name]) == "str") or (g_genp[name] == 1) or (g_envloc[name] == 1):
@@ -2915,6 +2961,9 @@ define emit_val(node, nm, bt) as:
                     if g_cur_params[ie[1]] == 1:
                         return "make_int(" + count + ")"
                     return "(" + count + " ? make_int(" + count + ") : " + (undefined_name of ie[1]) + ")"
+                if (ik == 2) and (g_func_names[ie[1]] == 1) and (g_cur_params[ie[1]] != 1):
+                    # A function's definition is the only binding of its name.
+                    return "({ Value *_def = " + (emit_val of [node[2], nm, bt]) + "; val_decref(_def); make_int(1); })"
                 if ik == 1:
                     return "aot_interrogate_named(NULL, \"" + (c_escape of (shown_name of ie[1])) + "\", 1, " + (emit_val of [node[2], nm, bt]) + ")"
                 return "aot_interrogate_named(" + (observed_at of ie[1]) + ", " + (str of ik) + ", " + (emit_val of [node[2], nm, bt]) + ")"
@@ -3114,7 +3163,7 @@ define emit_val(node, nm, bt) as:
                 if (module_public of pa[1]) == 1:
                     return "make_bool(aot_predicate_of(" + (module_env of pa[1]) + ", \"" + (module_key of pa[1]) + "\", " + (str of callee[1]) + ", 0))"
                 local pfn is 0
-                if g_funcs[pa[1]] != null:
+                if (g_funcs[pa[1]] != null) and (g_cur_params[pa[1]] != 1):
                     pfn is 1
                 # (round 87) module BUFFERS (and dicts/tensors) are C
                 # globals, never env-bound, and the env-miss raise said
@@ -3164,7 +3213,7 @@ define emit_val(node, nm, bt) as:
                 if closed != "":
                     return closed
                 local rfn is "0"
-                if g_func_names[(ra[1])] == 1:
+                if (g_func_names[(ra[1])] == 1) and (g_cur_params[(ra[1])] != 1):
                     rfn is "1"
                 elif (((bt[(ra[1])] == 1) or (g_btmap[(ra[1])] == 1)) and (g_cur_params[(ra[1])] == 1)) or (g_dict[(ra[1])] == 1) or (g_tensor[(ra[1])] == 1):
                     # (round 110) an ASSIGNED buffer is env-stored now (bt
@@ -3668,9 +3717,14 @@ define emit_cond(node, nm, bt) as:
 # outside does not matter there: forget it, and restore_name brings it back.
 define forget_name(name, nm, bt) as:
     local outside is []
-    for table in [nm, bt, g_dict, g_tensor, g_int, g_native_int, g_genp, g_cur_params, g_cur_active_for, g_cur_ordinals, G_BOUND_SO_FAR[0], g_cur_for_slot, g_cur_catch]:
+    for table in [nm, bt, g_dict, g_tensor, g_int, g_native_int, g_genp, g_cur_params, g_cur_active_for, g_cur_slot_for, g_cur_ordinals, G_BOUND_SO_FAR[0], g_cur_for_slot, g_cur_catch, g_catch_text]:
         append of [outside, [table, table[name]]]
         table[name] is 0
+    for table in [g_envloc, g_boxshadow, g_cond_env]:
+        # Only where it is set: emit_return walks the keys of g_envloc.
+        if table[name] == 1:
+            append of [outside, [table, 1]]
+            table[name] is 0
     g_cur_for_slot[name] is null
     return outside
 define restore_name(name, outside) as:
@@ -3735,6 +3789,7 @@ define emit_observed_loop(node, ind, nm, bt, minits, gf) as:
 G_ENV_OWNERS is [0]
 # The C expression that captures a cell which is an environment, by the cell's id.
 g_cell_home is {}
+G_HANDLER_DEPTH is [0]    # handlers around the code being emitted
 
 # The body of `catch <name>`. The VM gives every run of it a scope that holds
 # only this variable (compiler.c, AST_TRY), so it lives in the handler's own C
@@ -3744,7 +3799,9 @@ g_cell_home is {}
 define emit_handler(node, ind, nm, bt, minits, gf) as:
     local name is node[2]
     local outside is forget_name of [name, nm, bt]
-    local holder is "__catch_" + (cn of name)
+    # Its own C name: the code can still need the handler around it.
+    local holder is "__catch" + (str of G_HANDLER_DEPTH[0]) + "_" + (cn of name)
+    G_HANDLER_DEPTH[0] is G_HANDLER_DEPTH[0] + 1
     local cell is null
     local suffix is node[(len of node) - 1]
     if ((type of suffix) == "list") and ((len of suffix) == 2) and (suffix[0] == "_module_for_cell"):
@@ -3752,14 +3809,16 @@ define emit_handler(node, ind, nm, bt, minits, gf) as:
     local out is ""
     local caught is ""
     g_cur_for_owned is 1
-    if ((obs_name of name) == 1) or (g_evals == 1):
+    local text_env is g_text_env
+    local text is (cell != null) and (g_text_handlers[cell] == 1)
+    if ((obs_name of name) == 1) or text:
         G_ENV_OWNERS[0] is 1
         out is ind + "AotHandler " + holder + " __attribute__((cleanup(aot_handler_close))); aot_handler_begin(&" + holder + ", \"" + (source_spelling of name) + "\");\n"
         caught is "aot_lv_get(&" + holder + ".env->values[0])"
-        if (obs_name of name) == 1:
-            g_cur_catch[name] is holder + ".env"
-        else:
-            g_cur_for_slot[name] is holder + ".env->values[0]"
+        g_cur_catch[name] is holder + ".env"
+        if text:
+            g_text_env is holder + ".env"
+        g_catch_text[name] is g_text_env
         if cell != null:
             g_cell_home[cell] is "aot_handler_cell(&" + holder + ")"
     else:
@@ -3776,6 +3835,8 @@ define emit_handler(node, ind, nm, bt, minits, gf) as:
         caught is "aot_lv_get(&" + slot + ")"
         g_cur_for_slot[name] is slot
     out is out + (emit_own_scope of [name, caught, node[4], node[3], ind, nm, bt, minits, gf])
+    G_HANDLER_DEPTH[0] is G_HANDLER_DEPTH[0] - 1
+    g_text_env is text_env
     restore_name of [name, outside]
     if cell != null:
         g_cell_home[cell] is null
@@ -4099,8 +4160,6 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # A lambda on another thread can be reading the cell.
                 if starts_with of [g_cur_for_slot[name], "list_values_storage("]:
                     fs_set is "aot_cell_set(&" + g_cur_for_slot[name]
-                elif starts_with of [g_cur_for_slot[name], "__catch_" + (cn of name) + ".env"]:
-                    fs_set is "aot_handler_set(&__catch_" + (cn of name)
             return ind + "{ Value* __fv = " + fs_rhs + "; " + fs_trace + fs_set + ", __fv); }\n"
         if (module_public of name) == 1:
             # RHS is complete before the single store. Both the public Env
@@ -4511,10 +4570,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # An Env-backed value is already visible to interpreted
                 # load_file code. Reading it here invents an earlier access
                 # (e.g. a child imports this name before its own first read).
-                # Mirror only storage the emitted identifier keeps in C.
+                # Mirror only storage the emitted identifier keeps in C. A
+                # parameter of that name is not what the file means.
                 local _rn is _rd[_ri]
                 local _cbacked is 0
-                if (module_public of _rn) != 1:
+                if ((module_public of _rn) != 1) and (g_cur_params[_rn] != 1):
                     if ((nm[_rn] == 1) and ((obs_name of _rn) == 0)) or (bt[_rn] == 1) or (g_dict[_rn] == 1) or (g_tensor[_rn] == 1) or (g_genp[_rn] == 1):
                         _cbacked is 1
                 if _cbacked == 1:
@@ -4790,15 +4850,17 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         # not an observation.
         #
         # The old value also comes back when an error leaves the loop.
-        # The VM keeps the loop's last value in two cases: the variable is a
-        # parameter, or belongs to a loop or `catch` around this loop and this
-        # one has no scope of its own.
+        # The VM leaves the loop's value only when the loop has no scope of its
+        # own and the name already has a slot: it is a parameter, or the
+        # variable of a loop around this one that has no scope either. A caught
+        # value always comes back.
         local gives_back is 0
-        if (g_cur_params[fvar] != 1) and ((g_cur_active_for[fvar] != 1) or ((has_own_scope of node) == 1)):
+        local own_scope is has_own_scope of node
+        if (own_scope == 1) or ((g_cur_params[fvar] != 1) and (g_cur_slot_for[fvar] != 1)):
             gives_back is 1
         local fsv_kind is ""
         local _lsc_early is 0
-        if ((G_CUR_FN[0]) != "<module>") and ((g_module_names[fvar] == 1) or ((g_interrogated_names[fvar] == 1) and (g_cur_params[fvar] != 1))):
+        if ((G_CUR_FN[0]) != "<module>") and (g_cur_params[fvar] != 1) and ((g_module_names[fvar] == 1) or (g_interrogated_names[fvar] == 1)):
             _lsc_early is 1
         # A loop-scoped binder must preserve each element's numeric kind.
         # A boxed module binding must also survive the loop, including when
@@ -4811,11 +4873,16 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             elif (g_cur_params[fvar] == 1) and ((bt[fvar] == 1) or (g_dict[fvar] == 1) or (g_tensor[fvar] == 1)):
                 # The parameter itself is a typed pointer; leave it alone.
                 _lsc_early is 1
+            elif (g_cur_params[fvar] == 1) and (gives_back == 1):
+                _lsc_early is 1
             elif (g_cur_has_try == 1) and (gives_back == 1) and (fresh_storage == 0) and (nm[fvar] == 1):
                 # The number in the C variable has to survive an error that
                 # leaves the loop, so the loop doesn't use that variable.
-                _lsc_early is 1
-        if (_lsc_early == 0) and ((G_CUR_FN[0]) != "<module>"):
+                if (iter_yields_nums of [(unwrap of fiter), nm, bt]) == 1:
+                    fresh_storage is 1
+                else:
+                    _lsc_early is 1
+        if (_lsc_early == 0) and (fresh_storage == 0) and ((G_CUR_FN[0]) != "<module>"):
             if (g_cur_params[fvar] == 1) or ((G_BOUND_SO_FAR[0])[fvar] == 1) or (g_cur_active_for[fvar] == 1):
                 if g_genp[fvar] == 1:
                     fsv_kind is "genp"
@@ -4829,9 +4896,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     fsv_kind is "lv"
                 else:
                     fsv_kind is "env"
-        local itv is "_it_" + fvar
-        local nv is "_n_" + fvar
-        local kv is "_k_" + fvar
+        local itv is "_it_" + (cn of fvar)
+        local nv is "_n_" + (cn of fvar)
+        local kv is "_k_" + (cn of fvar)
         # a buffer ident iterable is a C Value* (global/local), borrowed by name;
         # everything else (list/dict literal, range call, ...) is an owned Value.
         local fiu is unwrap of fiter
@@ -5123,10 +5190,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if g_cur_bound_bit[fvar] == 1:
             fo is fo + ind + "    int " + (cn of fvar) + "$b = 1;\n"
         local _fa_prev is g_cur_active_for[fvar]
+        local _sf_prev is g_cur_slot_for[fvar]
+        g_cur_slot_for[fvar] is 1 - own_scope
         local _fbs_prev is (G_BOUND_SO_FAR[0])[fvar]
         g_cur_active_for[fvar] is 1
         fo is fo + (emit_stmts of [fbody, ind + "    ", nm, bt, minits, gf])
         g_cur_active_for[fvar] is _fa_prev
+        g_cur_slot_for[fvar] is _sf_prev
         g_cur_ordinals[fvar] is _ord_prev
         # Assignments to this binder stay in its scope; they do not create
         # a post-loop binding for a later loop to save. Other names persist.
@@ -7147,11 +7217,13 @@ define fn_rebinds_census(funcs) as:
     g_fn_rebinds is outward_assigns of ["block", funcs]
     return 0
 # Can a call rebind this variable while the statement uses its value? `eval`
-# text can, for a module variable and for a caught one.
+# text can, for a module variable and for a caught one. So can text in a file
+# that is loaded while the program runs.
+g_text_rebinds is 0
 define can_be_rebound(name) as:
     if g_fn_rebinds[name] == 1:
         return 1
-    if (g_evals == 0) or (g_genp[name] == 1) or (g_envloc[name] == 1):
+    if (g_text_rebinds == 0) or (g_genp[name] == 1) or (g_envloc[name] == 1):
         return 0
     return 1
 g_cur_ret_body is null
@@ -10185,7 +10257,11 @@ define emit_function(fn, finfo, gnm, gbt) as:
     collect_for_binders of [body, _ffb]
     g_cur_fresh_for is {}
     g_cur_active_for is {}
+    g_cur_slot_for is {}
     g_cur_for_slot is {}
+    g_cur_catch is {}
+    g_catch_text is {}
+    g_text_env is null
     g_cur_for_owned is 0
     local _ffk is keys of _ffb
     collect_for_binders of [body, g_cur_bound]
@@ -10288,13 +10364,21 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_genp is {}
     g_cur_genp_rebound is {}
     g_tensor is infer_tensors of body
+    # An error can leave a loop over a parameter. The parameter then keeps the
+    # loop's value, and one typed as a buffer or tensor couldn't hold it.
+    local looped is {}
+    if (has_try of body) == 1:
+        collect_for_binders_nofunc of [body, looped]
     for k in range of (len of params):
-        if (ptypes[k]) == "buf":
+        local ptype is ptypes[k]
+        if looped[params[k]] == 1:
+            ptype is "gen"
+        if ptype == "buf":
             fbt[params[k]] is 1
             fnm[params[k]] is 0
             if (genp_rebound_in of [body, params[k]]) == 1:
                 g_cur_genp_rebound[params[k]] is 1
-        elif (ptypes[k]) == "dict":
+        elif ptype == "dict":
             # (#236) A REBOUND dict parameter must take the GENERIC
             # ownership-tracked path, exactly as a rebound "gen" parameter
             # does one arm below. Without this the round-162 treatment is
@@ -10326,7 +10410,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 g_dict[params[k]] is 1
                 fbt[params[k]] is 0
                 fnm[params[k]] is 0
-        elif (ptypes[k]) == "gen":
+        elif ptype == "gen":
             g_genp[params[k]] is 1
             fbt[params[k]] is 0
             fnm[params[k]] is 0
@@ -10334,7 +10418,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             # binder)? then an ownership flag and a release at every exit.
             if (genp_rebound_in of [body, params[k]]) == 1:
                 g_cur_genp_rebound[params[k]] is 1
-        elif (ptypes[k]) == "tensor":
+        elif ptype == "tensor":
             g_tensor[params[k]] is 1
             fbt[params[k]] is 0
             fnm[params[k]] is 0
@@ -10698,9 +10782,16 @@ define emit_function(fn, finfo, gnm, gbt) as:
                     load is "aot_cell_load"
                     # For a lambda in this one that captures it too.
                     decls is decls + "    EigsSlot __for_cell_" + (str of (cap[0])[1]) + " = list_slot(__cl, AOT_REC_CAPS + " + (str of k) + "); (void)__for_cell_" + (str of (cap[0])[1]) + ";\n"
+                    local home is "aot_rec_env(__cl, " + (str of k) + ")"
                     if (cap[0])[1] == g_nst_handler[name]:
-                        handler_env is "aot_rec_env(__cl, " + (str of k) + ")"
+                        handler_env is home
+                        g_text_env is home
                     if cap[1] == null:
+                        continue
+                    if g_text_handlers[(str of (cap[0])[1])] == 1:
+                        # Text that runs during the call can assign it.
+                        g_cur_catch[cap[1]] is home
+                        g_catch_text[cap[1]] is home
                         continue
                 decls is decls + "    AotCap " + held + " __attribute__((cleanup(aot_cap_drop))) = " + load + "(__cl, " + (str of k) + ");\n"
                 g_cur_for_slot[cap[1]] is "(*aot_cap(&" + held + ", " + (outer_env of []) + ", \"" + (c_escape of (captured_source of cap[1])) + "\"))"
@@ -11548,49 +11639,57 @@ define nst_closure_names(node, out) as:
         nst_closure_names of [part, out]
     return 0
 
-# Is `name` used under `node`, outside closures and anything that binds it anew?
-define used_directly(node, name) as:
+# A private name for a variable that the VM keeps apart from another `name`.
+define inner_name(name) as:
+    local own is "@in" + (str of (G_LIFT_N[0])) + "_" + name
+    G_LIFT_N[0] is G_LIFT_N[0] + 1
+    G_SOURCE_NAMES[own] is source_spelling of name
+    return own
+
+# In the closures under `node`, `name` means the variable `own`.
+define rename_in_closures(node, name, own) as:
     if (nst_is_node of node) == 0:
         return 0
-    local t is node[0]
-    if (t == "func") or (t == "lambda"):
-        return 0
-    if ((t == "ident") or (t == "assign")) and (node[1] == name):
-        return 1
-    if (t == "destructure") and (list_contains of [node[1], name]):
-        return 1
+    if (node[0] == "func") or (node[0] == "lambda"):
+        local renamed is {}
+        renamed[name] is own
+        return rename_functions of [node, renamed, null]
     for part in parts_seeing of [node, name]:
-        if (used_directly of [part, name]) == 1:
-            return 1
+        rename_in_closures of [part, name, own]
     return 0
 
-# Loops whose variable the VM loses. Direct uses of it in the body mean
+# Loops whose variable the VM hides. In the body its name means
 #   the parameter, in a loop over a parameter of the function whose body holds
-#   a closure that mentions another name (EigenScript#3311);
+#   a closure that mentions some name (EigenScript#3311);
 #   the caught value, in a loop over the variable of the `catch` around it
 #   whose body has no scope of its own (EigenScript#3305).
-# And what an inner loop or a `catch` assigns to it is gone when their scope
-# ends (EigenScript#3317): see inner_variables.
-# Call it with a top-level function and null, null, null. `caught` is null in a
-# nested function: such a loop always has a scope there. `scopes` has the
-# variable of the innermost scope, those of the loops around it, and which of
-# these are assigned.
-define check_loop_names(node, caught, facts, scopes) as:
+# Only closures see the loop's variable, so it gets a name of its own.
+# And what an inner loop or a `catch` assigns to a loop's variable is gone when
+# their scope ends (EigenScript#3317): see inner_variables.
+# Call it with a top-level function and null, null. `scopes` has the variable of
+# the innermost scope, those of the loops around it, which of these are
+# assigned, and the names that a `catch` around binds.
+define check_loop_names(node, facts, scopes) as:
     if (nst_is_node of node) == 0:
         return 0
     if node[0] == "func":
-        local start is {"inner": "", "around": {}, "written": {}}
+        local start is {"inner": "", "around": {}, "written": {}, "caught": {}}
         if facts == null:
-            return check_loop_names of [node[3], {}, facts_of of node, start]
-        return check_loop_names of [node[3], null, scope_facts of node, start]
+            return check_loop_names of [node[3], facts_of of node, start]
+        local nested is scope_facts of node
+        nested.home is facts.home
+        nested.outer is facts
+        return check_loop_names of [node[3], nested, start]
     if node[0] == "try":
-        check_loop_names of [node[1], caught, facts, scopes]
-        local inside is null
-        if caught != null:
-            inside is copy_map of caught
-            inside[node[2]] is 1
+        check_loop_names of [node[1], facts, scopes]
         local handler is scope_inside of [scopes, node[2], 0]
-        check_loop_names of [node[3], inside, facts, handler]
+        # A parameter that the `catch` binds anew has no slot in the handler.
+        local params is facts.params
+        local parameter is params[node[2]]
+        if parameter == 1:
+            params[node[2]] is 2
+        check_loop_names of [node[3], facts, handler]
+        params[node[2]] is parameter
         return inner_variables of [node[3], handler.written, facts]
     if (node[0] == "assign") or (node[0] == "destructure"):
         local around is scopes.around
@@ -11603,41 +11702,69 @@ define check_loop_names(node, caught, facts, scopes) as:
     if node[0] == "for":
         local v is node[1]
         local params is facts.params
-        local instead is ""
+        # In a nested function only a loop over a parameter can do without.
         local own_scope is 1
-        if (caught != null) or (params[v] == 1):
+        if (facts.home == facts.fn_name) or (params[v] != null):
             own_scope is nst_for_scope of [node, facts]
-        if (caught != null) and (caught[v] == 1):
+        local hidden_by is ""
+        if (scopes.caught)[v] == 1:
             if own_scope == 0:
-                instead is "inside the `catch` that binds it. In the VM the name then means the caught value there, not the loop variable (EigenScript#3305)"
+                hidden_by is "the caught value (EigenScript#3305)"
         elif params[v] == 1:
             local mentioned is {}
             nst_closure_names of [node[3], mentioned]
             if (len of (keys of mentioned)) > 0:
-                instead is "its own parameter, and the loop's body holds a function or lambda. In the VM the name then means the parameter there, not the loop variable (EigenScript#3311)"
-        if (instead != "") and ((used_directly of [node[3], v]) == 1):
-            throw of ("AOT: '" + (module_fn_name of facts.fn_name) + "' loops over '" + (source_spelling of v) + "', " + instead + ", so this is refused. Give the loop variable a name of its own.")
-        check_loop_names of [node[2], caught, facts, scopes]
+                hidden_by is "the parameter (EigenScript#3311)"
+        if hidden_by != "":
+            if (G_ASKED[v] != 1) and ((asks_observer_about of [facts.body, v]) == 0):
+                node[1] is inner_name of v
+                rename_in_closures of [node[3], v, node[1]]
+                v is node[1]
+            elif ((names_outside of [node[3], v, 0]) == 1) or ((runs_text of node[3]) == 1):
+                throw of ("AOT: '" + (module_fn_name of facts.fn_name) + "' loops over '" + (source_spelling of v) + "' and asks a question about it. In the VM the name means " + hidden_by + " in the body of this loop, but closures there see the loop's variable, so this is refused. Give the loop variable a name of its own.")
+        check_loop_names of [node[2], facts, scopes]
         if own_scope == 0:
-            return check_loop_names of [node[3], caught, facts, scopes]
+            return check_loop_names of [node[3], facts, scopes]
         local each is scope_inside of [scopes, v, 1]
-        check_loop_names of [node[3], caught, facts, each]
+        check_loop_names of [node[3], facts, each]
         append of [node, ["_own_scope"]]
         return inner_variables of [node[3], each.written, facts]
     for part in nst_parts of node:
-        check_loop_names of [part, caught, facts, scopes]
+        check_loop_names of [part, facts, scopes]
     return 0
 
 # The scopes in the body of a loop or a `catch` that binds `name`. An inner
 # assignment finds a caught value, so that one is not listed.
 define scope_inside(scopes, name, is_loop) as:
     local around is copy_map of scopes.around
-    if scopes.inner != "":
+    local caught is scopes.caught
+    if (scopes.inner != "") and (caught[scopes.inner] != 1):
         around[scopes.inner] is 1
     around[name] is 0
     if is_loop == 0:
+        caught is copy_map of caught
+        caught[name] is 1
         name is ""
-    return {"inner": name, "around": around, "written": {}}
+    return {"inner": name, "around": around, "written": {}, "caught": caught}
+
+# Can this code ask the observer about `name`? A bare predicate asks about
+# whichever variable was assigned last.
+define asks_observer_about(node, name) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if node[0] == "predicate":
+        return 1
+    if node[0] == "call":
+        local asked is unwrap of node[1]
+        if (asked[0] == "predicate") or ((observer_question of node) == 1):
+            local about is unwrap of node[2]
+            if (about[0] == "ident") and (about[1] != name):
+                return 0
+            return 1
+    for part in nst_parts of node:
+        if (asks_observer_about of [part, name]) == 1:
+            return 1
+    return 0
 
 # `written`: the variables of loops around it that the scope of `body` assigns.
 # In the VM such an assignment makes a variable of that scope, which until then
@@ -11645,11 +11772,9 @@ define scope_inside(scopes, name, is_loop) as:
 # value, which cannot change while the scope runs.
 define inner_variables(body, written, facts) as:
     for name in keys of written:
-        if (G_ASKED[name] == 1) or ((uses_observer of facts.body) == 1):
+        if (G_ASKED[name] == 1) or ((asks_observer_about of [facts.body, name]) == 1):
             throw of ("AOT: '" + (module_fn_name of facts.fn_name) + "' assigns '" + (source_spelling of name) + "', the variable of a loop, in a loop or `catch` inside that one. In the VM the value is gone when the inner scope ends (EigenScript#3317), which questions about the variable would show, so this is refused. Give the new value a name of its own.")
-        local own is "@in" + (str of (G_LIFT_N[0])) + "_" + name
-        G_LIFT_N[0] is G_LIFT_N[0] + 1
-        G_SOURCE_NAMES[own] is source_spelling of name
+        local own is inner_name of name
         local renamed is {}
         renamed[name] is own
         rename_functions of [body, renamed, null]
@@ -11666,7 +11791,7 @@ define scope_facts(fn) as:
     for p in fn[2]:
         params[p] is 1
         captured[p] is 0
-    return {"fn_name": fn[1], "body": fn[3], "params": params, "captured": captured, "asked": asked, "no_slot": null}
+    return {"fn_name": fn[1], "home": fn[1], "body": fn[3], "params": params, "captured": captured, "asked": asked, "no_slot": null, "outer": null}
 
 # scope_facts of a top-level function, and its names_without_slot. Both go by
 # the names in the source, so each is found once, before anything is renamed.
@@ -11697,9 +11822,24 @@ define nst_for_scope(node, cx) as:
     if params[v] == 1:
         return 0
     local asked is cx.asked
-    if asked[v] == 1:
+    if (asked[v] == 1) or ((outer_has of [cx, v]) == 1):
         return 1
-    return file_binds of [v, cx.fn_name]
+    return file_binds of [v, cx.home]
+
+# compiler.c name_in_enclosing: does the function around the nested function
+# `cx` have a variable `name` when it is compiled?
+define outer_has(cx, name) as:
+    local outer is cx.outer
+    if outer == null:
+        return 0
+    if (outer.params[name] != null) or (outer.captured[name] == 1) or (outer.asked[name] == 1):
+        return 1
+    local assigned is {}
+    collect_assigns of [outer.body, assigned]
+    collect_for_binders_nofunc of [["block", outer.body], assigned]
+    if assigned[name] != null:
+        throw of ("AOT: '" + (module_fn_name of cx.fn_name) + "' loops over '" + (source_spelling of name) + "' in a `catch " + (source_spelling of name) + "`, and '" + (module_fn_name of outer.fn_name) + "' has a variable of that name too. In the VM the loop has a scope of its own only if that one comes before the definition of '" + (module_fn_name of cx.fn_name) + "', so this is refused. Give one of them another name.")
+    return 0
 
 # The definitions that `stmts` make in their own scope, each with whether a
 # loop there can repeat it, and the scopes directly inside.
@@ -12133,7 +12273,7 @@ define asks_history(node, name) as:
 # assigned. One that is assigned is kept in a one-element list, the cell
 # `__for_cell_<id>`, which the pass and its closures share. For any other name
 # it says why the lambda is refused; 1 is a variable of the function, which can
-# change after the lambda is made.
+# change after the lambda is made. ".#owner" is the imported module it is in.
 define lift_lambdas(node, enclosing, out_funcs) as:
     if (type of node) != "list":
         return 0
@@ -12186,6 +12326,8 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         ret[2] is ["return", lbody]
         append of [out_funcs, ["func", lname, lparams, [ret]]]
         g_lift_source[lname] is "<lambda>"
+        if enclosing[".#owner"] != null:
+            G_MODULE_OWNERS[lname] is enclosing[".#owner"]
         if ((len of node) == 3) and ((len of caps) == 0):
             node[0] is "ident"
             node[1] is lname
@@ -12223,9 +12365,10 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         local handler is G_CAPTURE_LOOP_SEQ[0]
         G_CAPTURE_LOOP_SEQ[0] is handler + 1
         handler_scope[node[2]] is capturable of [handler, node[2], node[3]]
-        if g_evals == 1:
-            # `eval` text can read and assign it, also text in a function or
+        if (runs_text of node[3]) == 1:
+            # The text can read and assign it, also text in a function or
             # lambda that the handler makes.
+            g_text_handlers[(str of handler)] is 1
             handler_scope[node[2]] is {"cell": handler, "assigned": 1}
             handler_scope[".#handler"] is handler
             G_CAPTURE_LOOP_USED[(str of handler)] is 1
@@ -12264,11 +12407,11 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         return 0
     if node[0] == "func":
         # A lambda in a nested function sees the encloser's names as well.
-        local fb is {".#fns": {"fns": [node], "own": null}}
+        local fb is {".#fns": {"fns": [node], "own": null}, ".#owner": enclosing[".#owner"]}
         if enclosing[".#module"] != 1:
             fb is copy_map of enclosing
             for name in keys of fb:
-                if ((type of fb[name]) == "dict") and (name[0] != "."):
+                if ((type of fb[name]) == "dict") and (name[0] != ".") and (g_text_handlers[(str of (fb[name]).cell)] != 1):
                     # The nested function captures the value, and never sees a
                     # later one (lift_nested_fn).
                     fb[name] is {"assigned": 0}
@@ -12610,7 +12753,7 @@ define nested_descriptor(name) as:
 define lift_nested(fn, out_funcs) as:
     if (nst_first_def of fn[3]) == null:
         return 0
-    local cx is {"fn": module_fn_name of fn[1], "top": fn[1], "owner": G_MODULE_OWNERS[fn[1]], "params": {}, "handler": null}
+    local cx is {"fn": module_fn_name of fn[1], "top": fn[1], "owner": G_MODULE_OWNERS[fn[1]], "params": {}, "handler": null, "caught": {}}
     for p in fn[2]:
         (cx.params)[p] is 1
     return lift_nested_block of [fn[3], [], cx, out_funcs]
@@ -12665,11 +12808,16 @@ define lift_nested_block(stmts, after, cx, out_funcs) as:
         elif t == "unobserved":
             lift_nested_block of [st[1], later, cx, out_funcs]
         elif t == "try":
-            local around is cx.handler
-            if (g_evals == 1) and (st[2] != null):
-                cx.handler is (st[(len of st) - 1])[1]
+            local around is [cx.handler, cx.caught]
+            cx.caught is copy_map of cx.caught
+            (cx.caught)[st[2]] is null
+            local suffix is st[(len of st) - 1]
+            if ((type of suffix) == "list") and ((len of suffix) == 2) and (g_text_handlers[(str of suffix[1])] == 1):
+                cx.handler is suffix[1]
+                (cx.caught)[st[2]] is cx.handler
             lift_nested_block of [st[3], later, cx, out_funcs]
-            cx.handler is around
+            cx.handler is around[0]
+            cx.caught is around[1]
             append of [later, st[3]]
             lift_nested_block of [st[1], later, cx, out_funcs]
     return 0
@@ -12741,7 +12889,10 @@ define lift_nested_fn(node, later, cx, out_funcs) as:
             throw of ("AOT: nested define '" + shown + "' captures '" + (source_spelling of name) + "', which the enclosing function rebinds after this definition. The capture is a value snapshot taken at the definition, so the nested function would keep reading the old value while the VM reads the new one. Refused rather than answering with a stale value.")
         local mangled is "@cap" + (str of (G_LIFT_N[0])) + "_" + name
         G_LIFT_N[0] is G_LIFT_N[0] + 1
-        append of [caps, [["ident", name], mangled]]
+        if (cx.caught)[name] != null:
+            append of [caps, [["_cell", (cx.caught)[name], ["ident", name]], mangled]]
+        else:
+            append of [caps, [["ident", name], mangled]]
         if own[name] != 1:
             body_map[name] is mangled
         if (isparam[name] != 1) and (sees[name] == 1):
@@ -13812,9 +13963,9 @@ define loaded_tree(file) as:
         G_LOADED_TREES[file] is eigen_parse of (eigen_tokenize of (read_text of file))
     return G_LOADED_TREES[file]
 
-# Adds to `out` the names in the files that code under `node`, in the file
-# `base`, loads while it runs, and in the files those load. The interpreter
-# runs them, and they can call this program's functions.
+# Adds to `out` the functions of the program that are mentioned in the files
+# that code under `node`, in the file `base`, loads while it runs, and in the
+# files those load. The interpreter runs them, and they can call the functions.
 define loaded_names(node, base, out, seen) as:
     if (nst_is_node of node) == 0:
         return 0
@@ -13826,7 +13977,14 @@ define loaded_names(node, base, out, seen) as:
                 if (found[1] == "static") and (seen[found[0]] != 1):
                     seen[found[0]] is 1
                     local tree is loaded_tree of (found[0])
-                    collect_idents_all of [tree, out]
+                    local mentioned is {}
+                    collect_idents_all of [tree, mentioned]
+                    for name in keys of mentioned:
+                        local private is name
+                        if g_hidden_fns[name] != null:
+                            private is g_hidden_fns[name]
+                        if (G_FN_AT[private] != null) and ((names_outside of [tree, name]) == 1):
+                            out[private] is 1
                     loaded_names of [tree, found[0], out, seen]
             return 0
     for part in node:
@@ -13853,9 +14011,18 @@ define emit_program(ast) as:
     collect_occ_names of ast
     local loads_files is mentions_ident of [ast, "load_file"]     # those that are left run later
     g_evals is 0
-    for runner in ["eval", "sandbox_run", "vm_run_bytecode"]:
+    for runner in _code_runners:
         if (mentions_ident of [ast, runner]) == 1:
             g_evals is 1
+    g_runner_values is names_runner_value of ast
+    g_text_rebinds is g_evals
+    if loads_files == 1:
+        local loaded is {}
+        loaded_names of [ast, argv[0], {}, loaded]
+        for file in keys of loaded:
+            for runner in _code_runners:
+                if (mentions_ident of [loaded_tree of file, runner]) == 1:
+                    g_text_rebinds is 1
     g_threads is g_evals
     if (loads_files == 1) or ((mentions_ident of [ast, "spawn"]) == 1):
         g_threads is 1
@@ -14031,7 +14198,7 @@ define emit_program(ast) as:
                         if (tfb != null) and (tgi == tfb) and (tgn[0] == "assign") and (tgn[1] == tgv):
                             tbad is 1
                         if tbad == 1:
-                            throw of ("AOT: top-level use of module name '" + tgv + "' precedes its first module-level binding. The VM binds a name when its assignment EXECUTES ('undefined variable' before that), but the AOT emits module globals as C globals live from program start; this order divergence cannot be answered statically, so it is refused (see the top-level order guard).")
+                            throw of ("AOT: top-level use of module name '" + (shown_name of tgv) + "' precedes its first module-level binding. The VM binds a name when its assignment EXECUTES ('undefined variable' before that), but the AOT emits module globals as C globals live from program start; this order divergence cannot be answered statically, so it is refused (see the top-level order guard).")
     # where/why/how need the observer snapshot -> force observed (boxed) + obs-trace.
     g_obs_traced is has_obs_interrogate of ast
     # Observer programs: numeric vars are env-boxed + observed (no unboxing).
@@ -14137,7 +14304,7 @@ define emit_program(ast) as:
         else:
             rest is (append of [rest, stmts[k]])
     if (mentions_ident of [stmts, "eval"]) == 1:
-        eval_compiled_refusal_scan of [stmts, funcs, {"names": {}, "fn": "<module>", "top": null, "facts": null, "binders": {}, "caught": {}, "hidden": null}]
+        eval_compiled_refusal_scan of [stmts, funcs, {"names": {}, "fn": "<module>", "top": null, "facts": null, "binders": {}, "caught": {}, "hidden": {}}]
     # #278: anonymous functions are values. Lift them before names and
     # parameter classes are seeded so every later pass sees an ordinary
     # function value. Module captures remain live through the module env.
@@ -14152,16 +14319,25 @@ define emit_program(ast) as:
             if G_BOUND_AT[name] == null:
                 G_BOUND_AT[name] is k
     for k in range of (len of funcs):
-        check_loop_names of [funcs[k], null, null, null]
+        check_loop_names of [funcs[k], null, null]
         nst_prepare of [funcs[k], _nst_tops]
     G_LAMBDA_N[0] is 0
     G_CAPTURE_LOOP_SEQ[0] is 0
     G_CAPTURE_LOOP_USED is {}
+    g_text_handlers is {}
     G_LAMBDA_RESERVED is {}
     reserve_lambda_names of stmts
     local _lf_initial is len of funcs
-    for k in range of (len of rest):
-        lift_lambdas of [rest[k], {".#module": 1}, funcs]
+    local importing is []
+    for st in rest:
+        if st[0] == "_module_end":
+            importing is importing[:-1]
+        if st[0] == "_module_begin":
+            append of [importing, st[1]]
+        local from_module is null
+        if (len of importing) > 0:
+            from_module is importing[-1]
+        lift_lambdas of [st, {".#module": 1, ".#owner": from_module}, funcs]
     for k in range of _lf_initial:
         local _lfbound is {".#fns": {"fns": [funcs[k]], "own": null}, ".#at": ["_line", (G_FN_AT[(funcs[k])[1]])[0], null, (G_FN_AT[(funcs[k])[1]])[1]]}
         for p in range of (len of (funcs[k])[2]):
@@ -14170,6 +14346,7 @@ define emit_program(ast) as:
         local _lfan is keys of _lfa
         for j in range of (len of _lfan):
             _lfbound[(_lfan[j])] is 1
+        _lfbound[".#owner"] is G_MODULE_OWNERS[(funcs[k])[1]]
         lift_lambdas of [(fn_defaults of funcs[k]), _lfbound, funcs]
         lift_lambdas of [(funcs[k])[3], _lfbound, funcs]
     # Seed all user function NAMES first so is_tensor_call can tell a user-defined
@@ -14948,7 +15125,11 @@ define emit_program(ast) as:
     g_cur_localmarked is {}
     g_cur_fresh_for is {}
     g_cur_active_for is {}
+    g_cur_slot_for is {}
     g_cur_for_slot is {}
+    g_cur_catch is {}
+    g_catch_text is {}
+    g_text_env is null
     g_cur_for_owned is 0
     g_cur_bound_bit is {}
     g_cur_shadowbit is {}
@@ -15260,7 +15441,8 @@ define _lf_resolve(base, path) as:
 # name. DMG's debugger.eigs (a debug-branch load) calls seven such functions.
 G_NESTED_BIND is {}
 G_NESTED_READS is {}
-define nlb_scan(node, base, earliest, where) as:
+# `owner` is the imported module that `node` belongs to, or null.
+define nlb_scan(node, base, earliest, where, owner) as:
     if (type of node) != "list":
         return 0
     if (len of node) == 0:
@@ -15275,6 +15457,14 @@ define nlb_scan(node, base, earliest, where) as:
         if cast != null:
             local ids is {}
             collect_idents_all of [cast, ids]
+            if owner != null:
+                # The file works on the imported module's variables. They are
+                # in an environment (aot_code_env), except the private ones.
+                for name in concat of [keys of ids, keys of (outward_assigns of cast)]:
+                    local private is owner + "__" + name
+                    if (starts_with of [name, "_"]) and ((g_module_names[private] == 1) or (g_func_names[private] == 1)):
+                        throw of ("AOT: '" + path + "' is loaded from " + where + " and names '" + name + "', which is private to the imported module. Compiled code keeps private names where interpreted code can't find them, so this is refused. Use a name without the underscore.")
+                return 0
             # module VALUES the child reads live in C variables the interpreted
             # code cannot see: they are mirrored into the env right before the
             # load runs (G_NESTED_READS, emitted at the load statement).
@@ -15307,18 +15497,23 @@ define nlb_scan(node, base, earliest, where) as:
                     g_fn_as_value[fname] is 1
         return 0
     for k in range of (len of node):
-        nlb_scan of [node[k], base, earliest, where]
+        nlb_scan of [node[k], base, earliest, where, owner]
     return 0
 define nested_load_binds(funcs, stmts, base) as:
     for k in range of (len of funcs):
         local fn is funcs[k]
-        nlb_scan of [fn[3], base, g_first_use[(fn[1])], "function '" + (module_fn_name of fn[1]) + "'"]
+        nlb_scan of [[fn[3], fn_defaults of fn], base, g_first_use[(fn[1])], "function '" + (module_fn_name of fn[1]) + "'", G_MODULE_OWNERS[fn[1]]]
+    local importing is [null]
     for si in range of (len of stmts):
         local st is unwrap of stmts[si]
         if ((type of st) == "list") and ((len of st) > 0):
-            if (st[0] != "func") and ((_lf_target of stmts[si]) == null):
+            if st[0] == "_module_begin":
+                append of [importing, st[1]]
+            elif st[0] == "_module_end":
+                importing is importing[:-1]
+            elif (st[0] != "func") and ((_lf_target of stmts[si]) == null):
                 for ci in range of (len of st):
-                    nlb_scan of [st[ci], base, si, "a module-level block"]
+                    nlb_scan of [st[ci], base, si, "a module-level block", importing[-1]]
     return 0
 define nested_bind_lines() as:
     local o is ""
@@ -15437,19 +15632,29 @@ define eval_own_names(node, top, by_name, out) as:
         eval_own_names of [part, top, by_name, out]
     return 0
 
-# Does `node` use `name` from outside, rather than one it binds itself?
-define names_outside(node, name) as:
+# Does `node` use `name` from outside, rather than one it binds itself? With
+# `closures` 0 the nested functions and lambdas in it don't count.
+define names_outside(node, name, closures is 1) as:
     if (nst_is_node of node) == 0:
         return 0
     local t is node[0]
+    if (closures == 0) and ((t == "func") or (t == "lambda")):
+        return 0
     if ((t == "ident") or (t == "assign") or (t == "func")) and (node[1] == name):
         return 1
     if (t == "destructure") and (list_contains of [node[1], name]):
         return 1
-    if (t == "func") and (list_contains of [node[2], name]):
-        return 0
+    if t == "func":
+        if list_contains of [node[2], name]:
+            return 0
+        if (declares of [node[3], name]) == 1:
+            # Its own variable, once the `local` has run.
+            local read_after is def_before_reads_all of [node[3], [name], 1]
+            local written_after is def_before_reads_all of [node[3], [name], 2]
+            if (read_after[name] == 1) and (written_after[name] == 1):
+                return names_outside of [fn_defaults of node, name, closures]
     for part in parts_seeing of [node, name]:
-        if (names_outside of [part, name]) == 1:
+        if (names_outside of [part, name, closures]) == 1:
             return 1
     return 0
 
@@ -15473,17 +15678,17 @@ define eval_text_check(text, own) as:
 # can't find, what to call it, the top-level function it is in, that function's
 # scope_facts when it is the one around the node, which of the names belong to
 # a loop, the variables of the handlers around the node, which text does find
-# (emit_handler), and one of them that something nearer hides, or null.
+# (emit_handler), and which of those something nearer hides.
 # Text in a function or lambda defined in a handler starts there too.
 define eval_own_closure(own, fn, names) as:
     local inner is copy_map of own
     inner.fn is fn
     inner.facts is null
     inner.names is copy_map of own.names
+    inner.hidden is copy_map of own.hidden
     for name in names:
         inner.names[name] is 1
-        if own.caught[name] == 1:
-            inner.hidden is name
+        inner.hidden[name] is own.caught[name]
     return inner
 
 define eval_compiled_refusal_scan(node, funcs, own) as:
@@ -15517,8 +15722,9 @@ define eval_compiled_refusal_scan(node, funcs, own) as:
         if (ea[0] == "list") and ((len of ea) == 2) and ((len of ea[1]) == 1):
             # `f of ["x"]` passes the text (#405).
             ea is unwrap of (ea[1])[0]
-        if (ec[0] == "ident") and (ec[1] == "eval") and (ea[0] != "str") and (own.hidden != null):
-            local hidden is source_spelling of own.hidden
+        local unseen is [name for name in keys of own.hidden if own.hidden[name] == 1]
+        if (ec[0] == "ident") and (ec[1] == "eval") and (ea[0] != "str") and ((len of unseen) > 0):
+            local hidden is source_spelling of unseen[0]
             throw of ("AOT: `eval` in '" + own.fn + "' is given text that is not known at build time. If the text reads '" + hidden + "', it means the variable bound inside the `catch " + hidden + "`, but compiled code would find the caught value, so this is refused. Use two different names.")
         if (ec[0] == "ident") and (ec[1] == "eval") and (ea[0] == "str"):
             eval_text_check of [ea[1], own]
@@ -15536,16 +15742,16 @@ define eval_compiled_refusal_scan(node, funcs, own) as:
         local inner is copy_map of own
         inner.names is copy_map of own.names
         inner.binders is copy_map of own.binders
+        inner.hidden is copy_map of own.hidden
         if node[0] == "try":
             inner.names[scope[0]] is 0
-            inner.hidden is null
+            inner.hidden[scope[0]] is 0
             inner.caught is copy_map of own.caught
             inner.caught[scope[0]] is 1
         else:
             inner.names[scope[0]] is 1
             inner.binders[scope[0]] is 1
-            if own.caught[scope[0]] == 1:
-                inner.hidden is scope[0]
+            inner.hidden[scope[0]] is own.caught[scope[0]]
         return eval_compiled_refusal_scan of [scope[2], funcs, inner]
     for eki in range of (len of node):
         eval_compiled_refusal_scan of [node[eki], funcs, own]

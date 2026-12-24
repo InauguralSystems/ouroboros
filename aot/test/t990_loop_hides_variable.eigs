@@ -1,0 +1,159 @@
+# Loops over a function's own parameter, or over the variable of the `catch`
+# around them. In the body the name can mean the parameter or the caught value,
+# not the loop's element: when a closure in the body mentions some name
+# (EigenScript#3311), and when the body has no scope of its own
+# (EigenScript#3305). Only closures in the body see the element. Compiled code
+# gave the element everywhere, or refused the program.
+base is 1
+define parameter(v) as:
+    local out is []
+    for v in [7, 8]:
+        local g is (x) => x + base
+        append of [out, v]
+        append of [out, g of 1]
+    append of [out, v]
+    return out
+print of (parameter of 100)
+define assigned(v) as:
+    local out is []
+    for v in [7, 8]:
+        define g(x) as:
+            return x + v + base
+        append of [out, v]
+        v is v + 1
+        append of [out, g of 1]
+    append of [out, v]
+    return out
+print of (assigned of 100)
+define left(v) as:
+    for v in [7, 8, 9]:
+        local g is (x) => x + base
+        v is v + 1
+        if v == 102:
+            break
+    return v
+print of (left of 100)
+define never(v) as:
+    for v in []:
+        local g is (x) => x + base
+        v is v + 1
+    return v
+print of (never of 100)
+define raises(v) as:
+    try:
+        for v in [1, 2]:
+            local g is (x) => x + base
+            v is v + 1
+            throw of "out"
+    catch e:
+        return [v, e]
+print of (raises of 100)
+define nested(z) as:
+    define inner(q) as:
+        local out is []
+        for q in [1, 2]:
+            local g is (x) => abs of x
+            q is q * 100
+            append of [out, q]
+        return [out, q]
+    return inner of z
+print of (nested of 7)
+
+define caught(z) as:
+    local out is []
+    try:
+        throw of 50
+    catch v:
+        for v in [7, 8]:
+            append of [out, v]
+            v is v + 1
+        append of [out, v]
+    return out
+print of (caught of 0)
+define mentions(z) as:
+    local out is []
+    try:
+        throw of 50
+    catch v:
+        for v in [7, 8]:
+            local g is (x) => x + base
+            append of [out, v]
+            append of [out, g of 1]
+        append of [out, v]
+    return out
+print of (mentions of 0)
+# Here the loop's own scope makes the name its element again.
+define scoped(z) as:
+    local out is []
+    try:
+        throw of 50
+    catch v:
+        for v in [7, 8]:
+            define g(x) as:
+                return x + v
+            append of [out, v]
+            append of [out, g of 1]
+        append of [out, v]
+    return out
+print of (scoped of 0)
+define both(v) as:
+    local out is []
+    try:
+        throw of "caught"
+    catch v:
+        for v in [1, 2]:
+            append of [out, v]
+    append of [out, v]
+    return out
+print of (both of 5)
+define both_nested(z) as:
+    define inner(v) as:
+        try:
+            throw of "caught"
+        catch v:
+            for v in [1]:
+                return v
+    return inner of z
+print of (both_nested of 5)
+
+# Text that runs in the loop sees the caught value as well, and can assign it.
+define reads(z) as:
+    local out is []
+    try:
+        throw of "caught"
+    catch v:
+        for v in [1, 2]:
+            append of [out, eval of "v"]
+        append of [out, v]
+    return out
+print of (reads of 0)
+define writes(z) as:
+    try:
+        throw of "caught"
+    catch v:
+        for v in [1, 2]:
+            eval of "v is [v]"
+        return v
+print of (writes of 0)
+
+# In a nested function a loop over a caught name always has a scope of its own,
+# also when the name is a parameter.
+define nested_caught(v) as:
+    define f(v) as:
+        local out is []
+        for u in [0, 5]:
+            local w is 1
+            try:
+                throw of u
+            catch v:
+                for v in [1, 2]:
+                    append of [out, [v, u, w]]
+                    u is "x"
+                    w is w + v
+                    append of [out, u]
+                append of [out, [u, v, w]]
+            append of [out, [u, w]]
+        append of [out, v]
+        return out
+    return f of v
+print of (nested_caught of 5)

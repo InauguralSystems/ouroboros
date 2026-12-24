@@ -115,6 +115,12 @@ static _Thread_local int aot_error_frame_n = 0;
  * next native call or catch handles that pending error. */
 static _Thread_local int aot_pending_frame_n;
 static _Thread_local const char *aot_current_file = "<embed>";
+/* Where code that the running function gives to the interpreter starts to look
+ * for names. */
+static inline Env *aot_code_env(void) {
+    Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
+    return module ? module : g_global_env;
+}
 static void aot_enter_scope(const char *name, Env *module) {
     if (!g_has_error) aot_pending_frame_n = 0;
     if (aot_error_frame_n < AOT_FRAMES_MAX)
@@ -348,6 +354,15 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
  * inside this file's AOT_FOREIGN, where test/run.sh's call-graph gate sees it. */
 #define AOT_GATED_VM(fn, arg) (eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg))
 #define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
+/* A builtin that can call `eval` or `load_file`, as in
+ * `dispatch of [[eval], 0, text]`. */
+#define AOT_FROM_HERE(call) ({ \
+    Env *__outer = g_builtin_call_env; \
+    if (AOT_SPAWNS) g_builtin_call_env = aot_code_env(); \
+    Value *__here = (call); \
+    if (AOT_SPAWNS) g_builtin_call_env = __outer; \
+    __here; \
+})
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
 static _Thread_local int aot_depth = 0;
@@ -980,8 +995,6 @@ static void aot_handler_begin(AotHandler *h, const char *name) {
     aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
 }
 static inline void aot_handler_close(AotHandler *h) { aot_owned_close(&h->own); }
-/* The variable's new value, when a lambda on another thread can be reading. */
-static void aot_handler_set(AotHandler *h, Value *v) { aot_set(h->env, h->env->names[0], v); }
 static void aot_env_saved_begin(AotEnvSaved *r, Env *env, const char *name, Value *saved) {
     r->env = env;
     r->name = name;
@@ -2737,6 +2750,13 @@ static inline int aot_env_bound(Env *e, const char *name) {
     int i = -1, d = 0;
     return env_resolve_chain(e, name, env_hash_name(name), &i, &d) != NULL;
 }
+/* The environment of `name` for code in a `catch`, or in a closure made there,
+ * where `eval` text can declare names of its own: `scope` is the handler's. */
+static Env *aot_text_env(Env *scope, const char *name) {
+    int i = -1, d = 0;
+    Env *home = env_resolve_chain(scope, name, env_hash_name(name), &i, &d);
+    return home && home->is_loop_env ? home : g_global_env;
+}
 static Value *aot_observe_of(Env *e, const char *name, int band) {
     if (band != 0) return AOT_FOREIGN(builtin_observe(NULL));
     int oidx = -1, odepth = 0;
@@ -4370,7 +4390,7 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
-    Value *res = AOT_FOREIGN(AOT_GATED(builtin_dispatch, lst));
+    Value *res = AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(builtin_dispatch, lst)));
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
     if (g_has_error) aot_error_exit();
@@ -4722,7 +4742,8 @@ static Value *aot_sort_by(Value *arg) {
         key = slot_as_ptr(list_slot(arg, 1));
         rec = aot_fn_record(key);
     }
-    if (!rec || aot_rec_info(rec)->nparams != 1) return AOT_FOREIGN(AOT_GATED(builtin_sort_by, arg));
+    if (!rec || aot_rec_info(rec)->nparams != 1)
+        return AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(builtin_sort_by, arg)));
     Value *outer = aot_key_rec, *pair = make_list_heap(2);
     val_incref(key);
     list_append_reserved_owned(pair, slot_read_owned(list_slot(arg, 0)));
@@ -4751,25 +4772,23 @@ Value *builtin_eval(Value *arg);
 /* (round 188, #203) the compiled caller of a VM builtin that runs a chunk has
  * no VM frame, so a child's uncaught error printed its own frames and
  * stopped: the VM prints the HOST frame too (`at <module> (<path>:100)`). A
- * synthetic frame -- a static chunk named after the compiled caller
+ * synthetic frame -- a chunk named after the compiled caller
  * (aot_host_fn, set at the call site by the emitter), one code byte and a
  * one-entry line table holding the call line -- is pushed around the call so
  * vm_print_stack_trace prints the same last line. It is popped before any
  * error handling, so a longjmp to an AOT handler never leaves it behind. */
 static _Thread_local const char *aot_host_fn = "<module>";
-static _Thread_local EigsChunk aot_host_chunk;
-static _Thread_local uint8_t aot_host_code[2];
-static _Thread_local int aot_host_lines[1];
 static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
     if (fn->data.builtin == builtin_sandbox_run || fn->data.builtin == builtin_vm_run_bytecode || fn->data.builtin == builtin_eval) {
         Env *saved_call_env = g_builtin_call_env;
-        Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
-        Env *caller_env = module ? module : g_global_env;
+        Env *caller_env = aot_code_env();
         /* A compiled callback may be inside a VM builtin's synthetic catch
          * frame. In that case the VM defers all reporting to the native
          * boundary, even when the native program has no catch. */
         int native_reports = vm_error_has_handler();
-        int pushed = 0;
+        int pushed = 0, line = g_trace_current_line;
+        uint8_t code[2] = {0};
+        EigsChunk host = {0};
         /* The per-state VM is created by the first vm_execute (vm_init); a
          * program whose FIRST VM entry is this call has eigs_current->vm ==
          * NULL here, and g_vm is (*eigs_current->vm): the first cut read
@@ -4791,14 +4810,13 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         if (eigs_current->vm && g_vm.frame_count < VM_FRAMES_MAX) {
             CallFrame *hf = &g_vm.frames[g_vm.frame_count++];
             memset(hf, 0, sizeof *hf);
-            aot_host_chunk.name = (char *)aot_host_fn;
-            aot_host_chunk.src = srcbuf_new("", aot_current_file);
-            aot_host_chunk.code = aot_host_code;
-            aot_host_chunk.lines = aot_host_lines;
-            aot_host_chunk.lines_len = 1;
-            aot_host_lines[0] = g_trace_current_line;
-            hf->chunk = &aot_host_chunk;
-            hf->ip = aot_host_code + 1;
+            host.name = (char *)aot_host_fn;
+            host.src = srcbuf_new("", aot_current_file);
+            host.code = code;
+            host.lines = &line;
+            host.lines_len = 1;
+            hf->chunk = &host;
+            hf->ip = code + 1;
             hf->env = caller_env;
             hf->fn_env = caller_env;
             hf->bp = g_vm.sp;
@@ -4820,11 +4838,9 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         g_builtin_call_env = caller_env;
         Value *res = AOT_FOREIGN(AOT_GATED_VM(fn->data.builtin, arg));
         g_builtin_call_env = saved_call_env;
-        if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &aot_host_chunk) {
+        if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &host)
             g_vm.frame_count--;
-            srcbuf_decref(aot_host_chunk.src);
-            aot_host_chunk.src = NULL;
-        }
+        srcbuf_decref(host.src);
         g_try_depth = 1;
         if (g_exit_requested) exit(g_exit_code);
         if (g_has_error) {
@@ -4833,15 +4849,17 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
              * `try` catches it, rc 0); uncaught it prints and exits 1. The
              * report was already printed by the child's dispatch loop when
              * no handler was active (g_try_depth mirrored aot_try_n). In a
-             * callback the caller takes it: on a worker, thread_join. */
-            if (aot_try_n > 0 || native_reports || aot_callback_top || aot_pending_frame_n) { if (res) val_decref(res); aot_error_exit(); }
-            if (g_error_print_pending) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
-            exit(1);
+             * callback the caller takes it: on a worker, thread_join.
+             * aot_finish_call releases the operands and raises it. */
+            if (aot_try_n == 0 && !native_reports && !aot_callback_top && !aot_pending_frame_n) {
+                if (g_error_print_pending) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
+                exit(1);
+            }
         }
         return res;
     }
     if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
-    return AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg)); /* #1637 bool gate */
+    return AOT_FROM_HERE(AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {

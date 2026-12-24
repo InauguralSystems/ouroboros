@@ -411,7 +411,7 @@ for prog in test/refuse/*.eigs; do
     fail=1; continue
   fi
   vm_want=$(sed -n 's/^# VM:[[:space:]]\{0,1\}//p' "$prog")
-  if [ -n "$vm_want" ] && [ "$vm_out" != "$vm_want" ]; then
+  if grep -q '^# VM:' "$prog" && [ "$vm_out" != "$vm_want" ]; then
     echo "FAIL: refuse $name (the VM doesn't print its '# VM:' lines; if the VM changed, check whether the refusal is still needed)"
     echo "  want: $(printf '%s' "$vm_want" | tr '\n' '|' | cut -c1-200)"
     echo "  got : $(printf '%s' "$vm_out" | tr '\n' '|' | cut -c1-200)"

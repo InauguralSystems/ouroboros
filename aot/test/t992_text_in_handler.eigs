@@ -1,0 +1,163 @@
+# Text given to `eval` in a `catch` body shares the handler's variables with the
+# code around it: what the text assigns or declares, compiled code reads. It
+# read an old copy of the caught value, or found no variable.
+import _text_in_handler
+size is 3
+total is 0
+name is "main"
+state is "main"
+define nested(n) as:
+    try:
+        throw of 1
+    catch e:
+        define g(q) as:
+            return e
+        eval of "e is 5"
+        return g of 0
+print of (nested of 0)
+try:
+    throw of 1
+catch e:
+    g is (q) => [e, eval of "e is 5", e]
+    print of (g of 0)
+
+# Names that the text declares hide the module's until the handler ends.
+define area(n) as:
+    local out is []
+    try:
+        throw of n
+    catch e:
+        eval of "local size is e * 2"
+        append of [out, size * size]
+        size is size + 1
+        append of [out, [size, eval of "size"]]
+        try:
+            throw of 9
+        catch q:
+            size is [size, q]
+        append of [out, size]
+        eval of "name is \"text\""
+        append of [out, name]
+    append of [out, size]
+    return out
+print of (area of 5)
+print of [size, name]
+define passes(n) as:
+    local out is []
+    for i in [1, 2]:
+        try:
+            throw of i
+        catch e:
+            if i == 1:
+                eval of "local size is \"only once\""
+            append of [out, size]
+    return out
+print of (passes of 0)
+
+# A function called from the handler sees the module's variables.
+define add_to_total(n) as:
+    total is total + n
+    return total
+define calls(n) as:
+    try:
+        throw of n
+    catch e:
+        eval of "local total is 100"
+        local a is add_to_total of 1
+        total is total + 1
+        return [a, total]
+print of (calls of 5)
+print of total
+
+# Functions, lambdas and modules that the text defines.
+define each(xs, fn) as:
+    return [fn of x for x in xs]
+define defines(n) as:
+    try:
+        throw of n
+    catch e:
+        eval of "define twice(x) as:\n    return x * 2"
+        define inner(k) as:
+            return (twice of k) + e
+        local l is (k) => (twice of k) - e
+        return [inner of 4, l of 4, each of [[1, 2], twice]]
+print of (defines of 1)
+try:
+    throw of 1
+catch e:
+    eval of "define size(x) as:\n    return x"
+    eval of "import math"
+    print of [type of size, type of math]
+print of size
+
+# Text in a handler declares the name that the handler around it binds.
+seen is []
+define declares_again(p) as:
+    try:
+        throw of p
+    catch a:
+        try:
+            throw of p + 1
+        catch e:
+            append of [seen, [a, e]]
+            eval of "local a is a * 2"
+            append of [seen, a]
+            a is a + 100
+            a += 1
+            local by_lambda is (x) => [x, a]
+            append of [seen, [by_lambda of 1, eval of "a"]]
+        append of [seen, a]
+        try:
+            throw of 0
+        catch e:
+            eval of "local a is 50"
+            define ask(x) as:
+                return [x, a]
+            append of [seen, ask of 0]
+        return a
+print of [declares_again of 3, seen]
+
+# The inner handler binds the name of the outer one, and no text runs in it.
+define same_name(n) as:
+    local got is []
+    try:
+        throw of n
+    catch e:
+        eval of "local note is e + 1"
+        try:
+            throw of n * 2
+        catch e:
+            append of [got, [e, note, name]]
+        append of [got, e]
+    return got
+print of (same_name of 4)
+
+# `eval` as a value that a builtin calls.
+define order(n) as:
+    try:
+        throw of n
+    catch e:
+        return sort_by of [["e", "3"], eval]
+print of (order of 5)
+define look(t) as:
+    try:
+        throw of "caught"
+    catch e:
+        return dispatch of [[eval], 0, t]
+print of (look of "e")
+
+# Text run by a lambda or a function of an imported module means that module's
+# variables, wherever it is called.
+print of [_text_in_handler.show of "name", name]
+_text_in_handler.change of "state is \"changed\""
+print of [_text_in_handler.state, state]
+print of (_text_in_handler.look of "[e, name]")
+
+# Another thread changes the caught value.
+define swap(t) as:
+    try:
+        throw of "caught"
+    catch e:
+        thread_join of (spawn of [(q) => eval of q, t])
+        return e
+print of (swap of "e is 34\n0")
