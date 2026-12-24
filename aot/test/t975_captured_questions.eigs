@@ -1,0 +1,21 @@
+# `what is` and `who is` about a name that a lambda captured from a `catch` or
+# a module-level loop. Compiled code refused them. In an imported module `who
+# is` printed the compiler's own name for the variable.
+import _captured_questions
+try:
+    throw of 4
+catch e:
+    g is (x) => [x, what is e, who is e]
+    print of (g of 1)
+for i in [5]:
+    g is (x) => [x, what is i, who is i]
+    print of (g of 2)
+define make(n) as:
+    try:
+        throw of n
+    catch e:
+        return (x) => [x, what is e, who is e]
+print of ((make of 6) of 3)
+print of (_captured_questions.locals of 4)
+print of (_captured_questions.caught of 4)
+print of (_captured_questions.looped of 4)

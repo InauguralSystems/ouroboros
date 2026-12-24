@@ -5,5 +5,4 @@
 - A loop inside a function can reuse the name of a local variable that a nested function captured, and a function defined in the inner of two loops can capture its variable (#424).
 - The AOT now refuses, with the reason, nested functions whose meaning depends on the order in which the program runs: a name that is also a variable, a use that can run before the definition when the name also means a builtin or a module name, `when` or `prev` of the function, and the history of a captured variable. Most of them used to give a wrong answer (#424).
 - Calling a compiled function value with too many arguments raises the VM's error instead of dropping them (#424).
-- An imported module's function no longer writes the importing program's variable `z` when a function nested in it has a `local z` (#424).
 - A nested function or lambda that reads a module variable sees what the function around it assigns to that variable. Where it isn't known at build time whether the module has bound the name by then, or only another file binds it, the AOT refuses and says what to change (#424).

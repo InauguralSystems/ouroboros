@@ -159,7 +159,10 @@ typedef struct AotErrorSilence {
 static __thread AotErrorSilence *aot_silence_top;
 static _Thread_local AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
 static void aot_error_silence_end(const AotErrorSilence *s);
-static _Thread_local jmp_buf *aot_try_bufs[AOT_TRY_MAX];
+/* Kept here rather than in the function that has the `try`: that one is
+ * compiled at -O0, where no two buffers share stack space, and recursion runs
+ * out of stack much sooner (#466). */
+static _Thread_local jmp_buf aot_try_bufs[AOT_TRY_MAX];
 static _Thread_local int aot_try_frame_n[AOT_TRY_MAX];
 static _Thread_local Env *aot_try_call_env[AOT_TRY_MAX];
 static _Thread_local int aot_try_unobs_depth[AOT_TRY_MAX];
@@ -174,11 +177,15 @@ typedef struct AotForOwned {
     Value *saved;
 } AotForOwned;
 static _Thread_local AotForOwned *aot_for_owned_top = NULL;
-/* The compiler defines this when the program has nested functions, or lambdas
- * that capture something. Without it gcc drops their code, so that small
- * programs build faster. */
+/* The compiler defines these when the program needs them: AOT_CLOSURES for
+ * nested functions and lambdas that capture something, AOT_ENV_OWNERS for
+ * AotHandler and AotEnvSaved below. Without them gcc drops the code, so that
+ * small programs build faster. */
 #ifndef AOT_CLOSURES
 #define AOT_CLOSURES 0
+#endif
+#ifndef AOT_ENV_OWNERS
+#define AOT_ENV_OWNERS 0
 #endif
 /* The nested functions of one activation, loop iteration or catch body (see
  * "nested functions" below), owned through the same chain so that an error
@@ -186,6 +193,16 @@ static _Thread_local AotForOwned *aot_for_owned_top = NULL;
 typedef struct AotScope { AotForOwned own; Value *defs; } AotScope;
 static EigsSlot aot_scope_mark;
 static void aot_scope_end(Value *defs);
+/* The body of a `catch` whose variable lives in an environment, because the
+ * observer or `eval` text looks for it by name. While the body runs, `eval`
+ * starts from there (aot_call_vm_builtin). */
+typedef struct AotHandler { AotForOwned own; Env *env, *outer; int frame; } AotHandler;
+static EigsSlot aot_handler_mark;
+/* A `for` over a variable that lives in an environment. own.saved is the value
+ * it had, which comes back. */
+typedef struct AotEnvSaved { AotForOwned own; Env *env; const char *name; } AotEnvSaved;
+static EigsSlot aot_env_mark;
+static void aot_env_owner_drop(AotForOwned *r);
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
     aot_for_owned_top = r;
@@ -198,6 +215,8 @@ static inline void aot_for_owned_drop(void) {
         Value *defs = scope->defs;
         scope->defs = NULL;
         aot_scope_end(defs);
+    } else if (AOT_ENV_OWNERS && (r->slot == &aot_handler_mark || r->slot == &aot_env_mark)) {
+        aot_env_owner_drop(r);
     } else if (r->slot) {
         slot_decref(*r->slot);
         *r->slot = r->saved ? slot_from_value(r->saved) : slot_null();
@@ -215,10 +234,12 @@ static void __attribute__((noinline, cold, noreturn)) aot_owned_error(const char
     fprintf(stderr, "AOT loop ownership %s error\n", what);
     abort();
 }
-static inline __attribute__((always_inline)) void aot_for_owned_end(AotForOwned *r) {
-    if (aot_for_owned_top != r) { AOT_APART(); aot_owned_error("order"); }
-    aot_for_owned_drop();
-}
+/* A macro, because it has to be inline everywhere, and at -O0 each parameter
+ * of an inlined function takes stack space of its own. */
+#define aot_for_owned_end(r) ({ \
+    if (aot_for_owned_top != (r)) { AOT_APART(); aot_owned_error("order"); } \
+    aot_for_owned_drop(); \
+})
 /* A parameter's default value. The callee made it, so the callee lets go of
  * it: when it returns, or when an error passes by (then the cleanup has
  * nothing left to do). Reading a parameter that has no value yet gives NULL. */
@@ -268,13 +289,13 @@ static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
     g_loop_iterations = saved;
     return stop;
 }
-static void aot_try_push(jmp_buf *b) {
+static jmp_buf *aot_try_push(void) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
     aot_try_silence[aot_try_n] = aot_silence_top;
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
     aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
-    aot_try_bufs[aot_try_n++] = b;
+    return &aot_try_bufs[aot_try_n++];
 }
 static void aot_try_pop(void) { if (aot_try_n > 0) aot_try_n--; }
 static void aot_try_pop_to(int n) { if (n >= 0 && n < aot_try_n) aot_try_n = n; }
@@ -393,7 +414,7 @@ static void aot_error_exit(void) {
         aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
         g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
         g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
-        longjmp(*aot_try_bufs[aot_try_n - 1], 1);
+        longjmp(aot_try_bufs[aot_try_n - 1], 1);
     }
     /* User `throw` preserves and prints its payload; ordinary structured
      * runtime errors receive the location-bearing Error header. */
@@ -854,14 +875,18 @@ static inline Value *aot_tmp(Value *v);
  * A list, dict, buffer or text builder belongs to the thread that made it,
  * also after that thread has ended. Another thread that reads it from a shared
  * variable gets the VM's error. For a handle or a module it gets a view.
- * The compiler defines AOT_SPAWNS when the program mentions `spawn`; without
- * it the check costs nothing. */
+ * The compiler defines AOT_SPAWNS when the program mentions `spawn` or runs
+ * code that only the interpreter sees; without it the check costs nothing. */
 #ifndef AOT_SPAWNS
 #define AOT_SPAWNS 0
 #endif
-static int aot_worker_ran;                       /* a worker has run compiled code */
+static int aot_threads_ran;                      /* a thread has been started */
+static Value *aot_spawn(Value *arg) {
+    __atomic_store_n(&aot_threads_ran, 1, __ATOMIC_RELAXED);
+    return AOT_FOREIGN(builtin_spawn(arg));
+}
 static inline int aot_owners_matter(void) {
-    return AOT_SPAWNS && __builtin_expect(__atomic_load_n(&aot_worker_ran, __ATOMIC_RELAXED), 0);
+    return AOT_SPAWNS && __builtin_expect(__atomic_load_n(&aot_threads_ran, __ATOMIC_RELAXED), 0);
 }
 /* What this thread gets for v. Takes over the reference to v. */
 static __attribute__((noinline)) Value *aot_reader(Value *v) {
@@ -942,6 +967,36 @@ static Value *aot_getb_named(Env *g, const char *name) {
 }
 static void aot_set(Env *g, const char *name, Value *val) {
     env_set_local_owned(g, name, val);     /* adopts val's birth ref */
+}
+
+/* `name` is the source spelling, and the first name in the environment. */
+static void aot_handler_begin(AotHandler *h, const char *name) {
+    AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
+    h->outer = f->module;
+    h->env = env_new(h->outer ? h->outer : g_global_env);
+    h->env->is_loop_env = 1;    /* like OP_LOOP_ENV_FRESH */
+    aot_set(h->env, name, aot_take_error_value());
+    f->module = h->env;
+    aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
+}
+static inline void aot_handler_close(AotHandler *h) { aot_owned_close(&h->own); }
+/* The variable's new value, when a lambda on another thread can be reading. */
+static void aot_handler_set(AotHandler *h, Value *v) { aot_set(h->env, h->env->names[0], v); }
+static void aot_env_saved_begin(AotEnvSaved *r, Env *env, const char *name, Value *saved) {
+    r->env = env;
+    r->name = name;
+    aot_for_owned_begin(&r->own, &aot_env_mark, saved);
+}
+static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
+    if (r->slot == &aot_handler_mark) {
+        AotHandler *h = (AotHandler *)r;
+        aot_error_frames[h->frame].module = h->outer;
+        env_decref(h->env);
+    } else {
+        AotEnvSaved *e = (AotEnvSaved *)r;
+        aot_set(e->env, e->name, r->saved);
+        r->saved = NULL;
+    }
 }
 
 /* ---- nested functions (#424) ----------------------------------------------
@@ -1226,12 +1281,29 @@ static inline void aot_cap_drop(AotCap *c) {
  * another thread takes its own reference under the lock of the assignment. */
 static AotCap aot_cell_load(Value *rec, int i) {
     Value *cell = slot_as_ptr(list_slot(rec, AOT_REC_CAPS + i));
+    if (cell->type == VAL_FN) {
+        Env *env = cell->data.fn.closure;
+        env_dump_lock(env);
+        EigsSlot now = env->values[0];
+        slot_incref(now);
+        env_dump_unlock(env);
+        return (AotCap){now, slot_null()};
+    }
     int locked = g_vm_multithreaded;
     if (locked) pthread_mutex_lock(&aot_scope_lock);
     EigsSlot s = list_slot(cell, 0);
     slot_incref(s);
     if (locked) pthread_mutex_unlock(&aot_scope_lock);
     return (AotCap){s, slot_null()};
+}
+/* The variable of a handler that has an environment, as a cell. */
+static EigsSlot aot_handler_cell(AotHandler *h) {
+    env_mark_captured(h->env);
+    return slot_from_heap(make_fn("<cell>", NULL, 0, h->env));
+}
+/* The environment that a closure captured from the handler that made it. */
+static inline Env *aot_rec_env(Value *rec, int i) {
+    return slot_as_ptr(list_slot(rec, AOT_REC_CAPS + i))->data.fn.closure;
 }
 static void aot_cell_set(EigsSlot *cell, Value *v) {
     EigsSlot s = eigs_slot_adopt(v);
@@ -3265,8 +3337,18 @@ static __attribute__((noinline)) void aot_handle_miss(const Value *handle, const
  * refcount pair on that path. Result ownership is unchanged. */
 /* Only language reads raise. Keep the presence bit separate from the
  * slot so a present null survives, including through a borrowed base. */
+/* A module's variable when it can belong to another thread, which is an error. */
+static __attribute__((noinline)) EigsSlot aot_module_slot(Value *ns, const char *key, int *found) {
+    AotErrorSilence es;
+    aot_error_silence_begin(&es);
+    EigsSlot value = dict_get_slot(ns, key, found);
+    aot_error_silence_end(&es);
+    if (g_has_error) aot_error_exit();
+    return value;
+}
 static inline EigsSlot aot_member_slot(Value *target, const char *key, int *found) {
-    EigsSlot value = dict_get_slot(target, key, found);
+    EigsSlot value = target->module_ns && aot_owners_matter()
+        ? aot_module_slot(target, key, found) : dict_get_slot(target, key, found);
 #ifdef EIGS_MODULE_MEMBER_ERRORS
     if (!*found && target->module_ns) {
         AotErrorSilence silence;
@@ -3425,6 +3507,8 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
                       .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
     cb.single_list = wrapper == aot_single_list_target;
     aot_single_list_target = NULL;
+    /* A worker has no `<module>` frame, so it can go one call deeper. */
+    if (!cb.prev && value_owner()) aot_depth = -1;
     int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
     long tensor_mark = aot_tframe_enter();
     int runtime_try_depth = g_try_depth;
@@ -3432,8 +3516,6 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     int unobs = g_unobserved_depth, line = g_trace_current_line;
     const char *file = aot_current_file;
     aot_callback_top = &cb;
-    if (value_owner() && !__atomic_load_n(&aot_worker_ran, __ATOMIC_RELAXED))
-        __atomic_store_n(&aot_worker_ran, 1, __ATOMIC_RELAXED);
     Value *result;
     if (setjmp(cb.handler) == 0) {
         result = aot_settle_owned(arg, AOT_FOREIGN(fn(arg)));
@@ -3806,8 +3888,8 @@ static inline void aot_lv_index_add_slots(EigsSlot *dst, EigsSlot target,
  * compiled unit's AST. A module loaded at RUN time (computed path, so never
  * spliced) is interpreted by the linked VM, and its task_spawn enqueued a task
  * that nothing ever pumped: native main() has no VM run loop, so task_join
- * returned its placeholder null at rc 0 -- silent wrong. Rebinding the name in
- * the global env at boot turns that into a named death at the call, the same
+ * returned its placeholder null at rc 0 -- silent wrong. Rebinding the name
+ * at boot turns that into a named death at the call, the same
  * shape the VM uses for sandbox-blocked builtins. task_spawn is the only
  * scheduler entry point (the other task_* builtins match the VM's
  * no-scheduler behaviour without it). */
@@ -3817,8 +3899,10 @@ static Value *aot_task_spawn_no_loop(Value *arg) {
              "AOT: task_spawn -- no run loop: cooperative tasks are pumped by the VM dispatch loop, which a native program does not have; interpreted code reached it at run time (eval, or a load the emitter could not splice) (ouroboros#188)");
     return make_null();
 }
-static void aot_no_loop_rebinds(Env *g) {
-    aot_set(g, "task_spawn", make_builtin(aot_task_spawn_no_loop));
+/* Interpreted modules see the builtins too, but not the global env. */
+static void aot_replace_builtins(void) {
+    aot_set(g_builtin_env, "task_spawn", make_builtin(aot_task_spawn_no_loop));
+    aot_set(g_builtin_env, "spawn", make_builtin(aot_spawn));
 }
 static void aot_args(int argc, char **argv) {
     char **shifted = (char**)malloc(((size_t)argc + 1) * sizeof(char*));

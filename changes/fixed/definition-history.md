@@ -1,0 +1,1 @@
+- `prev of x`, `what is x at N` and `when is x` include the definitions of a function named `x`.

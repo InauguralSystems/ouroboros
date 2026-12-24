@@ -1,6 +1,7 @@
 # EXPECT: 'inner' loops over 'q', its own parameter
-# The same (EigenScript#3311) in a nested function that assigns the variable:
-# VM [[700, 70000], 70000].
+# A loop over a parameter with a closure in its body, in a nested function that
+# also assigns the variable: the VM's `q` is the parameter (EigenScript#3311).
+# VM: [[700, 70000], 70000]
 define f(n) as:
     define inner(q) as:
         local out is []

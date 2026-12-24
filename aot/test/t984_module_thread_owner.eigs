@@ -1,0 +1,100 @@
+# `m.x` on a thread that didn't make the value: the VM raises for a list, dict
+# or closure over one, and gives a text, number or handle. Compiled code gave
+# null and only noticed the error at some later call.
+import _module_thread_owner
+m is _module_thread_owner
+define show(e) as:
+    if (type of e) == "dict":
+        return [e.kind, e.message]
+    return ["thrown", e]
+define attempt(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return show of e
+define on_worker(f, x) as:
+    return thread_join of (spawn of [attempt, f, x])
+define whole(q) as:
+    return _module_thread_owner.items
+define element(q) as:
+    return _module_thread_owner.items[0]
+define length(q) as:
+    return len of _module_thread_owner.items
+define loop_over(q) as:
+    for x in _module_thread_owner.items:
+        q is q + x
+    return q
+define set_element(q) as:
+    _module_thread_owner.items[0] is 5
+    return "written"
+define field(q) as:
+    return _module_thread_owner.d.k
+define text(q) as:
+    return _module_thread_owner.label
+define by_key(q) as:
+    return [_module_thread_owner["label"], _module_thread_owner["items"]]
+define number(q) as:
+    return _module_thread_owner.n + 1
+define handle(q) as:
+    send of [_module_thread_owner.ch, 4]
+    return recv of _module_thread_owner.ch
+define closure(q) as:
+    return _module_thread_owner.g of 1
+define fresh(q) as:
+    return (_module_thread_owner.make of 3) of 2
+define alias(q) as:
+    local z is _module_thread_owner
+    return [z.label, z.items]
+define its_function(q) as:
+    return _module_thread_owner.own_items of 0
+define as_text(q) as:
+    return f"{_module_thread_owner.items}"
+define in_condition(q) as:
+    if _module_thread_owner.items:
+        return "yes"
+    return "no"
+define missing(q) as:
+    return _module_thread_owner.nope
+for f in [whole, element, length, loop_over, set_element, field, text, by_key, number, handle]:
+    print of (on_worker of [f, 0])
+for f in [closure, fresh, alias, its_function, as_text, in_condition, missing]:
+    print of (on_worker of [f, 0])
+
+# The error comes where the member is read: nothing after it runs.
+count is 0
+define stops(q) as:
+    local x is _module_thread_owner.items
+    count is count + 1
+    return x
+define stops_in_list(q) as:
+    local r is [_module_thread_owner.items, q]
+    count is count + 10
+    return "went on"
+define stops_in_test(q) as:
+    if _module_thread_owner.items == null:
+        count is count + 100
+    return "went on"
+define caught_inside(q) as:
+    local got is "none"
+    try:
+        got is _module_thread_owner.items
+    catch e:
+        got is e.message
+    return got
+for f in [stops, stops_in_list, stops_in_test, caught_inside]:
+    print of [on_worker of [f, 0], count]
+
+# the module as an argument
+define by_argument(m) as:
+    return [m.label, m.n, (m.make of 4) of 5]
+define list_by_argument(m) as:
+    return m.items
+define replaces(m) as:
+    m.items is [5, 6]
+    return m.items
+print of (on_worker of [by_argument, m])
+print of (on_worker of [list_by_argument, m])
+print of (on_worker of [replaces, m])
+print of (attempt of [list_by_argument, m])
+_module_thread_owner.items is [7, 8]
+print of _module_thread_owner.items

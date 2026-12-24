@@ -1,0 +1,10 @@
+# EXPECT: eval code in 'g' names 'y', which belongs to that function
+# In a nested function the text sees every variable, also a plain local.
+# Compiled code ran the text at module level and found no `y`.
+# VM: 7
+define f(a) as:
+    define g(q) as:
+        local y is 7
+        return eval of "y"
+    return g of 1
+print of (f of 1)

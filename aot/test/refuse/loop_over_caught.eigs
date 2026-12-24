@@ -1,6 +1,8 @@
 # EXPECT: 'f' loops over 'e', inside the `catch` that binds it
 # EigenScript#3305: in a function the VM reads the caught value on every pass
-# here ("boom" twice), and at module level the loop variable.
+# here, and at module level the loop variable.
+# VM: boom
+# VM: boom
 define f(n) as:
     try:
         throw of "boom"

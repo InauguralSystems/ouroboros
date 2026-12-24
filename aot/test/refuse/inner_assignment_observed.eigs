@@ -1,0 +1,16 @@
+# EXPECT: 'f' assigns 'r', the variable of a loop, in a loop or `catch` inside that one
+# t981 with an observed variable: which of the two `report` means depends on
+# the scope it stands in (EigenScript#3317).
+# VM: [1, "equilibrium", 2, "equilibrium"]
+r is 100
+define f(rows) as:
+    local out is []
+    for r in rows:
+        try:
+            throw of r
+        catch e:
+            r is 0
+        append of [out, r]
+        append of [out, report of r]
+    return out
+print of (f of ([1, 2]))

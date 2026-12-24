@@ -1,0 +1,58 @@
+# The same with an observed variable: the loop's value is gone, and putting the
+# old one back is not an observation.
+define asked(n) as:
+    local j is 25
+    local before is report of n
+    try:
+        for j in [1]:
+            throw of "out"
+    catch e:
+        return [before, j]
+print of (asked of 5)
+define nested(c) as:
+    define f(n) as:
+        local j is 25
+        local before is report of n
+        try:
+            for j in [1]:
+                throw of "out"
+        catch e:
+            return [before, j]
+    return f
+print of ((nested of 0) of 5)
+define observed(z) as:
+    local v is 5
+    local out is []
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                throw of "out"
+    catch e:
+        append of [out, [v, report of v]]
+    v is v + 1
+    append of [out, [v, report of v]]
+    return out
+print of (observed of 0)
+define changes(z) as:
+    local v is 5
+    local w is [1]
+    for k in range of 3:
+        try:
+            for v in [10, 20, "s"]:
+                for w in [v, 2]:
+                    if v == "s":
+                        throw of "out"
+        catch e:
+            v is v + 1
+            append of [w, k]
+    return [v, report of v, w, report of w]
+print of (changes of 0)
+define leaves(z) as:
+    local v is 5
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                return [v, report of v]
+    catch e:
+        return "no"
+print of (leaves of 0)

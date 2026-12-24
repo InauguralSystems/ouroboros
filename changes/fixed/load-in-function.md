@@ -1,0 +1,1 @@
+- A file that a function loads can use names of the program for variables of its own functions. The program was refused because the file seemed to assign the program's variable.

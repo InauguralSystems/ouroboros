@@ -1,1 +1,3 @@
-- `eval` text is refused when it names a variable, parameter or nested function of the function or lambda around it that the VM lets it see, or the variable of a `for` or `catch` around it. Compiled programs looked the name up in the module and could use another value. Text that isn't known at build time is refused inside a `catch` with a variable.
+- `eval` text is refused when it names a variable, parameter or nested function of the function or lambda around it that the VM lets it see, or the variable of a `for` or `catch` around it. Compiled programs looked the name up in the module and could use another value.
+- Text given to `eval` in a `catch` sees the caught value and can assign it, as in the interpreter, also from a function or lambda made there.
+- A value that `eval` text replaces while the statement around it still uses it (`f of [xs, eval of "xs is 5"]`) is freed after the statement. Compiled programs crashed.

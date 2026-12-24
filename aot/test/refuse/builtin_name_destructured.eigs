@@ -1,5 +1,7 @@
 # EXPECT: `len is ...` inside a function writes the GLOBAL builtin binding
-# ouroboros#434: the same for a builtin's name (VM: abc; compiled: 3).
+# ouroboros#434: destructuring onto a builtin's name in a function rebinds the
+# builtin. Compiled code kept it (3).
+# VM: abc
 define k(fs) as:
     [len, other] is fs
     return 0

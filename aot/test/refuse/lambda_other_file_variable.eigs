@@ -1,5 +1,5 @@
 # EXPECT: lambda capturing enclosing function binding 'total'
-# The same as nested_other_file_variable, with a lambda.
+# nested_other_file_variable with a lambda in place of the nested function.
 load_file of "_nested_other_file.eigs"
 define adder(v) as:
     total is v

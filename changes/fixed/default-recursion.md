@@ -1,0 +1,1 @@
+- A function whose parameter default calls the function again raises `call stack overflow`, like in the interpreter. Compiled programs crashed.

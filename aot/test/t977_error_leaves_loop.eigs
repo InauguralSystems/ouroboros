@@ -1,0 +1,130 @@
+# An error that leaves a `for` and is caught in the same function: a variable
+# that had a value before the loop has it again. Compiled code left the loop's
+# value there. For a parameter, and for the variable of a loop or `catch`
+# around without a scope of its own, the VM does leave it.
+x is "module"
+define number(z) as:
+    local v is 5
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                throw of "out"
+    catch e:
+        return [v, e]
+define text(z) as:
+    local v is "five"
+    try:
+        for v in ["a", "b"]:
+            if v == "b":
+                throw of "out"
+    catch e:
+        return [v, e]
+define parameter(v) as:
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                throw of "out"
+    catch e:
+        return [v, e]
+define loop_variable(z) as:
+    for v in [1, 2]:
+        try:
+            for v in [10, 20]:
+                if v == 20:
+                    throw of "out"
+        catch e:
+            return [v, e]
+define module_name(z) as:
+    try:
+        for x in [10, 20]:
+            if x == 20:
+                throw of "out"
+    catch e:
+        return [x, e]
+define with_closure(z) as:
+    local v is 5
+    try:
+        for v in [10, 20]:
+            define g(d) as:
+                return [v, z]
+            if v == 20:
+                throw of (g of 1)
+    catch e:
+        return [v, e]
+define captured(z) as:
+    local v is 5
+    define g(d) as:
+        return v
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                throw of "out"
+    catch e:
+        return [v, g of 1, e]
+for f in [number, text, parameter, loop_variable, module_name, with_closure, captured]:
+    print of (f of 7)
+print of x
+define nested(cap) as:
+    define local_(z) as:
+        local v is [7]
+        try:
+            for v in [10]:
+                throw of "out"
+        catch e:
+            return v
+    define parameter_(v) as:
+        try:
+            for v in [10]:
+                throw of "out"
+        catch e:
+            return v
+    define caught_(z) as:
+        try:
+            throw of 7
+        catch v:
+            try:
+                for v in [10]:
+                    throw of "out"
+            catch e:
+                return v
+    define loop_(z) as:
+        for v in ["a"]:
+            try:
+                for v in ["b"]:
+                    throw of "out"
+            catch e:
+                return v
+    return [local_, parameter_, caught_, loop_]
+for g in nested of 0:
+    print of (g of 5)
+w is 3
+try:
+    for w in [10, 20]:
+        if w == 20:
+            throw of "out"
+catch e:
+    print of w
+for q in [1, 2]:
+    try:
+        for q in [10, 20]:
+            if q == 20:
+                throw of "out"
+    catch e:
+        print of q
+
+# the error passes several loops on its way, and the loops run again
+define many(z) as:
+    local out is []
+    local v is "own"
+    for k in range of 3:
+        try:
+            for v in [1, 2]:
+                for v in [10, 20]:
+                    for v in ["a", "b"]:
+                        if (k == 1) and (v == "b"):
+                            throw of k
+        catch e:
+            append of [out, [e, v]]
+        append of [out, v]
+    return out
+print of (many of 0)

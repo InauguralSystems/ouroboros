@@ -1,0 +1,139 @@
+# An error that leaves a loop puts the old value of the variable back, also
+# when it is a number that the function keeps in a C variable (see t977).
+define half(n) as:
+    local v is 1.5
+    try:
+        for v in [2.5, 3.5]:
+            if v > n:
+                throw of "out"
+    catch e:
+        return [v, v * 2]
+    return [v, v + 0.25]
+print of (half of 3)
+print of (half of 9)
+define keeps(n) as:
+    local total is 0.5
+    local i is 0
+    try:
+        loop while i < 5:
+            i is i + 1
+            total is total + 0.25
+            if i == n:
+                throw of total
+    catch e:
+        return [total, i, e]
+    return [total, i]
+print of (keeps of 2)
+print of (keeps of 9)
+define changes(n) as:
+    local r is 0.5
+    try:
+        r is r * 3
+        throw of "x"
+    catch e:
+        r is r + 1
+    return r
+print of (changes of 0)
+define param(v, w) as:
+    try:
+        for v in [2.5, 3.5]:
+            for w in [0.5]:
+                if v > 3:
+                    throw of "out"
+    catch e:
+        return [v, w]
+    return [v, w]
+print of (param of [1.25, 2.25])
+print of (param of [1, 2])
+define in_nested(n) as:
+    local a is 1.5
+    local b is 2.5
+    define g(z) as:
+        local a is z + 0.5
+        try:
+            for a in [7.5, 8.5]:
+                if a > z:
+                    throw of a
+        catch e:
+            return [a, e, b]
+        return [a, b]
+    return [g of 8, g of 9, a]
+print of (in_nested of 0)
+define counts(n) as:
+    local x is 0.1
+    local s is 0.0
+    for i in range of n:
+        try:
+            x is x * 1.5
+            if i % 3 == 2:
+                throw of "third"
+            s is s + x
+        catch e:
+            s is s - 1
+            x is 0.1
+    return s
+print of (counts of 10)
+define after(n) as:
+    try:
+        for v in [2.5, 3.5]:
+            v is v * 2
+            if v > n:
+                throw of "out"
+    catch e:
+        v is 0.25
+    return v
+print of (after of 6)
+define in_loop(n) as:
+    local out is []
+    for v in [1.5, 2.5]:
+        try:
+            for v in [7.5, 8.5]:
+                if v > n:
+                    throw of "out"
+        catch e:
+            append of [out, v]
+        append of [out, v]
+    return out
+print of (in_loop of 8)
+print of (in_loop of 9)
+define captured(n) as:
+    local v is 1.5
+    define look(z) as:
+        return v + z
+    try:
+        for v in [2.5, 3.5]:
+            if v > n:
+                throw of "out"
+    catch e:
+        return [v, look of 1]
+    return [v, look of 2]
+print of (captured of 3)
+print of (captured of 5)
+define late(n) as:
+    local w is 0.0
+    if n > 1:
+        local v is 4.5
+        w is v
+    try:
+        for v in [0.5, 1.5]:
+            w is w + v
+            if v > 1:
+                throw of w
+    catch e:
+        w is w + e
+    return w
+print of [late of 0, late of 2]
+define twice(n) as:
+    local v is 1.5
+    local out is []
+    for k in range of 3:
+        try:
+            for v in [2.5, 3.5]:
+                v is v + k
+                if v > n:
+                    throw of v
+        catch e:
+            append of [out, [v, e]]
+        v is v + 1
+    return [out, v]
+print of (twice of 4)

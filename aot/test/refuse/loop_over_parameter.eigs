@@ -1,6 +1,7 @@
 # EXPECT: loops over 'q', its own parameter, and the loop's body holds a function or lambda
 # EigenScript#3311: with a closure in the body that mentions an outside name,
-# the VM's `q` is the parameter there: [7, 7]. Compiled code printed [1, 2].
+# the VM's `q` is the parameter there. Compiled code printed [1, 2].
+# VM: [7, 7]
 base is 10
 define f(q) as:
     local out is []

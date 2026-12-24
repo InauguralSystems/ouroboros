@@ -1,1 +1,1 @@
-- A call of a function with many loops or list values takes less stack, up to 12 times less, so deep recursion in it no longer ends in a crash (part of #466). gcc gave each of those values its own place for the whole call.
+- A call of a function with many loops or list values takes less stack, up to 12 times less, so deep recursion in it no longer ends in a crash (part of #466). gcc gave each of those values its own place for the whole call. A function with several `try` blocks takes up to 40% less.

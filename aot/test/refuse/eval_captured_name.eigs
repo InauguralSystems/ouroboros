@@ -1,6 +1,7 @@
 # EXPECT: eval code in 'count' names 'seen', which belongs to that function
-# `show` mentions `seen`, so the VM keeps it by name and the text changes it
-# (VM 6). Compiled code printed 5.
+# `show` mentions `seen`, so the VM keeps it by name and the text changes it.
+# Compiled code printed 5.
+# VM: 6
 define count(n) as:
     seen is n
     define show(k) as:

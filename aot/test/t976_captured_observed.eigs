@@ -1,0 +1,24 @@
+# A lambda that captures a caught value which the handler assigns and
+# observes. Compiled code refused it.
+try:
+    throw of 4
+catch e:
+    g is (x) => [x, e]
+    e is e + 1
+    print of [g of 1, report of e]
+    e is e * 9
+    print of [g of 2, report of e]
+define seen(n) as:
+    local out is []
+    try:
+        throw of n
+    catch e:
+        append of [out, report of e]
+        local h is (x) => [x, e]
+        e is n * 3
+        append of [out, h of 1]
+        e is n * 9
+        append of [out, [report of e, improving of e, h of 2]]
+    return out
+print of (seen of 4)
+print of (seen of 5)

@@ -1,0 +1,69 @@
+# A function with `try` blocks takes little more stack per call than one
+# without: 4000 calls deep has to fit. Each `try` kept its own 200-byte jump
+# buffer in the frame and each scope its own space, because such a function is
+# compiled without optimization (#466).
+define walk(n) as:
+    local out is []
+    try:
+        append of [out, [n]]
+    catch e:
+        append of [out, e]
+    try:
+        throw of n
+    catch e:
+        append of [out, e]
+    try:
+        for x in [n, n + 1]:
+            append of [out, x]
+    catch e:
+        append of [out, e]
+    try:
+        append of [out, out[9]]
+    catch e:
+        append of [out, e.kind]
+    try:
+        append of [out, len of out]
+    catch e:
+        append of [out, e]
+    try:
+        append of [out, "a" + (str of n)]
+    catch e:
+        append of [out, e]
+    if n == 0:
+        return out
+    return walk of (n - 1)
+print of (walk of 4000)
+
+# every `try` that is open at the same time needs its own buffer
+define nested(n) as:
+    local out is []
+    try:
+        try:
+            try:
+                throw of 1
+            catch e:
+                append of [out, e]
+                throw of 2
+        catch e:
+            append of [out, e]
+            throw of 3
+    catch e:
+        append of [out, e]
+    if n > 0:
+        try:
+            append of [out, nested of (n - 1)]
+            throw of 4
+        catch e:
+            append of [out, e]
+    return out
+print of (nested of 2)
+define passes(n) as:
+    if n == 0:
+        throw of "from the bottom"
+    try:
+        return passes of (n - 1)
+    catch e:
+        if n < 4:
+            throw of (e + "|" + (str of n))
+        return e
+print of (passes of 6)
