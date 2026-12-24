@@ -812,6 +812,37 @@ def gen_spawn_join(r):
         lines += ["    tot is tot + v"]
         lines += ["print of tot", "for p in ps:", "    print of (thread_join of p)"]
     return "\n".join(lines) + "\n"
+def gen_byte_buffer(r):
+    # byte_buffer elements by name, through a parameter and through a dict
+    # field: reads, stores, compound stores, slices, loops, and stores whose
+    # index or value the VM rejects. Every error is caught and printed, so one
+    # program covers several.
+    n = r.randint(2, 7)
+    init = [r.randint(0, 255) for _ in range(n)]
+    good = lambda: r.choice([r.randrange(n), -r.randint(1, n)])
+    index = lambda: good() if r.random() < 0.75 else r.choice([n, -n - 1, "0.5", '"k"', "null"])
+    value = lambda: r.randint(0, 255) if r.random() < 0.75 else r.choice([256, -1, "2.5", '"v"', "null", "7.0"])
+    lines = [f"b is byte_buffer of {init}", f'm is {{"data": byte_buffer of {n}, "k": 1}}',
+             "define put(d, i, v) as:", "    d[i] is v", "    return d[i]",
+             "define total(d) as:", "    local t is 0", "    for x in d:", "        t is t + x", "    return t",
+             "define peek(d, i) as:", "    local a is d[i]", "    if a > 100:", "        return a - 100",
+             "    return a * 2"]
+    for _ in range(r.randint(8, 14)):
+        d = r.choice(["b", "m.data"])
+        body = r.choice([
+            lambda: [f"{d}[{index()}] is {value()}"],
+            lambda: [f"{d}[{index()}] {r.choice(['+=', '-=', '*='])} {r.randint(1, 9)}"],
+            lambda: [f"print of (put of [{d}, {index()}, {value()}])"],
+            lambda: [f"print of (peek of [{d}, {index()}])"],
+            lambda: [f"print of [{d}[{good()}] {r.choice(['+', '-', '*', '/', '&', '<', '=='])} {_pint(r)}, {d}[{good()}]]"],
+            lambda: [f"s is {d}[{r.randint(0, n)}:{r.randint(0, n + 1)}]", "print of [total of s, len of s, s]"],
+            lambda: [f"print of [x + {_int(r)} for x in {d}]"],
+            lambda: [f"print of [total of {d}, {d}]"],
+        ])()
+        lines += ["try:"] + ["    " + l for l in body] + ["catch e:", "    print of e.message"]
+    lines.append("print of [[x for x in b], [x for x in m.data]]")
+    return "\n".join(lines) + "\n"
+
 
 GENERATORS = [gen_precedence, gen_sci_literals, gen_arith, gen_function_returns,
               gen_loop_accum, gen_fstring, gen_soft_keyword_idents, gen_list_ops,
@@ -821,7 +852,7 @@ GENERATORS = [gen_precedence, gen_sci_literals, gen_arith, gen_function_returns,
               # appended LAST so `--only <the 17 above>` replays every old seed
               gen_container_borrow_args, gen_closures_values, gen_bool_values,
               gen_try_messages, gen_buffer_elementwise, gen_buffer_reduce,
-              gen_spawn_join]
+              gen_spawn_join, gen_byte_buffer]
 
 
 # ---- harness ---------------------------------------------------------------

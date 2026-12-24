@@ -1,0 +1,73 @@
+# byte_buffer elements (#449): reads, stores, slices, loops and every error.
+# A byte reads as an int; a buffer's element reads as a float.
+define message(f, arg) as:
+    try:
+        f of (arg)
+    catch e:
+        return e.message
+    return "no error"
+
+b is byte_buffer of [5, 6, 250]
+print of [b[0], b[-1], len of b, type of b, b]
+b[0] is 7
+b[1] += 3
+b[2] is 4.0
+print of [b[0], b[1], b[2], b[1] / 4, b[1] * 2.5, b[1] == 9]
+print of [what is b, str of b, b == (byte_buffer of [7, 9, 4])]
+floats is buffer of 1
+floats[0] is 7
+print of [floats[0], b[0]]
+
+# As a list, through a slice, a loop and a comprehension.
+part is b[1:3]
+part[0] is 99
+print of [part, part[0], b[1], len of b[0:0]]
+total is 0
+for x in b:
+    total is total + x
+print of [total, [x * 2 for x in b], [i for i in b if i > 4]]
+names is ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+print of names[b[0]]
+
+# Through a parameter and a dict field, with every kind of index.
+define poke(m, i, v) as:
+    m.data[i] is v
+    m.data[i + 1] += 2
+    local sum is 0
+    local k is 0
+    loop while k < (len of m.data):
+        sum is sum + m.data[k]
+        k is k + 1
+    if m.data[i] == v:
+        sum is sum + 1000
+    return sum
+mem is {"data": byte_buffer of 8, "n": 1}
+print of (poke of [mem, 3, 200])
+print of (poke of [mem, 4, 17])
+print of [mem.data[-3], mem.data[4] & 1, mem.data[3] << 1]
+define at_index(i) as:
+    return mem.data[i]
+print of [at_index of 3, at_index of -4, at_index of 3.0]
+define both(bytes, i) as:
+    local a is bytes[i]
+    local c is bytes[a]
+    return [a, c]
+print of (both of [byte_buffer of [2, 9, 1], 0])
+
+# Errors. A store checks the index first, then the value.
+define store(args) as:
+    [i, v] is args
+    mem.data[i] is v
+for args in [[8, 1], [-9, 1], [0.5, 1], ["a", 1], [0, 256], [0, -1], [0, 1.5], [0, "x"], [0, null], [0, true], [9, "x"]]:
+    print of (message of [store, args])
+for i in [8, -9, 1.5, "a", null]:
+    print of (message of [at_index, i])
+define cut(args) as:
+    [lo, hi] is args
+    return mem.data[lo:hi]
+for args in [[1, 20], [3, 2], [0, 1.5]]:
+    print of (message of [cut, args])
+define unchecked(i) as:
+    names[mem.data[i]] is 0
+print of (message of [unchecked, 3])
+print of [mem.data[0], mem.data[3], mem.data]

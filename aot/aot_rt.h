@@ -2381,6 +2381,7 @@ static Value *aot_copy_slice(Value *A, int start, int end) {
         buf[n] = '\0';
         return make_str_owned_len(buf, (size_t)n);
     }
+    if (A->type == VAL_BYTES) return make_bytes(n, A->data.bytes.data + start);
     return aot_make_buffer(n, 0, 0, A->data.buffer.data + start);
 }
 
@@ -2420,6 +2421,7 @@ static AotSliceBounds aot_slice_bounds(Value *target, Value *lo, Value *hi) {
     if (target->type == VAL_LIST) len = target->data.list.count;
     else if (target->type == VAL_STR) len = (int)val_str_len(target);
     else if (target->type == VAL_BUFFER) len = target->data.buffer.count;
+    else if (target->type == VAL_BYTES) len = target->data.bytes.count;
     else (rt_error)(EK_TYPE, g_trace_current_line, "cannot slice %s", val_type_name(target->type));
     if (!g_has_error) start = aot_read_slice_index(lo, 0, &original_lo);
     if (!g_has_error) end = aot_read_slice_index(hi, len, &original_hi);
@@ -2455,6 +2457,7 @@ static Value *aot_slice_any(Value *A, double sa, double ea) {
     if (A->type == VAL_LIST)        len = A->data.list.count;
     else if (A->type == VAL_STR)    len = (int)val_str_len(A);
     else if (A->type == VAL_BUFFER) len = A->data.buffer.count;
+    else if (A->type == VAL_BYTES)  len = A->data.bytes.count;
     else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot slice %s", aot_cmp_type_name(A));
         return make_null();
@@ -2718,6 +2721,7 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
         else if (val && val->type == VAL_STR) result = make_int(val_str_len(val));
         else if (val && val->type == VAL_LIST) result = make_int(val->data.list.count);
         else if (val && val->type == VAL_BUFFER) result = make_int(val->data.buffer.count);
+        else if (val && val->type == VAL_BYTES) result = make_int(val->data.bytes.count);
         else result = make_float(0);
     } else if (kind == 1 && name) { /* named who */
         val_decref(result);
@@ -2731,6 +2735,8 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
                           val->type == VAL_DICT ? "dict" :
                           val->type == VAL_FN ? "function" :
                           val->type == VAL_BUILTIN ? "builtin" :
+                          val->type == VAL_WEAK ? "weak" :
+                          val->type == VAL_BYTES ? "byte_buffer" :
                           val->type == VAL_BUFFER ? "buffer" :
                           val->type == VAL_BOOL ? "bool" :
                           val->type == VAL_NULL ? "null" : "unknown");
@@ -3433,6 +3439,31 @@ static __attribute__((noinline)) void aot_handle_miss(const Value *handle, const
     if (g_has_error) aot_error_exit();
 }
 
+/* byte_buffer elements. A byte reads as an int, unlike a buffer's element.
+ * A store checks the index, then the value: a whole number from 0 to 255.
+ * Both borrow their arguments. */
+static int aot_byte_index(Value *target, EigsNum index) {
+    int i = 0;
+    if (!aot_index_number(index, &i))
+        rt_error(EK_VALUE, g_trace_current_line, "byte_buffer index must be an integer");
+    else if (!aot_idx_resolve(&i, target->data.bytes.count))
+        aot_raise_typed_index_range("byte_buffer index", index, "length", target->data.bytes.count);
+    return i;
+}
+static Value *aot_byte_get(Value *target, EigsNum index) {
+    return make_int(target->data.bytes.data[aot_byte_index(target, index)]);
+}
+static void aot_byte_store(Value *target, EigsNum index, Value *val) {
+    int i = aot_byte_index(target, index);
+    if (!val || !val_is_number(val))
+        rt_error(EK_TYPE, g_trace_current_line, "byte_buffer requires a number");
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    uint8_t byte = eigs_elem_byte(val, "byte_buffer");
+    aot_error_silence_end(&silence);
+    if (g_has_error) aot_error_exit();
+    target->data.bytes.data[i] = byte;
+}
+
 /* Target-borrowed integer index read/write (#130): `mem.data[addr]` is the
  * emulator's single commonest expression, and the container it indexes is a
  * dict slot that outlives the expression. Borrowing it removes the last
@@ -3500,6 +3531,8 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
             result = make_float(aot_buffer_read_num(target, i));
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
+    } else if (target && target->type == VAL_BYTES) {
+        result = aot_byte_get(target, (EigsNum){.value.f64 = d});
     } else {
         aot_bad_index(target, VAL_FLOAT);
     }
@@ -3522,6 +3555,9 @@ static inline double aot_index_num_ib(Value *target, double d, const char *site)
         if (target->type == VAL_BUFFER) {
             if (__builtin_expect((double)i == d && i >= 0 && i < (long)target->data.buffer.count, 1))
                 return aot_buffer_read_num(target, i);
+        } else if (target->type == VAL_BYTES) {
+            if (__builtin_expect((double)i == d && i >= 0 && i < (long)target->data.bytes.count, 1))
+                return target->data.bytes.data[i];
         } else if (target->type == VAL_LIST) {
             if (__builtin_expect((double)i == d && i >= 0 && i < (long)target->data.list.count, 1)) {
                 double r;
@@ -3708,6 +3744,10 @@ static inline void aot_index_set_num_ib(Value *target, double d, double v) {
                 list_rewrite_f64_over_f64(target, i, v);
                 return;
             }
+        } else if (target->type == VAL_BYTES && v >= 0 && v <= 255 && (double)(uint8_t)v == v
+                   && aot_idx_is_int(d, &i) && aot_idx_resolve(&i, target->data.bytes.count)) {
+            target->data.bytes.data[i] = (uint8_t)v;
+            return;
         }
     }
     aot_index_set_ib(target, d, make_float(v));
@@ -3728,6 +3768,8 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
         aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
+    } else if (target && target->type == VAL_BYTES) {
+        aot_byte_store(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -3767,6 +3809,8 @@ static Value *aot_index_get_i(Value *target, double d) {
             result = make_float(aot_buffer_read_num(target, i));
         else
             aot_raise_index_range("buffer index", d, "length", target->data.buffer.count);
+    } else if (target->type == VAL_BYTES) {
+        result = aot_byte_get(target, (EigsNum){.value.f64 = d});
     } else {
         aot_bad_index(target, VAL_FLOAT);
     }
@@ -3813,6 +3857,8 @@ static Value *aot_index_get(Value *target, Value *idx) {
             result = make_float(aot_buffer_read_num(target, i));
         else
             aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
+    } else if (target->type == VAL_BYTES && val_is_number(idx)) {
+        result = aot_byte_get(target, aot_subscript_number(idx));
     } else {
         aot_bad_index(target, idx->type);
     }
@@ -3858,6 +3904,14 @@ static inline int aot_lv_index_fast(EigsSlot *dst, EigsSlot target, double d) {
             double n = aot_buffer_read_num(t, i);
             /* The old buffer read calls make_float: preserve its num_guard. */
             aot_lv_set_num(dst, n);
+            return 1;
+        }
+    } else if (t && t->type == VAL_BYTES && d >= 0.0 && d < t->data.bytes.count) {
+        int i = (int)d;
+        if ((double)i == d) {
+            uint8_t byte = t->data.bytes.data[i];
+            slot_decref(*dst);
+            *dst = slot_from_int(byte);
             return 1;
         }
     }
@@ -4040,6 +4094,8 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_BUFFER) {
         aot_buf_store_val(target, (EigsNum){.value.f64 = d}, val);
+    } else if (target && target->type == VAL_BYTES) {
+        aot_byte_store(target, (EigsNum){.value.f64 = d}, val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -4068,6 +4124,8 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
         else { dict_set_owned(target, idx->data.str, val); val = NULL; }
     } else if (target && target->type == VAL_BUFFER && idx && val_is_number(idx)) {
         aot_buf_store_val(target, aot_subscript_number(idx), val);
+    } else if (target && target->type == VAL_BYTES && idx && val_is_number(idx)) {
+        aot_byte_store(target, aot_subscript_number(idx), val);
     } else {
         rt_error(EK_TYPE, g_trace_current_line, "cannot index %s for assignment",
                  target ? val_type_name(target->type) : "null");
@@ -4382,6 +4440,7 @@ static long aot_iter_len(Value *v) {
     if (v) {
         if (v->type == VAL_LIST)   return v->data.list.count;
         if (v->type == VAL_BUFFER) return v->data.buffer.count;
+        if (v->type == VAL_BYTES)  return v->data.bytes.count;
     }
     rt_error(EK_TYPE, g_trace_current_line,
              "'for' requires a list or buffer, got %s",
@@ -4391,6 +4450,7 @@ static long aot_iter_len(Value *v) {
 static Value *aot_iter_get(Value *v, long k) {   /* owned element k */
     if (v->type == VAL_LIST)   return list_get_owned(v, (int)k);
     if (v->type == VAL_BUFFER) return make_float(aot_buffer_read_num(v, k));
+    if (v->type == VAL_BYTES)  return make_int(v->data.bytes.data[k]);
     rt_error(EK_TYPE, g_trace_current_line,
              "'for' requires a list or buffer, got %s", val_type_name(v->type));
     return make_null(); /* unreachable */

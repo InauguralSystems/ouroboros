@@ -1,0 +1,6 @@
+# An uncaught error from a byte_buffer store (#449).
+b is byte_buffer of 2
+b[1] is 200
+print of b[1]
+b[1] += 100
+print of "not reached"
