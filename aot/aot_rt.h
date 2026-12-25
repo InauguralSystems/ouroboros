@@ -736,6 +736,8 @@ static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
 /* The code of a file has a frame, so it counts as a call, as on the VM. */
 static void aot_file_enter(Env *module) { aot_depth_enter(); aot_enter_scope("<module>", module); }
 static void aot_file_leave(int *unused) { aot_frame_leave(unused); aot_depth--; }
+/* The same if the module that imports another one is being run, and wasn't in the cache. */
+static void __attribute__((unused)) aot_import_leave(int *running) { if (*running) aot_file_leave(running); }
 
 /* The runtime reports arithmetic flags and applies the per-state IEEE trap.
  * A pending exception must immediately enter the generated catch handler. */
@@ -794,19 +796,10 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
-/* Speculative loop chunks carry a NaN marker into later operations. Only
- * scalar replay applies arithmetic flags and commits lanes in source order. */
-static inline aot_vec aot_vprobe(aot_vec x) {
-    aot_vec absx = _mm256_andnot_pd(_mm256_set1_pd(-0.0), x);
-    return _mm256_or_pd(x, _mm256_cmp_pd(absx, _mm256_set1_pd(INFINITY), _CMP_NLT_UQ));
-}
 #define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm256_movemask_pd(_mm256_cmp_pd(x, x, _CMP_UNORD_Q)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm256_add_pd(_mm256_set1_pd((double)base), _mm256_set_pd(3.0,2.0,1.0,0.0)); }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
-    return aot_vguard(_mm256_div_pd(a, b));
-}
-#define aot_vdiv_probe(a, b) aot_vprobe(_mm256_div_pd((a), (b)))
+#define aot_vquot  _mm256_div_pd
 static inline double aot_vhsum(aot_vec x){
     __m128d lo = _mm256_castpd256_pd128(x), hi = _mm256_extractf128_pd(x, 1);
     __m128d s = _mm_add_pd(lo, hi);
@@ -831,19 +824,10 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
-/* Speculative loop chunks carry a NaN marker into later operations. Only
- * scalar replay applies arithmetic flags and commits lanes in source order. */
-static inline aot_vec aot_vprobe(aot_vec x) {
-    aot_vec absx = _mm_andnot_pd(_mm_set1_pd(-0.0), x);
-    return _mm_or_pd(x, _mm_cmpnlt_pd(absx, _mm_set1_pd(INFINITY)));
-}
 #define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm_movemask_pd(_mm_cmpunord_pd(x, x)) != 0; }
 static inline aot_vec aot_viota(long base){ return _mm_add_pd(_mm_set1_pd((double)base), _mm_set_pd(1.0,0.0)); }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b) {
-    return aot_vguard(_mm_div_pd(a, b));
-}
-#define aot_vdiv_probe(a, b) aot_vprobe(_mm_div_pd((a), (b)))
+#define aot_vquot  _mm_div_pd
 static inline double aot_vhsum(aot_vec x){ return _mm_cvtsd_f64(_mm_add_pd(x, _mm_unpackhi_pd(x, x))); }
 #else
 typedef double aot_vec;
@@ -856,16 +840,56 @@ typedef double aot_vec;
 #define aot_vsub(a,b)   ((a)-(b))
 static inline aot_vec aot_vguard(aot_vec x){ return num_guard(x); }
 static inline aot_vec aot_viota(long base){ return (double)base; }
-static inline aot_vec aot_vdiv(aot_vec a, aot_vec b){ return num_guard(a / b); }
 static inline double aot_vhsum(aot_vec x){ return x; }
-static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
 #define aot_vguardp(x)   aot_vguard(x)
-#define aot_vdiv_probe(a, b) aot_vprobe((a) / (b))
+#define aot_vquot(a, b)  ((a) / (b))
 #define aot_vnanany(x)   ((x) != (x))
 #endif
 
-#define aot_vload_probe(p) aot_vprobe(aot_vload(p))
-#define aot_vset_probe(x) aot_vprobe(aot_vset(x))
+/* ---- Packed loops ----
+ * What packed_loop (compile.eigs) uses to do several passes of a loop at once:
+ * each lane of an aot_vec is a pass. Nothing here raises or touches
+ * math_flags. A function that returns an int returns 1 if the ordinary loop has
+ * to do these passes. */
+#define AOT_LANE_MAX (INT64_C(1) << 52)     /* and somewhat above, a double holds every integer */
+static inline int aot_lane_far(int64_t n) { return n > AOT_LANE_MAX || n < -AOT_LANE_MAX; }
+/* The first number from which on `x < bound` (more = 0) or `x <= bound` (1) no
+ * longer holds, or a lower one. */
+static inline int aot_lane_end_int(int64_t bound, int more, int64_t *end) {
+    if (bound < -AOT_LANE_MAX) return 1;
+    *end = (bound > AOT_LANE_MAX ? AOT_LANE_MAX : bound) + more;
+    return 0;
+}
+static inline int aot_lane_end(double bound, int more, int64_t *end) {
+    if (!(bound >= -(double)AOT_LANE_MAX)) return 1;            /* also NaN */
+    if (bound > (double)AOT_LANE_MAX) bound = (double)AOT_LANE_MAX;
+    *end = more ? (int64_t)floor(bound) + 1 : (int64_t)ceil(bound);
+    return 0;
+}
+/* So many passes of a loop in the body aren't made on trial. */
+static inline int aot_lane_long(int64_t from, int64_t to) {
+    return to > from && (uint64_t)to - (uint64_t)from > (UINT64_C(1) << 28);
+}
+static inline aot_vec aot_lane_steps(int64_t first, int64_t step) {
+    return aot_vadd(aot_vset((double)first), aot_vmul(aot_vset((double)step), aot_viota(0)));
+}
+/* A quotient by infinity would be 0, and nobody would see that the divisor
+ * wasn't finite. The sum is NaN then, and the divisor otherwise. */
+static inline double aot_lane_ratio(double a, double b) { return a / (b + (b - b)); }
+static inline aot_vec aot_lane_div(aot_vec a, aot_vec b) { return aot_vquot(a, aot_vadd(b, aot_vsub(b, b))); }
+static inline double aot_lane_last(aot_vec x) {
+    double lanes[AOT_VW];
+    aot_vstore(lanes, x);
+    return lanes[AOT_VW - 1];
+}
+static inline EigsSlot aot_lane_box(Value *v) { return v ? slot_from_heap(v) : slot_null(); }     /* borrowed */
+static inline int aot_lane_buffer(EigsSlot s, double **data, int64_t *count) {
+    const Value *v = slot_is_ptr(s) ? slot_as_ptr(s) : NULL;
+    if (!v || v->type != VAL_BUFFER) return 0;
+    *data = v->data.buffer.data;
+    *count = v->data.buffer.count;
+    return 1;
+}
 
 /* The VM limits how many calls can be open, not what their variables take. The
  * C frame of a function with hundreds of them has several KB, and 4096 of those
@@ -1177,6 +1201,13 @@ static inline Value *aot_counted(Value *v) {
 static inline Value *aot_borrowed(Value *v) {
     if (aot_owners_matter() && value_foreign(v)) return aot_tmp(aot_counted(v));
     return v;
+}
+/* A variable that a packed loop reads, borrowed, or null if there is none.
+ * While other threads run they could change it between two passes. */
+static inline EigsSlot aot_lane_var(Env *e, const char *name, AotNameIC *c) {
+    if (g_vm_multithreaded || aot_owners_matter()) return slot_null();
+    EigsSlot *sp = aot_name_slot(e, name, c);
+    return sp ? *sp : slot_null();
 }
 /* The readers of a module variable. A call's own environment, __eigs_l,
  * belongs to one thread. */
@@ -1985,6 +2016,17 @@ static inline int64_t aot_i64_mod(int64_t a, int64_t b) {
     int64_t rest = b == -1 ? 0 : a % b;
     return rest != 0 && ((rest < 0) != (b < 0)) ? rest + b : rest;
 }
+/* The same for packed loops: 1 if the operation raises. */
+static inline int aot_lane_quotient(int64_t a, int64_t b, int64_t *result) {
+    if (b == 0 || (b == -1 && a == INT64_MIN)) return 1;
+    *result = aot_i64_div(a, b);
+    return 0;
+}
+static inline int aot_lane_rest(int64_t a, int64_t b, int64_t *result) {
+    if (b == 0) return 1;
+    *result = aot_i64_mod(a, b);
+    return 0;
+}
 
 /* + - * and the comparisons of two integers, by far the commonest operands.
  * Returns 0 for every other operator and on overflow: the runtime does those. */
@@ -2413,24 +2455,6 @@ static void   aot_buf_set_i_at(Value *b, long idx, double v, const char *site) {
     }
     aot_buf_expect_at(b, site); aot_buffer_store(b, aot_idx_i(idx, b->data.buffer.count), v);
 }
-/* max |element|, for the matmul's once-per-call overflow precheck: if
-   reduction_len * maxabs(A) * maxabs(B) <= 1e308, no product or partial sum can
-   exceed 1e308, so num_guard is identity over the whole reduction and the
-   unguarded (faster) accumulation is byte-identical to the VM's guarded one. */
-static double aot_buf_maxabs(Value *b) {
-    if (!b || b->type != VAL_BUFFER) return INFINITY;   /* emit_outvec looks again */
-    double *d = b->data.buffer.data; long n = b->data.buffer.count, i;
-    double m = 0.0;
-    /* A NaN element fails every `>` and leaves m finite, which admits the
-     * UNGUARDED reduction. That is sound under #1361 because a NaN operand
-     * makes every sum it enters a NaN, and emit_outvec's unguarded arm tests
-     * each stored chunk and hands a NaN one to its scalar loop (num_guard in
-     * the VM's column order). Round 1 tested every element here instead:
-     * +0.6% Ir on bench/matmul (266k elements per call, a compare and a
-     * branch each, against one test per two output columns). */
-    for (i = 0; i < n; i++) { double a = d[i] < 0 ? -d[i] : d[i]; if (a > m) m = a; }
-    return m;
-}
 static double aot_buf_len_at(Value *b, const char *site) {
     /* the buf class is a string/buffer union (checksum's `_blen of "abc"`,
      * EigenMiniSat's `_is_int_token`, #86): mirror the VM's `len` on both. */
@@ -2439,15 +2463,6 @@ static double aot_buf_len_at(Value *b, const char *site) {
     aot_buf_expect_at(b, site);
     return (double)b->data.buffer.count;
 }
-/* A raw span is usable only when its reach can be proven without forming
- * base + width.  Keeping the subtraction behind width <= length makes the
- * proof defined for every signed-long input supplied to generated SIMD code. */
-static inline int aot_buf_reach_ok(long base, long width, long length) {
-    return base >= 0 && width >= 0 && length >= 0 &&
-           width <= length && base <= length - width;
-}
-/* Raw element pointer for the proven-safe (in-bounds, non-negative) loop path. */
-static double *aot_buf_data_at(Value *b, const char *site) { aot_buf_expect_at(b, site); return b->data.buffer.data; }
 
 /* Token-stringifying wrappers: `aot_buf_get(asg, i)` reports `asg`. */
 #define aot_buf_get(b, i)        aot_buf_get_at((b), (i), #b)
@@ -2455,7 +2470,6 @@ static double *aot_buf_data_at(Value *b, const char *site) { aot_buf_expect_at(b
 #define aot_buf_get_i(b, i)      aot_buf_get_i_at((b), (i), #b)
 #define aot_buf_set_i(b, i, v)   aot_buf_set_i_at((b), (i), (v), #b)
 #define aot_buf_len(b)           aot_buf_len_at((b), #b)
-#define aot_buf_data(b)          aot_buf_data_at((b), #b)
 
 /* dot of [a,b] = sum_i a[i]*b[i]. The `dot` builtin's spec leaves the summation
  * ASSOCIATION unspecified, which licenses this REASSOCIATED SIMD reduction:
@@ -3552,14 +3566,6 @@ static inline void aot_set_ic(Env *e, const char *name, AotNameIC *c, Value *val
         c->sver = e->binding_version; c->tver = c->sver;
     }
 }
-
-/* plain (non-`local`) numeric write to a shadow name — aot_set_sh's dispatch. */
-static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
-                                  uint32_t *hc, double d) {
-    if (!*hc) *hc = env_hash_name(name);
-    env_set_local_hashed_slot(aot_home_sh(l, g, name), name, *hc, slot_from_f64(d));
-}
-
 
 /* Unary minus on a boxed value — the VM's OP_NEG exactly: negate a number
  * (no guard: negation preserves the finite invariant), raise EK_TYPE

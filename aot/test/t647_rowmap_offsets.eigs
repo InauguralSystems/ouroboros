@@ -1,6 +1,7 @@
 # Test read and write offsets separately. A boxed argument (`given` is a list, so
 # nobody knows what its elements are) must follow the normal index path even if
-# the other offset is a native integer.
+# the other offset is a native integer. The other five loops are packed.
+# packed loops: 5
 given is [2, 1, 9]
 define read_offset(out, src, start) as:
     d is 0
@@ -22,7 +23,7 @@ define scale(out, src, factor) as:
         j is j + 1
     return 0
 
-# Known offsets still select the packed loop and leave one scalar element.
+# Known offsets. Nine passes are no whole number of groups.
 define fixed_offsets(out, src) as:
     gain is 4.0
     d is 0
@@ -42,7 +43,7 @@ define fixed_columns(out, src, factor) as:
         out[1 + o] is acc
         o is o + 1
 
-# The same with C numbers: these three are packed.
+# The same with C numbers.
 define native_offsets(out, src, start, factor) as:
     d is 0
     loop while d < 9:

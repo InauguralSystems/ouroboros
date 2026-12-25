@@ -1,6 +1,7 @@
-# The base arguments are boxed, so these loops use ordinary checked indexing.
-# Compare their range errors and valid results with the VM. The companion
-# _simd_emission.eigs checks the native guards using t647's in-bounds loops.
+# Offsets so big that the index overflows, or no integer. Each argument is an
+# integer in one call and a float in another, so the two functions use the
+# ordinary loops. t1163 to t1166 do that to packed ones.
+# packed loops: 1
 define outvec_reach(out, src, store_base, read_base, n) as:
     o is 0
     loop while o < n:

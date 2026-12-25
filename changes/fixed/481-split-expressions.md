@@ -1,2 +1,3 @@
-- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or`, `-` or a comparison, and in the filter of a comprehension (part of #481).
-- A store at the end of such an expression belongs to the line of its statement in compiled programs, as in the interpreter: for `xs[9] is …` with a value over several lines, the error named the last of them.
+- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or`, `not`, `-` or a comparison, in a condition, and in the filter of a comprehension (part of #481).
+- A store at the end of such an expression belongs to the line of its statement in compiled programs, as in the interpreter, and so does the pattern in `[a, b] is …`: for `xs[9] is …` with a value over several lines, the error named the last of them.
+- In a compiled program, an error in the condition of a `loop while` names the loop's line when the body has given one of its variables another kind of value. It named the last line of the body.

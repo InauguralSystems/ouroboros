@@ -10,7 +10,7 @@ from pathlib import Path
 # named dispatch.
 HELPERS = {"aot_add", "aot_sub", "aot_mul", "aot_div", "aot_index_get",
            "num_guard", "aot_mul_uf", "aot_ddiv_uf", "aot_buf_get_i_at",
-           "aot_tensor_add", "aot_tensor_matmul", "aot_vprobe", "aot_vstore"}
+           "aot_tensor_add", "aot_tensor_matmul"}
 BUILTINS = {"sqrt", "dot"}
 TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\w+|[^\s]''', re.S)
 
@@ -45,17 +45,12 @@ def check(path, source, code):
 
     tokens = [t for t in TOKEN.findall(code) if not t.startswith(("/*", "//"))]
     sites = []
-    file = None
     for i, token in enumerate(tokens):
         if token == "aot_set_location":
             stamp = tokens[i:i + 6]
             if len(stamp) == 6 and stamp[1:6:2] == ["(", ",", ")"] and stamp[4].isdigit():
                 file = Path(stamp[2].strip('"')).resolve()
                 sites.append((i, file, int(stamp[4])))
-        elif token == "g_trace_current_line" and tokens[i + 1:i + 4] == ["=", "__aot_ln", "="]:
-            # Packed loops keep the file from the enclosing source location.
-            if tokens[i + 5:i + 6] == [";"] and tokens[i + 4].isdigit():
-                sites.append((i, file, int(tokens[i + 4])))
     seen = {}
     expected_file = path.resolve()
     ends = [site[0] for site in sites[1:]] + [len(tokens)]
@@ -75,15 +70,6 @@ def selftest():
     sqrt = ('aot_set_location("strict.eigs", 2); '
             'fn = aot_call_resolve(__eigs_g, "sqrt", &cache); aot_call_dispatch(fn, arg);')
     check(path, source, scalar + sqrt)
-    packed = 'aot_set_location("strict.eigs", 1); g_trace_current_line = __aot_ln = 2; aot_vstore(p, aot_vprobe(v));'
-    packed_source = "\nx[i] is z[i] * y[i]  # strict-site: aot_vprobe aot_vstore"
-    check(path, packed_source, packed)
-    for plant in (packed.replace("aot_vprobe(v)", "v"), packed.replace("__aot_ln = 2", "__aot_ln = 3")):
-        try:
-            check(path, packed_source, plant)
-        except ValueError:
-            continue
-        raise AssertionError("accepted a scalarized or misplaced packed probe")
     for plant in (scalar.replace("aot_div(x, y)", 'aot_str("aot_div(x, y)")') + sqrt,
                   scalar.replace("aot_div(x, y)", "/* aot_div(x, y) */ print(x)") + sqrt,
                   scalar.replace("strict.eigs", "setup.eigs") + sqrt,

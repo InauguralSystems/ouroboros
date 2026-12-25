@@ -1,6 +1,7 @@
 # A loop over buffers becomes a vector kernel only if everything it reads is
 # there: a number or buffer of the module may not have a value yet, the operand
 # may be a list, and a call in the bound runs on every pass.
+# packed loops: 9
 define scaled(x) as:
     local out is buffer of 8
     local i is 0

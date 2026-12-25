@@ -8,6 +8,7 @@
 # The loop's written names (O, D, ACC) may not appear in hoisted
 # bounds or the store base, and read bases must be structurally AFFINE
 # in D (is_affine_in); violations demote to the scalar path.
+# packed loops: 2
 res is buffer of 4
 src is buffer of 12
 k is 0

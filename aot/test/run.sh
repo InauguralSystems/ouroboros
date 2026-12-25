@@ -94,6 +94,20 @@ fxb=$(printf '%s\n' "$fx" | grep -c '^FAIL'); [ "$fxn" -gt 0 ] && [ "$fxb" -eq 0
   { echo "FAIL: line-restore sites: $fxn examined, $fxb outside AOT_FOREIGN"; exit 1; }
 echo "--- line-restore: $fxn call(s) leaving compiled code, all inside AOT_FOREIGN ---"
 strict_n=0
+# A packed loop (compile.eigs, "packed loops") prints what the ordinary one would,
+# so the output can't tell whether there is one (#508). A program says how many it
+# has in a line `# packed loops: <number>`.
+packed_n=0
+packed_as_declared() {
+  local declared packed
+  declared=$(sed -n 's/^# packed loops: //p' "$1")
+  [ -n "$declared" ] || return 0
+  packed_n=$((packed_n + 1))
+  packed=$(timeout 120 "$EIG" compile.eigs "$1" "${EIGS_DIR:-../../EigenScript}" 2>/dev/null | grep -c 'int _tries[0-9]* = AOT_VW')
+  [ "$packed" = "$declared" ] && return 0
+  echo "FAIL: $(basename "$1"): $packed packed loop(s), declared: $declared"
+  return 1
+}
 fail=0
 for prog in test/*.eigs; do
   name=$(basename "$prog")
@@ -145,12 +159,8 @@ for prog in test/*.eigs; do
       fail=1; rm -f "$bin"; continue
     fi
   fi
-  # Scalar output alone cannot establish that either SIMD emitter ran.
-  if [ "$name" = "t647_rowmap_offsets.eigs" ]; then
-    if ! timeout 120 "$EIG" test/_simd_emission.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" --dump-inference >/dev/null; then
-      echo "FAIL: $name: SIMD emission checks"
-      fail=1; rm -f "$bin"; continue
-    fi
+  if ! packed_as_declared "$prog"; then
+    fail=1; rm -f "$bin"; continue
   fi
   # BOTH sides run under a timeout. Neither did, and on 2026-08-23 a built
   # test binary hung and was still spinning a full core 3.8 days later --
@@ -339,6 +349,7 @@ for prog in bench/*.eigs; do
   bin=$(mktemp /tmp/aot_bench.XXXXXX)
   if bash build.sh "$prog" "$bin" >/tmp/aot_bench_build.log 2>&1; then
     echo "PASS: bench build $name"
+    packed_as_declared "$prog" || fail=1
   else
     echo "FAIL: bench build $name (transpile/compile rc!=0 — the AOT envelope no longer admits its own bench corpus)"
     tail -3 /tmp/aot_bench_build.log
@@ -351,6 +362,13 @@ if [ "$bench_n" -eq 0 ]; then
   fail=1
 else
   echo "--- bench tier: $bench_n program(s) build-checked ---"
+fi
+# A floor like the one of the _strict class: with fewer, a program was lost or has
+# lost its line.
+if [ "$packed_n" -lt 80 ]; then
+  echo "FAIL: $packed_n program(s) say how many packed loops they have, floor 80"; fail=1
+else
+  echo "--- packed loops: $packed_n program(s) examined ---"
 fi
 # ---- load_file shadow arm (ouroboros#147) ---------------------------------
 # The parity loop above runs every fixture from aot/ with the fixture beside

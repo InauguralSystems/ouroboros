@@ -1,0 +1,82 @@
+# Loops over buffers in functions that ask about the past of one variable: each
+# of its values has to be recorded. The names are asked about in one place only.
+# packed loops: 1
+xs is buffer of 9
+for k in range of 9:
+    xs[k] is k * 0.5
+define before(out, xs, n) as:
+    local x is 0
+    local last is 0.0
+    loop while x < n:
+        last is xs[x] * 2.0
+        out[x] is last
+        x is x + 1
+    return [x, last, prev of last]
+define at_a_pass(out, xs, n) as:
+    local x is 0
+    local level is 0.0
+    loop while x < n:
+        level is xs[x] * 2.0
+        out[x] is level
+        x is x + 1
+    return [x, level, what is level when 4]
+define at_a_line(out, xs, n) as:
+    local x is 0
+    local speed is 0.0
+    loop while x < n:
+        speed is xs[x] * 2.0
+        out[x] is speed
+        speed is speed + 100.0
+        x is x + 1
+    return [x, speed, what is speed at 28]
+define how_often(out, xs, n) as:
+    local x is 0
+    local gain is 0.0
+    loop while x < n:
+        gain is xs[x] * 2.0
+        out[x] is gain
+        x is x + 1
+    return [x, gain, when is gain]
+define of_the_counter(out, xs, n) as:
+    local place is 0
+    loop while place < n:
+        out[place] is xs[place] * 2.0
+        place is place + 1
+    return [place, prev of place]
+# Variables of the module, whose past is asked about elsewhere.
+define into_module(out, xs, n) as:
+    local x is 0
+    loop while x < n:
+        kept is xs[x] * 2.0
+        out[x] is kept
+        x is x + 1
+    return x
+define into_module_too(out, xs, n) as:
+    local x is 0
+    loop while x < n:
+        passed is xs[x] * 2.0
+        out[x] is passed
+        x is x + 1
+    return x
+define nobody_asks(out, xs, n) as:
+    local x is 0
+    loop while x < n:
+        quiet is xs[x] * 2.0
+        out[x] is quiet
+        x is x + 1
+    return x
+define past_of_it(n) as:
+    return [passed, what is passed when 3]
+kept is 0.0
+passed is 0.0
+quiet is 0.0
+out is buffer of 9
+print of (before of [out, xs, 9])
+print of (at_a_pass of [out, xs, 9])
+print of (at_a_line of [out, xs, 9])
+print of (how_often of [out, xs, 9])
+print of (of_the_counter of [out, xs, 9])
+print of [x for x in out]
+print of [into_module of [out, xs, 9], kept, prev of kept]
+print of [into_module_too of [out, xs, 9], past_of_it of 1]
+print of [nobody_asks of [out, xs, 9], quiet]

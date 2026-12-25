@@ -1,0 +1,60 @@
+# The second of two parameter defaults that begin on one line doesn't note that
+# line itself on the VM (EigenScript#3322). In a comprehension the line where the
+# filter begins is noted, then that of the element, which stands before it.
+xs is [1, 2, 3]
+define one(x) as:
+    return x
+define show(name, start, f) as:
+    try:
+        print of [name, f of 0]
+    catch e:
+        print of [name, e.line - start, e.message]
+define sum(a, b is 1, c is [q + "x" for q in xs if
+        q > 0]) as:
+    return c
+define read(a, b is 1, c is [xs[9] for q in xs if
+        q > 0]) as:
+    return c
+define name(a, b is 1, c is [one of missing for q in xs if
+        q > 0]) as:
+    return c
+define filter(a, b is 1, c is [q for q in xs if
+        missing]) as:
+    return c
+define filter_or(a, b is 1, c is [q for q in xs if (q
+        > 0) and q > "a"]) as:
+    return c
+define fields(a, b is 1, c is [{"k": q}.z.y for q in xs if
+        q % 2 == 1]) as:
+    return c
+define fine(a, b is 1, c is [q + a for q in xs if
+        q > 1]) as:
+    return c
+show of ["sum", 12, (q) => sum of 1]
+show of ["read", 15, (q) => read of 1]
+show of ["name", 18, (q) => name of 1]
+show of ["filter", 21, (q) => filter of 1]
+show of ["filter or", 24, (q) => filter_or of 1]
+show of ["fields", 27, (q) => fields of 1]
+show of ["fine", 30, (q) => fine of 1]
+# Neither the 0 in `p[0]` nor the name in `report of p` has a line of its own.
+define index(a, p, b is 1, c is (a + p[
+        0])) as:
+    return c
+define asked(a, p, b is 1, c is (a + (report of
+        p))) as:
+    return c
+define predicate(a, p, b is 1, c is (a + (converged of (
+        p)))) as:
+    return c
+define in_brackets(a, p, b is 1, c is (a - p[(
+        0)])) as:
+    return c
+define other_name(a, p, b is 1, c is (a + xs[
+        0])) as:
+    return c
+show of ["index", 41, (q) => index of ["x", [1]]]
+show of ["asked", 44, (q) => asked of [1, [1]]]
+show of ["predicate", 47, (q) => predicate of ["x", [1]]]
+show of ["in brackets", 50, (q) => in_brackets of ["x", [1]]]
+show of ["other name", 53, (q) => other_name of ["x", [1]]]

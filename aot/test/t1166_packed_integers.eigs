@@ -1,0 +1,118 @@
+# Integers in a loop over buffers: each pass has its own, and one that doesn't fit
+# into 64 bits raises on the pass where the VM raises.
+# packed loops: 7
+define shown(f) as:
+    try:
+        return f of 0
+    catch e:
+        return [e.line, e.message]
+define add(b, n, big) as:
+    local i is 0
+    local t is 0
+    try:
+        loop while i < n:
+            t is i + big
+            b[i] is t
+            i is i + 1
+    catch e:
+        return [i, t, e.line, e.message, b[i - 1], b[i]]
+    return [i, t]
+define subtract(b, n, big) as:
+    local i is 0
+    local t is 0
+    try:
+        loop while i < n:
+            t is big - i
+            b[i] is t / 2
+            i is i + 1
+    catch e:
+        return [i, t, e.line, e.message, b[i - 1], b[i]]
+    return [i, t]
+define multiply(b, n, big) as:
+    local i is 0
+    local by is 0
+    local t is 0
+    try:
+        loop while i < n:
+            by is i * 3
+            t is big - (0 - by) * 2
+            b[i] is 0.5 - t
+            i is i + 1
+    catch e:
+        return [i, by, t, e.line, e.message, b[i - 1], b[i]]
+    return [i, by, t]
+define huge(b, n) as:
+    local i is 0
+    local t is 0
+    try:
+        loop while i < n:
+            t is i * 3
+            t is t * 9223372036854775807
+            b[i] is t
+            i is i + 1
+    catch e:
+        return [i, t, e.line, e.message, b[0]]
+    return [i, t]
+define some(b, a, n, k, m) as:
+    local i is 0
+    loop while i < n:
+        b[i] is a[i] * (k * m) + (k // m - k % m) + ((k & m) + (k | m) - (k ^ m)) + (-k)
+        i is i + 1
+    return [i, b[0], b[n - 1]]
+define shared(b, a, n, k, m) as:
+    local i is 0
+    loop while i < n:
+        b[i] is a[i] * (k * m) + (k // m - k % m) + ((k & m) + (k | m) - (k ^ m)) + (-k)
+        i is i + 1
+    return [i, b[0], b[n - 1]]
+define in_index(b, a, n, k, m) as:
+    local i is 0
+    local at is 0
+    loop while i < n:
+        at is i + k - m
+        b[at] is a[(k // m) + i] + at
+        i is i + 1
+    return [i, at, b[0], b[n - 1]]
+define grown(b, n, m) as:
+    local i is 0
+    local by is 0
+    local t is 0
+    loop while i < n:
+        by is i + m
+        t is by * 5
+        b[i] is t - i
+        i is i + 1
+    return [i, by, t, b[0], b[n - 1]]
+define compound(b, a, n) as:
+    local i is 0
+    loop while i < n:
+        b[i] += a[i] * 2
+        b[i] *= 3
+        i is i + 1
+    return [i, b[0], b[n - 1]]
+most is 9223372036854775807
+b is buffer of 64
+print of (add of [b, 64, 5])
+for k in range of 9:
+    print of [add of [(buffer of 64), 24, most - 12 - k], subtract of [(buffer of 64), 24, (0 - most) + 11 + k]]
+    print of (multiply of [(buffer of 64), 24, most - 50 - k])
+print of (huge of [b, 9])
+print of (huge of [b, 1])
+a is buffer of 64
+for k in range of 64:
+    a[k] is k * 0.25
+print of (shared of [b, a, 9, 7, 3])
+print of (shared of [b, a, 9, 0 - 7, 3])
+print of (shown of ((q) => shared of [b, a, 9, 7, 0]))
+print of (shown of ((q) => shared of [b, a, 0, 7, 0]))
+print of (shown of ((q) => shared of [b, a, 9, 4611686018427387904, 2]))
+print of (shown of ((q) => some of [b, a, 9, 7, 3]))
+print of (shown of ((q) => some of [b, a, 9, 2.5, 2]))
+print of (in_index of [b, a, 9, 7, 3])
+print of (shown of ((q) => in_index of [b, a, 9, 60, 3]))
+print of (shown of ((q) => in_index of [b, a, 9, 3, 12]))
+print of (grown of [b, 10, 3])
+print of (shown of ((q) => grown of [b, 10, 1844674407370955161]))
+print of (shown of ((q) => grown of [b, 10, 1844674407370955152]))
+print of (compound of [b, a, 10])
+print of (compound of [b, a, 7])

@@ -4,6 +4,8 @@
 # the bench shapes. Building this fixture immediately found the
 # FOURTH un-migrated emitter: emit_matmul's maxabs calls used raw
 # names (gcc: 'w' undeclared under the pre-fix tree).
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 3
 rows is 3
 dn is 4
 n is 5

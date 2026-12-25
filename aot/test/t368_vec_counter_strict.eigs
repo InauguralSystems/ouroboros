@@ -1,5 +1,6 @@
 # (#1361) The vector map reads NaN at c[5]. Check its counter, failing line
 # and previously committed output lanes.
+# packed loops: 1
 load_file of "data/strict_nan_seed.eigs"
 define f(c, o, n) as:
     i is 0

@@ -7,14 +7,15 @@
 # earned it. Don't copy a measurement here only to make the check pass.
 #
 # Compilers and CPUs differ a little: gcc 12, 13 and 14 for x86-64, x86-64-v3
-# and -march=native stay within 7% of the numbers below.
+# and -march=native stay within 7% of the numbers below. Only packed_product
+# depends on how many numbers a vector of the CPU holds.
 #
 # The first four programs before #422 was fixed (d9a8a8d): 240458, 150116, 507562,
 # 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335. text_call and
 # text_dispatch: 123741 and 68703 before #507, 88047 and 157444 on the VM. text_nested
-# didn't compile before; 435430 on the VM. asks_named, asks_last and module_loop:
-# 283894, 388630 and 73746 at d9a8a8d, 127118, 157591 and 102340 on the VM. These six
-# allocate, so the C library counts too.
+# and text_asks didn't compile before; 435430 and 435262 on the VM. asks_named,
+# asks_last and module_loop: 283894, 388630 and 73746 at d9a8a8d, 127118, 157591 and
+# 102340 on the VM. These seven allocate, so the C library counts too.
 #
 # name       count  tol%  basis
 fib_int      17500  12    177 calls at 97, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping (frame, depth, line).
@@ -27,3 +28,5 @@ text_nested 298000  20    200 passes at 1490 of a loop in a nested function whos
 asks_named  123000  20    100 passes at 1140 with `x is x * 0.9999` and `steps is steps + 1`, in a function that asks `converged of x`. `x` is in the environment and observed; `steps` is a C number. Without a question a pass takes 47.
 asks_last   263000  20    The same loop with a bare `converged`: both variables are observed, at 2490 a pass. Each store looks its variable up by name (#510); on the VM a pass takes 1420.
 module_loop  40000  20    The same loop outside functions at 380 a pass: its variables are in the environment, boxed.
+text_asks   481500  20    text_nested in a program that also has a bare `converged`, at 2400 a pass: the values that a call stores in the function's own variables aren't observed, since nobody can ask about them once it has ended. Observing them too took 640000.
+packed_product 90000 40   The product of two 24 x 24 matrices, 13824 times `acc + a[...] * b[...]`: about 60500 with four lanes to a vector (AVX2) and 119000 with two (SSE2), hence the wide tolerance. The loop over the columns does as many passes at once as there are lanes (#508); one after the other they took 9590000.

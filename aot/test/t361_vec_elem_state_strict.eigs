@@ -1,5 +1,6 @@
 # (#1361) After a finite control, lane 5's second statement reads NaN. The
 # first read-modify-write at that lane must commit exactly once.
+# packed loops: 3
 load_file of "data/strict_nan_seed.eigs"
 define g(a, z, c, o1, o2, n) as:
     i is 0

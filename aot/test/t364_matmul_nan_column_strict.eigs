@@ -1,5 +1,6 @@
 # (#1361) A NaN at W[1] tests column order in the matmul-shaped loop. Column
 # zero's finite result must already have been stored before a strict arithmetic trap.
+# packed loops: 3
 define mm(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

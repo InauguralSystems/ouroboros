@@ -2,6 +2,7 @@
 # Strict arithmetic traps before writing that lane, preserving earlier stores.
 # n = 9: the zero sits mid-chunk (6), in the last lane of a chunk (7), and
 # in the scalar tail (8), at both SSE2 (2-wide) and AVX2 (4-wide).
+# packed loops: 2
 define f(a, z, o, n) as:
     i is 0
     try:

@@ -680,8 +680,8 @@ def gen_try_messages(r):
 
 def gen_buffer_elementwise(r):
     # Buffer element reads/writes and ELEMENTWISE arithmetic loops -- the
-    # shapes the AOT's buffer/SIMD recognizers (vec_loop, outvec, the
-    # stencil path) take. Every operation is per-element (no reduction), so
+    # shapes that the AOT packs (packed_loop in compile.eigs): several passes
+    # at once. Every operation is per-element (no reduction), so
     # the result is association-free and the default byte-exact comparison
     # stands; no tolerance is introduced. Loop forms, offsets, in-place
     # writes, buffer parameters and both bound spellings vary.

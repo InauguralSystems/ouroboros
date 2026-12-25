@@ -6,6 +6,8 @@
 # scalar build). The last stored column IS ACC's final value, so
 # emit_outvec reads it back after the vector loop; the n=7 tail
 # case and matmul's wrapped inheritance are pinned here too.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 6
 n is 8
 dn is 4
 x is buffer of dn

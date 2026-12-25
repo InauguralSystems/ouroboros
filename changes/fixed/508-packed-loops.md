@@ -1,0 +1,2 @@
+- Loops that fill buffers do several passes at once again in compiled programs, if no pass needs what another one has stored: matrix products, attention, activation functions, sums over a window (#508). Since integers are exact, most of them did one pass at a time, with every number in a box: `aot/bench/matmul.eigs` takes 0.25 seconds instead of 70. The numbers are the same as in the interpreter, also with `EIGS_STRICT=1`.
+- `math_flags` tells about results of such a loop that were too small. Compiled programs left them out.

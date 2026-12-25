@@ -1,0 +1,115 @@
+# Which variable a name in a packed loop means, and what is in it: a `local` that
+# may not have run, a nested function, arguments that aren't numbers or buffers.
+# packed loops: 2
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+gain is 2.0
+place is 1
+data is fresh of 9
+# A `local` that may not have run: the module's variable is meant then.
+define maybe_float(out, xs, n, own) as:
+    if own == 1:
+        local gain is 3.0
+    i is 0
+    loop while i < n:
+        out[i] is xs[i] * gain
+        i is i + 1
+    return list_of of out
+define maybe_index(out, xs, n, own) as:
+    if own == 1:
+        local place is 4
+    i is 0
+    loop while i < n:
+        out[i] is xs[place] + i
+        i is i + 1
+    return list_of of out
+define maybe_buffer(out, n, own) as:
+    if own == 1:
+        local data is fresh of 12
+        data[3] is 77
+    i is 0
+    loop while i < n:
+        out[i] is data[i] + 1.0
+        i is i + 1
+    return list_of of out
+define maybe_target(out, n, own) as:
+    if own == 1:
+        local data is out
+    i is 0
+    loop while i < n:
+        data[i] is i * 1.5
+        i is i + 1
+    return [list_of of out, list_of of data]
+define later_in_pass(out, xs, n) as:
+    for turn in range of 3:
+        i is 0
+        loop while i < n:
+            out[i] is xs[i] * gain
+            i is i + 1
+        print of (list_of of out)
+        local gain is 5.0 + turn
+    return gain
+for own in [0, 1, 0]:
+    print of (maybe_float of [fresh of 9, fresh of 9, 9, own])
+    print of (maybe_index of [fresh of 9, fresh of 9, 9, own])
+    print of (maybe_buffer of [fresh of 9, 9, own])
+    print of (maybe_target of [fresh of 9, 9, own])
+print of (later_in_pass of [fresh of 9, fresh of 9, 9])
+print of [gain, place, list_of of data]
+# In a nested function, and in one that is given something else than numbers.
+define around(out, xs, n) as:
+    define inside(k, m) as:
+        try:
+            local half is 1.5
+            local step is 0
+            loop while step < n:
+                out[step] is xs[k] * half + m
+                step is step + 1
+            return list_of of out
+        catch e:
+            return [e.message, e.line, list_of of out]
+    define float_index(m) as:
+        try:
+            local half is 1.5
+            local step is 0
+            loop while step < n:
+                out[step] is xs[half] + m
+                step is step + 1
+            return list_of of out
+        catch e:
+            return [e.message, e.line, list_of of out]
+    print of (inside of [2, 1])
+    print of (inside of [2.0, 1.0])
+    print of (inside of [2.5, 1.0])
+    print of (inside of [2, "one"])
+    print of (inside of [2, null])
+    print of (inside of ["2", 2])
+    print of (float_index of 1)
+    return 0
+around of [fresh of 9, fresh of 9, 9]
+define other_things(out, xs, k, m, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[i] * m + xs[k]
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+print of (other_things of [fresh of 9, fresh of 9, 0, 2, 9])
+print of (other_things of [fresh of 9, fresh of 9, 0.0, 2, 9])
+print of (other_things of [fresh of 9, fresh of 9, 0.5, 2, 9])
+print of (other_things of [fresh of 9, fresh of 9, 0, "2", 9])
+print of (other_things of [fresh of 9, [1, 2, 3, 4, 5, 6, 7, 8, 9], 0, 2, 9])
+print of (other_things of [fresh of 9, fresh of 9, 0, true, 9])
+print of (other_things of [fresh of 9, fresh of 9, 0, 2, 9.0])
+print of (other_things of [fresh of 9, fresh of 9, 0, 2, 8.5])
+print of (other_things of [fresh of 9, fresh of 9, 0, 2, null])
+print of (other_things of [fresh of 9, fresh of 9, 0, around, 9])
+print of (other_things of [fresh of 9, "abcdefghijkl", 0, 2, 9])
+print of (other_things of [[1, 2, 3, 4, 5, 6, 7, 8, 9], fresh of 9, 0, 2, 9])

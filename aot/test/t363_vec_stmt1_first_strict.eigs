@@ -1,5 +1,6 @@
 # (#1361) NaNs at lane 4 in statement one and lane 5 in statement two select
 # the first failing statement and leave earlier output lanes intact.
+# packed loops: 2
 load_file of "data/strict_nan_seed.eigs"
 define h(a, z, c, o1, o2, n) as:
     i is 0

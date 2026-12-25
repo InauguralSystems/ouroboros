@@ -1,0 +1,206 @@
+# Loops over buffers that are almost, but not quite, what can be packed: other
+# steps, a bound that changes, places that aren't next to one another. A pass
+# that reads the buffer which the loop fills, at a place that is written with the
+# same variable but isn't the same place.
+# packed loops: 2
+define show(f) as:
+    try:
+        print of (f of 0)
+    catch e:
+        print of [e.message, e.line]
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+# The counter doesn't go up by one.
+define by_two(out, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is i * 1.5
+        i is i + 2
+    return [i, list_of of out]
+define down(out, n) as:
+    i is 5
+    loop while i < n:
+        out[i] is i * 1.5
+        i is i - 1
+    return [i, list_of of out]
+define from_another(out, n, start) as:
+    i is 0
+    loop while i < n:
+        out[i] is i * 1.5
+        i is start + 1
+    return [i, list_of of out]
+define twice(out, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is i * 1.5
+        i is i + 1
+        i is i + 1
+    return [i, list_of of out]
+define in_the_middle(out, n) as:
+    i is 0
+    loop while i < n - 1:
+        i is i + 1
+        out[i] is i * 1.5
+    return [i, list_of of out]
+define half_steps(out, n) as:
+    i is 0
+    loop while i < n:
+        out[floor of i] is i * 1.5
+        i is i + 0.5
+    return [i, list_of of out]
+# The bound changes.
+define bound_goes_down(out, n) as:
+    m is n
+    i is 0
+    loop while i < m:
+        out[i] is i * 1.5
+        m is n - 2
+        i is i + 1
+    return [i, list_of of out]
+define bound_in_buffer(out, ends) as:
+    i is 0
+    loop while i < ends[i]:
+        out[i] is i * 1.5
+        i is i + 1
+    return [i, list_of of out]
+define bound_is_stored(b) as:
+    i is 0
+    b[0] is 9
+    loop while i < b[0]:
+        b[i] is i + 6
+        i is i + 1
+    return [i, list_of of b]
+# Not next to one another in the buffer.
+define every_second(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i * 2] is xs[i]
+        i is i + 1
+    return list_of of out
+define from_every_second(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i * 2]
+        i is i + 1
+    return list_of of out
+define backwards(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[n - 1 - i] is xs[i]
+        i is i + 1
+    return list_of of out
+define mirrored(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[n - 1 - i]
+        i is i + 1
+    return list_of of out
+define one_place(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[2] is xs[i]
+        i is i + 1
+    return list_of of out
+show of ((q) => by_two of [fresh of 10, 10])
+show of ((q) => down of [fresh of 10, 10])
+show of ((q) => from_another of [fresh of 10, 10, 9])
+show of ((q) => twice of [fresh of 10, 10])
+show of ((q) => in_the_middle of [fresh of 10, 10])
+show of ((q) => half_steps of [fresh of 10, 10])
+show of ((q) => bound_goes_down of [fresh of 10, 10])
+ends is buffer of 10
+for k in range of 10:
+    ends[k] is 9 - k * 0.25
+show of ((q) => bound_in_buffer of [fresh of 10, ends])
+show of ((q) => bound_is_stored of (fresh of 10))
+show of ((q) => every_second of [fresh of 10, fresh of 10, 5])
+show of ((q) => from_every_second of [fresh of 10, fresh of 10, 5])
+show of ((q) => backwards of [fresh of 10, fresh of 10, 10])
+show of ((q) => mirrored of [fresh of 10, fresh of 10, 10])
+show of ((q) => one_place of [fresh of 10, fresh of 10, 10])
+define index_changes(b, n) as:
+    i is 0
+    loop while i < n:
+        j is i
+        t is b[j] * 2.0
+        j is i + 1
+        b[j] is t
+        i is i + 1
+    return [j, list_of of b]
+define index_same(b, n) as:
+    i is 0
+    loop while i < n:
+        j is i + 1
+        t is b[j] * 2.0
+        b[j] is t
+        i is i + 1
+    return [j, list_of of b]
+define index_counts(b, n) as:
+    i is 0
+    loop while i < n:
+        d is 0
+        t is 0.0
+        loop while d < 2:
+            j is i + d
+            t is t + b[j]
+            d is d + 1
+        b[j] is t
+        i is i + 1
+    return [j, list_of of b]
+define index_of_loop(b, n) as:
+    i is 0
+    loop while i < n:
+        d is 0
+        t is 0.0
+        loop while d < 2:
+            t is t + b[i + d]
+            d is d + 1
+        b[i + d] is t
+        i is i + 1
+    return [d, list_of of b]
+define stored_twice(b, n) as:
+    i is 0
+    loop while i < n:
+        b[i] is i * 1.5
+        b[i + 1] is i * 2.5
+        i is i + 1
+    return list_of of b
+define stored_and_read(b, n) as:
+    i is 0
+    loop while i < n:
+        b[i] is i * 1.5
+        b[i] is b[i] + b[i] * 0.5
+        i is i + 1
+    return list_of of b
+define next_one(b, n) as:
+    i is 0
+    loop while i < n:
+        b[i] is b[i + 1] + 1
+        i is i + 1
+    return list_of of b
+define other_way(b, n) as:
+    i is 0
+    loop while i < n:
+        b[i + 1] is b[i] + 1
+        i is i + 1
+    return list_of of b
+define same_sum(b, n, k) as:
+    i is 0
+    loop while i < n:
+        b[i + k] is b[k + i] + 1
+        i is i + 1
+    return list_of of b
+print of (index_changes of [fresh of 10, 9])
+print of (index_same of [fresh of 10, 9])
+print of (index_counts of [fresh of 10, 9])
+print of (index_of_loop of [fresh of 11, 9])
+print of (stored_twice of [fresh of 10, 9])
+print of (stored_and_read of [fresh of 10, 9])
+print of (next_one of [fresh of 10, 9])
+print of (other_way of [fresh of 10, 9])
+print of (same_sum of [fresh of 10, 9, 1])

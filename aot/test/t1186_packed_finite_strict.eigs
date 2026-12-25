@@ -1,0 +1,205 @@
+# A float that isn't finite, in a variable of a packed loop's body. In strict mode
+# the operation that makes it raises, also if nothing uses the value.
+# packed loops: 14
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define overwritten(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            t is xs[i] + 1.0
+            out[i] is t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define unused(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            out[i] is xs[i] + 1.0
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define in_quotient(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            out[i] is 1.0 / t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define copied(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            u is t
+            t is 0.5
+            out[i] is u
+            i is i + 1
+        return [i, u, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define overwritten_inside(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is 1.0
+            d is 0
+            loop while d < 3:
+                u is t * 2.0
+                t is xs[i] * big  # strict-site: aot_mul_uf
+                t is u
+                d is d + 1
+            out[i] is t
+            i is i + 1
+        return [i, t, u, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define last_inside(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is 1.0
+            d is 0
+            loop while d < 3:
+                t is 0.25
+                t is xs[i] * big  # strict-site: aot_mul_uf
+                d is d + 1
+            t is 0.75
+            out[i] is t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define before_inside(out, xs, big, m, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            d is 0
+            loop while d < m:
+                t is 0.25
+                d is d + 1
+            t is 0.75
+            out[i] is t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define back_to_finite(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i] * big  # strict-site: aot_mul_uf
+            out[i] is t - t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define in_quotient_unnamed(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is 1.0 / (xs[i] * big)
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define by_a_number(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[i] / (big * big)
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define by_no_lane(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[i] * (3.0 / (big * big))
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+# Only the first passes of the inner loop make a value that isn't finite.
+define at_first(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is 1.0
+            d is 0
+            loop while d < 6:
+                t is 0.5
+                t is xs[i + 6 - d] * big
+                d is d + 1
+            out[i] is i
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define at_first_handed_on(out, xs, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is 1.0
+            u is 1.0
+            d is 0
+            loop while d < 6:
+                u is t
+                t is xs[i + 6 - d] * big
+                d is d + 1
+            out[i] is i
+            i is i + 1
+        return [i, t, u, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+for big in [2.0, 1.0e308]:
+    print of (overwritten of [fresh of 9, fresh of 9, big, 9])
+    print of (unused of [fresh of 9, fresh of 9, big, 9])
+    print of (in_quotient of [fresh of 9, fresh of 9, big, 9])
+    print of (copied of [fresh of 9, fresh of 9, big, 9])
+    print of (overwritten_inside of [fresh of 9, fresh of 9, big, 9])
+    print of (last_inside of [fresh of 9, fresh of 9, big, 9])
+    print of (before_inside of [fresh of 9, fresh of 9, big, 2, 9])
+    print of (before_inside of [fresh of 9, fresh of 9, big, 0, 9])
+    print of (back_to_finite of [fresh of 9, fresh of 9, big, 9])
+    print of (in_quotient_unnamed of [fresh of 9, fresh of 9, big, 9])
+    print of (by_a_number of [fresh of 9, fresh of 9, big, 9])
+    print of (by_no_lane of [fresh of 9, fresh of 9, big, 9])
+    print of (at_first of [fresh of 5, fresh of 12, big, 5])
+    print of (at_first_handed_on of [fresh of 5, fresh of 12, big, 5])
+# So many passes of the inner loop that nobody waits for its end.
+define endless(out, xs, factor, m, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            t is xs[i]
+            d is 0
+            loop while d < m:
+                t is t * factor
+                d is d + 1
+            out[i] is t
+            i is i + 1
+        return [i, t, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+passes is 50
+try:
+    huge is 1.0e308 * 10.0
+catch e:
+    passes is 1 << 50
+print of (endless of [fresh of 9, fresh of 9, 4.0, passes, 9])

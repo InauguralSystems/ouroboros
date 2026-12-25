@@ -1,0 +1,130 @@
+# Loops over buffers that read a variable whose value isn't there, or not there
+# in every pass: a loop variable after its loop, a variable of a branch that
+# didn't run, one that only a loop in the body assigns, a running sum, and a name
+# that is first a buffer and then a number.
+# packed loops: 1
+define show(f) as:
+    try:
+        print of (f of 0)
+    catch e:
+        print of [e.message, e.line]
+define after_loop(out, n) as:
+    for k in range of 3:
+        z is k
+    i is 0
+    loop while i < n:
+        out[i] is k * 1.5
+        i is i + 1
+    return out[0]
+define after_loop_num(out, n) as:
+    for k in [0.5, 1.5]:
+        z is k
+    i is 0
+    loop while i < n:
+        out[i] is k * 1.5
+        i is i + 1
+    return out[0]
+define inside_loop(out, n) as:
+    for k in [0.5, 1.5]:
+        i is 0
+        loop while i < n:
+            out[i] is out[i] + k * 1.5
+            i is i + 1
+    return [out[0], out[n - 1]]
+define maybe(out, n, c) as:
+    if c > 0:
+        g is 2.5
+    i is 0
+    loop while i < n:
+        out[i] is i * g
+        i is i + 1
+    return out[n - 1]
+define maybe_buffer(out, n, c) as:
+    if c > 0:
+        src is buffer of 9
+    i is 0
+    loop while i < n:
+        out[i] is src[i] + 1
+        i is i + 1
+    return out[n - 1]
+nine is buffer of 9
+show of ((q) => after_loop of [nine, 9])
+show of ((q) => after_loop_num of [nine, 9])
+show of ((q) => inside_loop of [nine, 9])
+show of ((q) => maybe of [nine, 9, 1])
+show of ((q) => maybe of [nine, 9, 0])
+show of ((q) => maybe_buffer of [nine, 9, 1])
+show of ((q) => maybe_buffer of [nine, 9, 0])
+define list_of(b) as:
+    return [x for x in b]
+# A variable that only a loop in the body assigns keeps its value if that loop
+# makes no pass.
+define last_of(out, w, m, n) as:
+    last is 7.5
+    o is 0
+    loop while o < n:
+        d is 0
+        loop while d < m:
+            last is w[d * n + o] * 2.0
+            d is d + 1
+        out[o] is last
+        o is o + 1
+    return [last, list_of of out]
+define last_unset(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        d is 0
+        loop while d < m:
+            last is w[d * n + o] * 2.0
+            d is d + 1
+        out[o] is last
+        o is o + 1
+    return [last, list_of of out]
+# A running sum.
+define running(out, w, n) as:
+    s is 0.5
+    o is 0
+    loop while o < n:
+        s is s + w[o]
+        out[o] is s
+        o is o + 1
+    return [s, list_of of out]
+define before(out, w, n) as:
+    s is 0.5
+    o is 0
+    loop while o < n:
+        out[o] is s
+        s is w[o] * 2.0
+        o is o + 1
+    return [s, list_of of out]
+# A name that is a buffer first and a number later.
+define not_long(out, w, n) as:
+    b is w
+    o is 0
+    loop while o < n:
+        out[o] is b[o] + 1
+        b is o * 0.5
+        o is o + 1
+    return list_of of out
+define not_at_all(out, w, n) as:
+    b is w
+    o is 0
+    loop while o < n:
+        b is o * 0.5
+        out[o] is b[o] + 1
+        o is o + 1
+    return list_of of out
+weights is buffer of 24
+for i in range of 24:
+    weights[i] is i * 0.25 - 2
+target is buffer of 8
+show of ((q) => last_of of [target, weights, 3, 8])
+show of ((q) => last_of of [target, weights, 0, 8])
+show of ((q) => last_unset of [target, weights, 3, 8])
+show of ((q) => last_unset of [target, weights, 0, 8])
+show of ((q) => running of [target, weights, 8])
+show of ((q) => before of [target, weights, 8])
+show of ((q) => not_long of [target, weights, 8])
+print of (list_of of target)
+show of ((q) => not_at_all of [target, weights, 8])
+print of (list_of of target)

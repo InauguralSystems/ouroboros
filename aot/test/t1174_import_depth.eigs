@@ -1,0 +1,8 @@
+# The code of a module is a call, also while that module imports another one: it
+# counts for the call limit and has a frame.
+import _import_depth_outer
+print of _import_depth_outer.depths
+print of _import_depth_outer.names
+print of _import_depth_outer.again
+import _import_depth_inner
+print of [_import_depth_inner.reach of 4093, _import_depth_inner.reach of 4094, _import_depth_inner.frames of 1]

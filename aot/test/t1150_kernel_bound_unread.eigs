@@ -1,6 +1,7 @@
 # Loops that compiled code can turn into vector kernels. A bound that isn't a
 # plain C number may raise, so it's read when the VM reads it: not at all if the
 # loop around makes no pass, else in the pass, after what the pass did before.
+# packed loops: 5
 out is buffer of 4
 b is buffer of 4
 if b[0] == 1:

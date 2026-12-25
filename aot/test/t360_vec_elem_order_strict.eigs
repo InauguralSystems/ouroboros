@@ -1,5 +1,6 @@
 # (#1361) Element zero's finite first store must precede its second statement's
 # NaN read. Its two output rows expose chunk-order errors.
+# packed loops: 1
 load_file of "data/strict_nan_seed.eigs"
 define f(z, c, o1, o2, n) as:
     i is 0

@@ -1,0 +1,195 @@
+# Operands that are integers in one call and floats in another, and variables
+# whose kind, or whose step from pass to pass, changes within a pass.
+# packed loops: 6
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define product(out, a, b, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            p is a * b
+            out[i] is p
+            i is i + 1
+        return [p, list_of of out]
+    catch e:
+        return [e.message, e.line, list_of of out]
+define into_sum(out, xs, a, b, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is a * b + xs[i]
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+define negated(out, xs, k, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is -k * xs[i]
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+define three_less(out, n) as:
+    i is 0
+    loop while i < n:
+        j is i * -3
+        out[i] is 5 - i * -2 + j
+        i is i + 1
+    return [j, list_of of out]
+define whole_part(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i] // 0.4
+        i is i + 1
+    return list_of of out
+define rest(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i] % 0.75
+        i is i + 1
+    return list_of of out
+define copied(out, xs, k, n) as:
+    i is 0
+    loop while i < n:
+        c is k
+        out[i] is xs[i] * 2.0
+        i is i + 1
+    return [c, out[n - 1]]
+define mixed(out, xs, k, n) as:
+    i is 0
+    loop while i < n:
+        c is xs[i] * 2.0
+        c is k
+        out[i] is xs[i] * 2.0
+        i is i + 1
+    return [c, out[n - 1]]
+# The sum is the integer 0 if the inner loop makes no pass, and so is its copy.
+define copy_of_sum(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0
+        d is 0
+        loop while d < m:
+            acc is acc + w[d + o]
+            d is d + 1
+        last is acc
+        acc is 2.5
+        out[o] is last
+        o is o + 1
+    return [last, acc, list_of of out]
+define sum_or_float(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0
+        d is 0
+        loop while d < m:
+            acc is w[d + o]
+            d is d + 1
+        other is 1.5
+        d is 0
+        loop while d < m - 1:
+            other is acc
+            d is d + 1
+        out[o] is acc + other
+        o is o + 1
+    return [other, acc, list_of of out]
+print of (product of [fresh of 5, 3037000499, 3037000499, 5])
+print of (product of [fresh of 5, 3037000500, 3037000500, 5])
+print of (product of [fresh of 5, 2.5, 4, 5])
+print of (into_sum of [fresh of 5, fresh of 5, 3037000500, 3037000500, 5])
+print of (into_sum of [fresh of 5, fresh of 5, 3037000500.0, 3037000500, 5])
+print of (into_sum of [fresh of 5, fresh of 5, 3, 0.5, 5])
+print of (negated of [fresh of 5, fresh of 5, 0, 5])
+print of (negated of [fresh of 5, fresh of 5, 0.0, 5])
+print of (negated of [fresh of 5, fresh of 5, 0 - 9223372036854775807 - 1, 5])
+print of (three_less of [fresh of 9, 9])
+print of (whole_part of [fresh of 9, fresh of 9, 9])
+print of (rest of [fresh of 9, fresh of 9, 9])
+print of (copied of [fresh of 5, fresh of 5, 3, 5])
+print of (copied of [fresh of 5, fresh of 5, 3.0, 5])
+print of (mixed of [fresh of 5, fresh of 5, 3, 5])
+print of (mixed of [fresh of 5, fresh of 5, 3.0, 5])
+for m in [0, 1, 3]:
+    print of (copy_of_sum of [fresh of 5, fresh of 9, m, 5])
+    print of (sum_or_float of [fresh of 5, fresh of 9, m, 5])
+define other_step(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        j is i
+        t is 0.0
+        d is 0
+        loop while d < 2:
+            t is t + xs[j]
+            j is i + i
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [j, list_of of out]
+define no_step(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        j is i
+        t is 0.0
+        d is 0
+        loop while d < 2:
+            t is t + xs[j]
+            j is 3
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [j, list_of of out]
+# Each variable takes the next one's value, so their kinds are known late.
+define handed_on(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        a is 0
+        b is 0
+        c is 0
+        e is 0
+        d is 0
+        loop while d < 5:
+            a is b
+            b is c
+            c is e
+            e is xs[i + d]
+            d is d + 1
+        out[i] is a * 10 + b
+        i is i + 1
+    return [a, b, c, e, list_of of out]
+define handed_on_whole(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        a is 1
+        b is 1
+        d is 0
+        loop while d < m:
+            a is b
+            b is xs[i + d]
+            d is d + 1
+        out[i] is xs[i]
+        i is i + 1
+    return [a, b, list_of of out]
+define first_a_float(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        a is 1.0
+        d is 0
+        loop while d < m:
+            a is 2
+            d is d + 1
+        out[i] is a + xs[i]
+        i is i + 1
+    return [a, list_of of out]
+print of (other_step of [fresh of 9, fresh of 18, 9])
+print of (no_step of [fresh of 9, fresh of 18, 9])
+print of (handed_on of [fresh of 9, fresh of 18, 9])
+for m in range of 4:
+    print of (handed_on_whole of [fresh of 9, fresh of 18, m, 9])
+    print of (first_a_float of [fresh of 9, fresh of 18, m, 9])

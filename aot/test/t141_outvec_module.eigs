@@ -7,6 +7,8 @@
 # subject). This fixture uses module-level buffers, where bt is
 # always set, so emit_outvec runs under the oracle on every suite
 # run. Under HEAD it fails gcc with raw unmangled names.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 3
 n is 8
 dn is 4
 x is buffer of dn

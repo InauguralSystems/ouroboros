@@ -1,3 +1,4 @@
+# packed loops: 3
 define matmul(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

@@ -2,6 +2,7 @@
 # reassociate the sum across SIMD lanes. Pays at N>=256 (below that, and for
 # the transformer's strided/short matvec, native-scalar wins — see the AOT memo).
 # 4096-wide dot, 200000 times.
+# packed loops: 1
 n is 4096
 a is buffer of n
 b is buffer of n

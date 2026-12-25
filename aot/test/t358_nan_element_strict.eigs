@@ -1,4 +1,5 @@
 # (#1361) Sum, norm and a matmul-shaped loop consume a NaN at b[0] with a finite suffix.
+# packed loops: 2
 define mm(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

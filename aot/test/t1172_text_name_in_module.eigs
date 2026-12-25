@@ -1,0 +1,11 @@
+# In an imported module every variable of a function has another name in the C
+# code. A nested function that assigns a name which text around it can have made
+# may ask about it there too.
+import _text_name_in_module
+print of (_text_name_in_module.any_text of "x is 1")
+print of (_text_name_in_module.any_text of "y is 1")
+print of (_text_name_in_module.written_out of [])
+print of (_text_name_in_module.local_there of "x is 1")
+print of (_text_name_in_module.maybe_local of "z is 1")
+print of (_text_name_in_module.maybe_local of "level is 1")
+print of _text_name_in_module.level

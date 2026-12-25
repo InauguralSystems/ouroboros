@@ -1,0 +1,79 @@
+# A nested function in which `d` is a `local` that hasn't run looks for the name
+# outside. If nobody made it, that error comes before one of a later operand.
+define shown(f) as:
+    try:
+        return f of 1
+    catch e:
+        return e.message
+define add(p, q) as:
+    return p + q
+define say(n) as:
+    print of ["say", n]
+    return n
+define from(text) as:
+    eval of text
+    define in_call(k) as:
+        if k > 0:
+            return add of [d, [1][7]]
+        local d is 5
+        return d
+    define second(k) as:
+        if k > 0:
+            return add of [1 // 0, d]
+        local d is 5
+        return d
+    define said(k) as:
+        if k > 0:
+            return add of [d, say of 1]
+        local d is 5
+        return d
+    define in_builtin(k) as:
+        if k > 0:
+            return pow of [d, c]
+        local d is 5
+        c is 1
+        return d
+    define in_list(k) as:
+        if k > 0:
+            return [d, c]
+        local d is 5
+        local c is 1
+        return d
+    define in_dict(k) as:
+        if k > 0:
+            return {"a": d, "b": c}
+        local d is 5
+        local c is 1
+        return d
+    define in_index(k) as:
+        if k > 0:
+            return d[c]
+        local d is 5
+        local c is 1
+        return d
+    define in_store(k) as:
+        if k > 0:
+            local z is [1, 2, 3]
+            z[d] is c
+            return z
+        local d is 5
+        local c is 1
+        return d
+    define in_slice(k) as:
+        if k > 0:
+            local z is [1, 2, 3]
+            return z[d:c]
+        local d is 5
+        local c is 1
+        return d
+    define in_test(k) as:
+        if k > 0:
+            return (d == c) or (c < d)
+        local d is 5
+        local c is 1
+        return d
+    return [shown of f for f in [in_call, second, said, in_builtin, in_list, in_dict, in_index, in_store, in_slice, in_test]]
+print of (from of "z is 1")
+print of (from of "d is 2")
+print of (from of "c is 1")
+print of (from of "d is 2\nc is 3")

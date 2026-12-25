@@ -1,0 +1,52 @@
+# Quotients and rests of integers that are the same in all passes of a group.
+# packed loops: 3
+define list_of(b) as:
+    return [x for x in b]
+define quotient(a, b, n) as:
+    local out is buffer of n
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is a // b
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define rest(a, b, n) as:
+    local out is buffer of n
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is a % b
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define both(xs, a, b, n) as:
+    local out is buffer of n
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[a // b + i] + a % b
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+xs is buffer of 12
+for k in range of 12:
+    xs[k] is k * 0.5
+define all_of(a, b) as:
+    print of (quotient of [a, b, 5])
+    print of (rest of [a, b, 5])
+    print of (both of [xs, a, b, 5])
+    return 0
+all_of of [7, 2]
+all_of of [0 - 7, 2]
+all_of of [7, 0 - 2]
+all_of of [0 - 7, 0 - 2]
+all_of of [0, 5]
+all_of of [7, 0]
+all_of of [0, 0]
+all_of of [0 - 9223372036854775807 - 1, 0 - 1]
+all_of of [0 - 9223372036854775807 - 1, 1]
+all_of of [9223372036854775807, 0 - 1]

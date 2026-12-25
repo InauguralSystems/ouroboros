@@ -704,9 +704,10 @@ define _tokenize_at(source, original, offset, nesting) as:
 # The tokens, the position, and the line of the expression that was parsed last:
 # as in parser.c, the line of its outermost operator, `of`, `[`, field name or
 # bracket, or else of its first token. Parentheses don't count. Then how many
-# `try` bodies of the same function are open, and how many `if` and `elif` arms.
+# `try` bodies of the same function are open, how many `if` and `elif` arms, and
+# the parameters read so far while a parameter's default is read (else null).
 define _parser_new(tokens) as:
-    return [tokens, 0, 0, 0, 0]
+    return [tokens, 0, 0, 0, 0, null]
 
 define _p_pos(p) as:
     return p[1]
@@ -809,10 +810,11 @@ define _p_operator(p, left, parse) as:
         set_at of [p, 2, line]
     return node
 
-# The line of the last token, a bracket that closes aside.
+# The line of the last token, a bracket that closes aside. In a parameter
+# default it is the last token whose line the VM notes.
 define _p_last_line(p) as:
     local last is p[1] - 1
-    loop while has_key of [_no_line, (p[0][last])[0]]:
+    loop while (has_key of [_no_line, (p[0][last])[0]]) or ((p[5] != null) and (not (_p_is_noted of [p, last, p[5]]))):
         last is last - 1
     return (p[0][last])[2]
 
@@ -851,10 +853,13 @@ define _p_next_line(p) as:
 define _p_line_from(p, first) as:
     loop while (first < (len of p[0])) and (_p_is_prefix of p[0][first]):
         first is first + 1
+        if (first < (len of p[0])) and (has_key of [_closes, (p[0][first])[0]]):
+            return (p[0][first - 1])[2]             # `[]` and `{}` have no first part
     if first == (len of p[0]):
         return null
     return (p[0][first])[2]
 _opens is {"lparen": 1, "lbracket": 1, "lbrace": 1, "op": 1}
+_closes is {"rbracket": 1, "rbrace": 1}
 define _p_is_prefix(tok) as:
     return (has_key of [_opens, tok[0]]) or ((tok[0] == "kw") and (tok[1] == "not"))
 
@@ -1095,7 +1100,9 @@ define _p_parse_statement(p) as:
                         if (_p_peek_val of p) == "is":
                             _p_advance of p
                             local dflt_first is p[1]
+                            set_at of [p, 5, params]
                             append of [param_defaults, _p_parse_expr of p]
+                            set_at of [p, 5, null]
                             append of [default_lines, [p[2], _p_spans of [p, dflt_first, p[2], params]]]
                             has_default is 1
                             if first_default < 0:
@@ -1779,7 +1786,10 @@ define _p_parse_primary(p) as:
                 params is ["n"]
             _p_expect of [p, "rparen"]
             _p_expect of [p, "arrow"]
+            local around is p[5]
+            set_at of [p, 5, null]
             body is _p_parse_expr of p
+            set_at of [p, 5, around]
             append of [p[0][saved_pos], p[1]]             # where the lambda ends
             set_at of [p, 2, line]
             return ["lambda", params, body]

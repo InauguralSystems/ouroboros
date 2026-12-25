@@ -1,0 +1,141 @@
+# Loops in the body of a packed loop: how often they run must be the same in all
+# passes of a group.
+# packed loops: 3
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define up_to_pass(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d <= o:
+            acc is acc + w[d]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define from_pass(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is o
+        loop while d < n:
+            acc is acc + w[d]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define bound_in_body(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        m is 6
+        d is 0
+        loop while d < m:
+            acc is acc + w[d + o]
+            m is 3
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, m, acc, list_of of out]
+define bound_from_buffer(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d < w[o]:
+            acc is acc + w[d + o]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define float_bound(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d < m:
+            acc is acc + w[d + o]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define steps_of_two(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d <= m:
+            acc is acc + w[d + o]
+            d is d + 2
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define two_steps(out, w, m, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d < m:
+            d is d + 1
+            acc is acc + w[d + o]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define down(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 3
+        loop while d > 0:
+            acc is acc + w[d + o]
+            d is d - 1
+        out[o] is acc
+        o is o + 1
+    return [d, acc, list_of of out]
+define inner_counts(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d < 5:
+            e is 0
+            loop while e < 2:
+                acc is acc + w[d + o]
+                d is d + 1
+                e is e + 1
+        out[o] is acc
+        o is o + 1
+    return [d, e, acc, list_of of out]
+define three_deep(out, w, n) as:
+    o is 0
+    loop while o < n:
+        acc is 0.0
+        d is 0
+        loop while d < 3:
+            e is d
+            loop while e < 4:
+                acc is acc + w[d + o] * w[e]
+                e is e + 1
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [d, e, acc, list_of of out]
+w is fresh of 24
+print of (up_to_pass of [fresh of 10, w, 10])
+print of (from_pass of [fresh of 10, w, 10])
+print of (bound_in_body of [fresh of 10, w, 10])
+print of (bound_from_buffer of [fresh of 10, w, 10])
+print of (float_bound of [fresh of 10, w, 3, 10])
+print of (float_bound of [fresh of 10, w, 2.5, 10])
+print of (steps_of_two of [fresh of 10, w, 4, 10])
+print of (two_steps of [fresh of 10, w, 4, 10])
+print of (down of [fresh of 10, w, 10])
+print of (inner_counts of [fresh of 10, w, 10])
+print of (three_deep of [fresh of 10, w, 10])

@@ -3422,12 +3422,10 @@ order was fine.
   (`t1075`), or when the name is a builtin's and the loop walks numbers
   (`t1100`). Two loops over one name share it if neither has a scope of its own,
   which shows when an error leaves the inner one (`t1086`).
-- *A loop that runs as a kernel looks at its operands first*
-  (`kernel_can_read`): the compact forms of a loop over buffers skipped the
-  checks, so one that read a buffer or number before it had a value took 0, or
-  stopped the program. Now it takes the ordinary path then, which raises (`t1084`).
-  The bound of the inner loop must be a literal or a C number, which can be read
-  before the outer loop runs at all (`t1150`).
+- *A loop that runs with vectors looks at its operands first*: the compact forms
+  of a loop over buffers skipped the checks, so one that read a buffer or number
+  before it had a value took 0, or stopped the program. Now the ordinary loop
+  does it then, which raises (`t1084`, `t1150`; F-OURO-55 has the whole design).
 
 **Refused, each with a program in `aot/test/refuse/`:** a function that can run
 before the module's assignment and assigns the name, when it asks about the name
@@ -3478,7 +3476,7 @@ print of (prev of x)               VM 2   AOT 1
   only counted (`when is x`). The runtime's key is the copy of the name that
   belongs to the thread which compiled the code: the program's on the first
   thread, and for text the thread that runs it. So on a worker compiled code and
-  text each have a history of their own, there as here (`aot_know_history_names`).
+  text each have a history of their own, in the VM too (`aot_know_history_names`).
 - *A file's questions count from when it is loaded* (`questions_by_file`): the VM
   compiles them then, and doesn't know what was assigned before. That is an open
   question for the language (EigenScript#3318), and `t1061` shows it if a pin
@@ -3501,18 +3499,24 @@ print of (prev of x)               VM 2   AOT 1
 - *What text makes in a function belongs to that call* (#507): the function finds
   it from then on, a closure made there keeps it, and no other call sees it
   (`aot_text_begin`, `text_env_of`). It used to end up in the program's or the
-  imported module's environment. A nested function that assigns such a name finds
-  it too (`look_up` in `lift_nested_fn`, `t1144`, `t1145`), also if it asks about
-  the name (`t1151`, `t1152`), and a function with a loop over the name finds it
-  after the loop (`loop_names_outside`, `t1153`). A name counts whether the text
-  assigns it, imports it or loads a file that does (`note_code_names`, `t1154`,
-  `t1155`). Finding it means a walk through environments, so a call remembers where
-  it was (`g_found_at`). An assignment in text to a caught variable counts for
-  `when is e` (`t1140`). Which functions can
-  run text depends on what they call: also a parameter or a caught value, whatever
-  its name, once the program has `eval` as a value (`calls_value`, `t1139`). Most
-  of their calls don't run any, so the environment is made when something needs it
-  (`aot_text_home`); `aot/call_budget.txt` says what such a call may cost.
+  imported module's environment. An assignment in text to a caught variable counts
+  for `when is e` (`t1140`).
+- *A nested function that assigns such a name* changes the text's variable
+  (`look_up` in `lift_nested_fn`, `t1144`, `t1145`), also if it asks about the name
+  (`t1151`, `t1152`). A function with a loop over the name finds it again after the
+  loop (`loop_names_outside`, `t1153`). It doesn't matter whether the text assigns
+  the name, imports it or loads a file that does (`note_code_names`, `t1154`,
+  `t1155`). Finding the variable means looking through environments, so a call
+  remembers where it was (`g_found_at`).
+- *Which functions can run text* depends on what they call: also a parameter or a
+  caught value, whatever its name, once the program has `eval` as a value
+  (`calls_value`, `t1139`). Most of their calls don't run any, so the environment
+  is made when something needs it (`aot_text_home`); `aot/call_budget.txt` says
+  what such a call may cost.
+- *A file's code counts as a call*, as in the VM: inside a file that another one
+  loads or imports, recursion reaches the limit of 4096 calls earlier. Compiled
+  code didn't count it, and then crashed at the limit in a function that runs text
+  (`aot_file_enter`, `t1156`, `t1157`).
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
@@ -3523,26 +3527,21 @@ value, if the program uses that function afterwards, stops the program when it
 comes to the load (`rtrefuse/load_replaces_function`); one that never runs does
 no harm (`t1101`).
 
-- *A file's code counts as a call*, as in the VM: with one nested in the other,
-  loaded or imported, 4096 calls are used up earlier. Compiled code didn't count
-  it, and then crashed at the limit in a function that runs text (`aot_file_enter`,
-  `t1156`, `t1157`).
-
 **Still different.** Text put together at run time can't see the function's own
 variables. The other way round, a function that assigns a name only in one of its
 branches doesn't find what text made of it, and a nested function doesn't find
-what a file made that such text loads. In a loop whose body has a scope of
-its own in the VM, `define` and `local` in text belong to one pass; in compiled
-code they belong to the whole call. When such text gives the name of a compiled
-function another value, calls of that name still run the compiled function (all
-#484). The frames of an error raised in text end at the function that called
-`eval`; the VM lists its callers too.
+what a file made that such text loads. In a loop whose body has a scope of its own
+in the VM, `define` and `local` in text belong to one pass; in compiled code they
+belong to the whole call. When such text gives the name of a compiled function
+another value, calls of that name still run the compiled function (all #484). The
+frames of an error raised in text end at the function that called `eval`; the VM
+lists its callers too.
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
 `t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
-`t1144`, `t1145` and `t1151`–`t1157`. Up to `t1101`, the compiler before this fix gives wrong
-answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`, stops with an
-error in `t1029`, passes `t1101` and refuses the others.
+`t1144`, `t1145` and `t1151`–`t1157`. Up to `t1101`, the compiler before this fix
+gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`,
+stops with an error in `t1029`, passes `t1101` and refuses the others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 
@@ -3641,7 +3640,7 @@ them, and most are older than the change that added the first tests here.
   same rule (`fix_dispatch`, `t1119`, `t1121`). Where the name can have a new
   value it calls what the name holds then (`t1131`). For a loaded file that is
   decided when it is loaded, and an imported module always gets the instruction
-  (`t1141`–`t1143`).
+  (`t1141`–`t1143`, `t1159`, `t1160`).
 - *A default's line* is the one described in F-OURO-50, with its exception
   (`test/programs/default_lambda_lines`, `default_two_lines`,
   `default_operator_two_lines`); an error in a lambda names the lambda's line.
@@ -3746,3 +3745,61 @@ looks up the element of `xs[0].a is value` after it has evaluated the value
 `number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.
+
+## F-OURO-55 — most loops over buffers had lost their vectors, and nothing said so — FIXED (#508)
+
+**BUG.** Four recognizers (`vec_loop`, `outvec_loop`, `matmul_loop`,
+`rowmap_loop`) turned a loop over buffers into C with vectors. Each knew one
+shape of loop and wanted C doubles for its sums, offsets and lengths. Since the
+runtime tells integers from floats (#393), a sum that starts with `0` and a
+length from `len` aren't that any more, so most loops didn't match:
+`bench/matmul.eigs` took 35 times as long as before. The numbers stayed right and
+the suites compare output, so nothing went red. The loops that still matched
+missed results that were too small, which `math_flags` tells about. When #422
+made C numbers of the variables again, loops matched that these checks weren't
+written for, and there one buffer under two names, a sum after an error and an
+integer that overflowed gave wrong numbers. (That was found in a review and
+never reached `main`.)
+
+**Now.** There is one recognizer, `packed_loop`, and it doesn't compare shapes. It
+evaluates a pass of the loop with values that stand for `AOT_VW` passes at once
+(`pk_eval`): the same in all of them, an integer that grows by a fixed step, or a
+float in each lane of a vector. A loop with something else in it stays as it is.
+Where the compiler doesn't know whether a variable holds an integer, a float or a
+buffer, the C code finds out before it starts.
+
+**Why the numbers are the same.**
+
+- A lane does the operations of its pass in the order of the source. A sum over
+  the passes of the packed loop itself would be added up in another order, so
+  such a loop isn't packed; one over the passes of a loop in its body is.
+- The packed code stands in front of a pass of the ordinary loop. It stores
+  nothing before it is certain that the whole group of passes goes through: every
+  index lies in its buffer, no integer overflows, every float is finite.
+  Otherwise the ordinary loop does these passes. So packed code raises no error,
+  sets no flag and knows no lines.
+- Only the first lane's integers are computed. They have to be far from the
+  limits (2^52 at most), so the other lanes' can't overflow either, and a double
+  holds them exactly.
+- Infinity and NaN go through `+`, `-` and `*`, and `aot_lane_div` makes NaN of a
+  quotient with such a divisor. So it is enough to look at what is stored, and at
+  a variable before it gets another value.
+- Each buffer has memory of its own, so two names mean the same buffer exactly if
+  the pointers are equal. A loop that also reads the buffer which it fills is
+  packed only if it reads the place that it stores in.
+- After the last group the variables of the body get the values of the last pass.
+  The stores before that are left out only where nobody can tell: not if the
+  program asks about the variable's past or how often it was assigned, or if
+  `eval` text could.
+
+**What it doesn't reach.** Indexes that grow by something else than 1 from pass
+to pass (`w[o * n]`), `if` and builtins in the body, a counter that is a float, an
+index `base + d` when nothing is known about `base`, a loop in a function that
+asks the observer something, and every loop of a program that asks `math_flags`.
+
+**Fixtures.** A test or a benchmark says how many packed loops it has in a line
+`# packed loops: N`, and `aot/test/run.sh` counts them in the emitted C.
+`aot/test/cost/packed_product.eigs` counts instructions, since a packed loop that
+always gives up prints the same. `t1163` to `t1171` and `t1179` to `t1193` are
+about what can go wrong: each condition in `packed_loop` was switched off in turn,
+and every one that can change a result is noticed by one of these.

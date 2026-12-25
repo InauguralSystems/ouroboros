@@ -1,0 +1,111 @@
+# Loops in the body of a loop over buffers that would never end, but for an error
+# in one of their first passes. That error is raised in strict mode only; without
+# it these loops are given a bound that they don't get past.
+# packed loops: 0
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define counts_down(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        loop while d < m:
+            t is t * 4.0  # strict-site: aot_mul
+            d is d - 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define goes_away(out, xs, m, n) as:
+    low is 15 - m
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        loop while d > low:
+            t is t * 4.0  # strict-site: aot_mul
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define there_and_back(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        loop while d < m:
+            t is t * 4.0  # strict-site: aot_mul
+            d is d + 1
+            d is d - 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define starts_again(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        e is 5
+        loop while d < m:
+            t is t * 4.0  # strict-site: aot_mul
+            d is e + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define stands_still(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        loop while d < m:
+            t is t * 4.0  # strict-site: aot_mul
+            d is d + 0
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define waits(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 5
+        loop while d < m:
+            t is t * 4.0  # strict-site: aot_mul
+            e is 5
+            loop while e < 5:
+                e is e + 1
+                d is d + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define bound_goes_on(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        b is m
+        d is 5
+        loop while d < b:
+            t is t * 4.0  # strict-site: aot_mul
+            b is d + 2 + m - 20
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+m is 5
+try:
+    huge is 1.0e308 * 10.0
+catch e:
+    m is 20
+define show(f) as:
+    try:
+        print of (f of [fresh of 9, fresh of 9, m, 9])
+    catch e:
+        print of [e.message, e.line]
+show of counts_down
+show of goes_away
+show of there_and_back
+show of starts_again
+show of stands_still
+show of waits
+show of bound_goes_on

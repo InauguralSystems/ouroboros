@@ -1,0 +1,12 @@
+# EXPECT: '_load_imports_function_name.eigs' is loaded from function 'go' and gives '_load_replaces_function' a new value or definition. The program uses its own function of that name
+# VM: 3
+# VM: dict
+# As load_replaces_function.eigs, but the file gives the name its value with an
+# `import`.
+define _load_replaces_function(n) as:
+    return n + 1
+define go() as:
+    load_file of "_load_imports_function_name.eigs"
+    return type of _load_replaces_function
+print of (_load_replaces_function of 2)
+print of (go of [])

@@ -245,75 +245,66 @@ That is why a counter, an index and a dimension have to be integers in C. Today
 an `int64_t`, an accumulator included, since its `+` raises on overflow, as on
 the VM.
 
-### Output-axis SIMD matmul
+### Packed loops: several passes at once
 
-(Since integers are exact (#393), the recognizers of this section, the next one
-and *Row-wise element-wise maps* reject most of the loops they were written for,
-`bench/matmul.eigs` included: #508. The figures are from before.)
+```
+loop while o < Dout:
+    s is 0
+    d is 0
+    loop while d < Din:
+        s is s + X[i * Din + d] * W[d * Dout + o]
+        d is d + 1
+    out[i * Dout + o] is s
+    o is o + 1
+```
 
-The matmul's *output column* `o` then vectorizes byte-exactly. Instead of
-vectorizing the reduction (which reorders the FP sum — needs the tolerance
-oracle), vectorize the **output**: hold a vector of `AOT_VW` output accumulators,
-broadcast `X[i,d]`, and vector-load the contiguous `W[d, o..o+VW]` row-slice.
-Each lane is an *independent* output `out[.., o0+k]` summed in the VM's exact
-`d`-order — so it's **byte-identical**, no tolerance. The vector loop touches a
-*subset* of the scalar loop's indices (same `o` range, grouped + scalar tail),
-so it inherits the scalar path's bounds safety. Recognized by `outvec_loop` (the
-`for o { s=0; for d { s += TERM } out[base+o]=s }` shape, `TERM`'s reads each
-`o`-independent → broadcast or `base+o` → vector load).
+No pass of the outer loop needs what another one has computed, so `AOT_VW` of
+them can run side by side, each in one lane of a C vector: four with AVX2, two
+with SSE2 (`-march` decides). Each lane does the operations of its pass in the
+order of the source. So the numbers are the VM's, bit by bit; adding up *one* sum
+in several lanes would give others, which only `dot` and its relatives may do.
 
-### Accumulator num_guard elision
+`packed_loop` in `compile.eigs` puts that code in front of the ordinary loop's
+body. It does passes as long as nothing can go wrong in them: each value has the
+expected kind, no integer overflows, each index lies inside its buffer, a buffer
+that is filled is none of those that are read at another place, and each float is
+finite. Nothing is stored before that is certain for the whole group of passes.
+Otherwise the ordinary loop does them. So everything that raises, prints a line
+number or sets a flag for `math_flags` is the ordinary code, in both strict modes.
+A few passes at the end are done in lanes as well: the last group starts earlier,
+if no pass reads what the loop has stored.
 
-The reduction's per-op `num_guard` (clamp ±1e308; a NaN raises by default and
-becomes 0 only under `EIGS_STRICT=0`) is the last cost. It
-can't be dropped blind — a transient overflow that comes back down to a *finite*
-value would diverge undetectably, so a "check the output for Inf" is unsound.
-Instead, a **once-per-matmul runtime precheck**: `aot_buf_maxabs` scans the two
-input buffers, and if `Din·max|X|·max|W| ≤ 1e308`, *no* product or partial sum
-can exceed 1e308 → `num_guard` is provably identity → run the **unguarded**
-accumulation (byte-identical to the VM); else fall back to the guarded path
-(which clamps exactly like the VM). Recognized by `matmul_loop` (the i-loop
-wrapping an outvec o-loop whose term is a two-read product `A[.]*B[.]`).
+What the loop has to look like (F-OURO-55):
 
-Measured (`bench/matmul.eigs`, d_model=512, 100 passes, dev box):
+- `loop while x < bound` or `<=`, and `x is x + 1` as the last statement; nothing
+  in the body changes the bound;
+- in the body only `name is …`, `buffer[…] is …`, `buffer[…] += …` with an index
+  that grows by one from pass to pass, and loops `loop while d < bound` that count
+  `d` up by a whole number, the same in all lanes;
+- numbers, variables, elements of buffers, `len of buffer`, `+ - * /`, a leading
+  minus, and `// % & | ^` of integers. No `if`, and no calls;
+- the observer isn't asked in the function (at the top level: in the program),
+  the program doesn't use `math_flags` and doesn't run text that isn't known.
 
-| matmul codegen | time |
-|---|---|
-| all-double (original) | 34.6s |
-| integer-typed index | 16.9s |
-| + output-axis SIMD | 8.4s |
-| **+ num_guard elision** | **3.2s** |
-| **total** | **~10.8×**, byte-identical |
+A test program says in a line `# packed loops: 3` how many of its loops have to be
+packed, and `test/run.sh` counts them in the generated C: the results are the same
+without, so nothing else would tell. `test/cost/packed_product.eigs` has a row in
+`call_budget.txt`, because a packed loop could also give up on every pass.
 
-End-to-end the full transformer block went 0.975s → 0.612s → 0.424s
-(**~123×** over the VM's 52.0s). `t22_int_index` pins the int win + the
-2⁷⁰-accumulator boundary; `t24_outvec` pins the SIMD path + scalar tail;
-`t25_matmul_overflow` pins the guarded fallback (huge inputs → `1e308`, matching
-the VM). The same overflow analysis also caught a latent bug: a huge integer
-*literal* (`1e161`) was being typed `long` and overflowing — integer literals
-are now `long` only below 2⁵³.
+User seconds on a 2.1 GHz Xeon with AVX2. "Before" is `d9a8a8d`, where these loops
+ran pass by pass and every number was in a box (#422). All print what the VM prints.
 
-### Row-wise element-wise maps (layernorm)
+| `bench/` | loops packed | now | before | VM v0.49.0 |
+|---|---|---|---|---|
+| `matmul` | 1 | 0.25 | 70 | 31 |
+| `attention` | 3 | 0.5 | 45 | 17 |
+| `transformer_block` | 7 | 0.32 | 43 | 17 |
+| `transformer_forward` | 3 | 0.006 | 0.54 | 0.25 |
+| `activation_kernel` | 2 | 0.003 | 0.74 | 0.36 |
+| `dot_reduction` (its time goes into `dot`) | 1 | 2.1 | 2.1 | 2.3 |
 
-Re-profiling the block after the matmul work, the matmul fell from ~90% to ~59%;
-layernorm and GELU rose to ~12%/~15%. Layernorm's **normalize** loop —
-`out[i*D+d] = gamma[d]*(x[i*D+d]-mu)*inv + beta[d]` — is an element-wise *row*
-map: a loop-invariant base (`i*D`) on the write, reads at the bare counter
-(`gamma[d]`) or `base+d` (`x[i*D+d]`), and broadcast scalars (`mu`, `inv`). The
-`rowmap_loop` recognizer vectorizes it byte-exactly, reusing the output-axis
-`emit_term_ov` packing (broadcast vs contiguous load). ~34% off layernorm
-(0.047→0.031s). Layernorm's **variance** loop is a reduction, left scalar —
-auto-reassociating a user-written sequential reduction would break the byte-exact
-contract (the opt-in for that is the `dot`/`sum` family). `t26_rowmap` pins it.
-This is squarely in diminishing-returns territory: byte-exact and a real general
-capability, but only ~4% at the block level (matmul already dominates).
-
-**AVX2 validated** (`.github/workflows/aot-avx2-bench.yml`, AMD EPYC 9V74): the
-dev box is SSE2 (2-wide), so width-4 was confirmed in CI. `AOT_VW=4` is selected
-under `-march=native`, the full differential harness stays correct at width 4
-(byte-exact, plus the `*_tol` reductions within tolerance — the AVX2
-horizontal-sum + 4-lane reassociation hold), and the same matmul is **1.90×**
-faster at 4-wide than 2-wide on that machine — the width scales as expected.
+`bench/matmul.eigs` multiplies 8 × 512 by 512 × 512 a hundred times. That is 210
+million products added up, with all checks, in a quarter of a second.
 
 ### Compiled stdlib module: `lib/checksum.eigs` (#64 — generic params, and their cost)
 
@@ -579,59 +570,13 @@ the no-NaN/Inf guarantee. So the vectorization win looked like it required
 *relaxing* no-NaN/Inf.
 
 **Resolved — it doesn't.** The guarantee is *observable behavior* (the compiler
-"as-if" rule), not a per-op branch. `num_guard`'s effect can be delivered as a
-branch-free **packed** guard (`cmp x,x` + `and` for NaN→0, `min`/`max` clamp)
-that vectorizes and is byte-exact vs scalar `num_guard` (verified incl. NaN/Inf).
-Spike (`bench/simd_guard.c`): the sound packed guard runs **3.67× over
-scalar-guard on cloud AVX2** (1.37× on this box's 2-wide SSE2), with the
-bounded-range analysis eliding guards toward the raw ceiling (~11× on cloud).
-So no-NaN/Inf stays universal and the language still vectorizes — niche by
-identity, general by implementation. Full write-up: **`DESIGN_no_nan_simd.md`**.
-
-The current EigenScript pin preserves IEEE results and tracks arithmetic flags.
-Buffer element reads and stores require finite values. Packed loops mark
-nonfinite operands and intermediate results with `aot_vprobe` and test each
-chunk before storing it. The scalar loop replays a marked chunk in source
-order, preserving prior writes and the runtime diagnostic in both strict modes.
-
-**Implemented.** The AOT recognizes the element-wise buffer-map pattern
-(`loop while ctr < bound: buf[ctr] is <+/-/* over buf[ctr] reads & literals>;
-ctr is ctr+1`) and emits a SIMD loop + scalar tail behind a runtime guard
-(`ctr==0 && bound<=len`), falling back to the checked scalar loop otherwise — so
-it's always correct. The packed guard (`aot_vguard`) and a portable SIMD layer
-(`AOT_VW`/`aot_v*`, SSE2/AVX2/scalar per `-march`) live in `aot_rt.h`; builds use
-`-O3 -march=native`. Parity-verified (`test/t8_vecmap`); **3.66× over the VM** on
-a 2M-element compute-heavy map (this box, SSE2 2-wide; AVX2 is wider).
-
-**Range-elision toward the raw ceiling.** Buffer *value*-bound inference
-(`infer_buffer_bounds`: a buffer starts at 0, each `buf[?] is expr` fill raises
-its bound by `expr`'s bound; null = unknown). If a map's expression provably
-can't overflow (every intermediate `< 1e300 ≪ 1e308` given the input buffers'
-bounds), `num_guard` is identity there, so the packed guard is **elided** and the
-map emits raw vector arithmetic. Sound (parity-verified) and only fires when
-proven. Measured: **5.18× over the per-op-guarded path** on a compute-bound map
-(this box, SSE2; AVX2 wider) — the move from the guarded floor toward the raw
-ceiling. `t8_vecmap` exercises the elided path (bounded fill); `t7_buffer`/`buf1`
-keep guards (unbounded fill).
-
-**Scalar broadcasts.** A loop-invariant numeric scalar in a map expression is
-broadcast across lanes (`aot_vset(k)`) — the loop body only assigns the counter +
-buffer elements, so any other scalar is invariant. Scalar *value*-bounds are
-tracked too (a scalar assigned only literals → bounded by `max |literal|`), so
-the realistic kernel `out[i] = in[i]*scale + bias` with constant coefficients
-elides the guard and emits raw vector arithmetic (`test/t9_broadcast`).
-
-**Iota (`i`-as-value).** The counter used as a value (e.g. `out[i] = i*dt`,
-`out[i] = in[i] + i`) emits an index vector `aot_viota(_vi)` = `{_vi, _vi+1, …}`
-(correct because the SIMD path only runs when `ctr==0`, so lane `k` holds index
-`_vi+k`). The counter isn't a literal-bounded scalar, so these maps stay guarded
-(sound). `test/t10_iota`.
-
-**Division.** `aot_vdiv_probe` marks nonfinite quotients for scalar replay.
-A nonzero value divided by zero yields infinity, which raises when stored
-in a buffer. `test/t369_vec_div_zero_lane_strict` exercises divisors at
-different lane positions. `test/t362_vec_chunk_prefix_strict` checks the
-writes preceding a nonfinite read or an overflowing product.
+"as-if" rule), not a per-op branch. The first answer was a branch-free packed guard
+with the effect of `num_guard`: `bench/simd_guard.c` and `DESIGN_no_nan_simd.md`
+tell that story. Since then the VM keeps infinite and NaN results as IEEE defines
+them and notes them for `math_flags`; with `EIGS_STRICT=1` the operation raises. So
+a clamp has nothing to do any more. A packed loop (see *Packed loops* above) adds up
+`x - x` over the floats that it makes, which is 0 as long as all of them are finite,
+and leaves the group to the ordinary loop if it isn't.
 
 ## Functions over numbers
 
@@ -667,10 +612,8 @@ text cost in instructions, and `test/call_cost.py` checks it.
 
 **Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
 receive their buffers as `Value*`. `k` is a C number when every call passes the
-same kind of number, and stays boxed otherwise. For `out[i] is src[i] * k`, the row-map and
-output-column SIMD emitters can broadcast `k` directly only when it has native
-numeric storage. With a boxed factor the loop uses ordinary scalar arithmetic.
-`test/t647_rowmap_offsets` and `test/_simd_emission` check both cases.
+same kind of number, and stays boxed otherwise. A packed loop reads a boxed factor
+once, before its first pass (`test/t647_rowmap_offsets`).
 
 **Buffer-returning functions + local buffers.** A function may create a local
 buffer (`g` is now a file-global `Env*`) and return it — the return type is
@@ -694,23 +637,12 @@ a C variable, as with `DT is 0.5` (integers aren't).
 
 ## Neighbor indexing / stencils
 
-A map may read `buf[i ± c]` (constant offset), e.g. a difference `out[i] =
-in[i] - in[i-1]` or a blur. Reads off the ends would wrap (negative) or error
-(positive OOB) in the VM, so the vectorized loop is **split**: the safe interior
-`[-min_off, n - max_off)` vectorizes raw with offset pointers (`_p_in + _vi - 1`),
-while the head/tail boundaries use the **checked** path (`aot_buf_get`, which
-resolves negatives and bounds-errors exactly like the VM). `test/t13_stencil`.
-The write index must be `i` (offset 0).
-
-**Binop loop bounds.** The loop bound may be any loop-invariant numeric
-expression (e.g. `loop while i < n - 1`), not just an ident/num — it must not
-reference the counter (a degenerate loop the scalar path handles). This unlocks
-safe-range positive-offset stencils: `out[i] = in[i] + in[i+1]` over `i < n-1`
-vectorizes fully in-bounds. `test/t14_binop_bound`. (Bounds get scalar
-guard-elision only when literal; binop bounds stay guarded — sound.) Also fixed a
-latent bug: `zeros of N` is arena-allocated and the AOT's flat arena clobbered
-it, so buffers are now created via the heap-zeroed `buffer` builtin (same length-N
-zero buffer; surfaced by the oracle on an unwritten-element read).
+`out[i] is xs[i] - xs[i - 1]`, or a blur: such reads can leave the buffer at the
+ends, where a negative index counts from the back and a high one raises. A packed
+loop asks for each group whether all its indexes lie inside, so the inner part runs
+in lanes and the ordinary loop does the passes at the ends (`test/t13_stencil`,
+`test/t14_binop_bound`). `xs[i] is xs[i - 1] + 1` isn't packed: a pass would need
+what the one before it has stored (`test/t140_vec_carried_dep`).
 
 ## Speed: the specialization spike landed (~64×)
 

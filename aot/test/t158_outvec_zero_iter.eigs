@@ -3,6 +3,7 @@
 # pre-set, clobbering ACC with a cell the loop never wrote (VM 99,
 # AOT 0, both rc 0). Entry-value compare now: only a loop that
 # advanced materializes.
+# packed loops: 3
 n is 8
 x is buffer of 4
 w is buffer of 32

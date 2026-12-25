@@ -1,5 +1,6 @@
 # (#1361) Place the NaN numerator and zero divisor at different lanes and compare
 # the first error and its source line in the vector division map.
+# packed loops: 2
 define qmap(a, b, o, n) as:
     i is 0
     loop while i < n:

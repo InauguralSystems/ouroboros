@@ -1,0 +1,18 @@
+# Computed text can ask whether a result was too small, which packed code doesn't note.
+# packed loops: 0
+define list_of(b) as:
+    return [x for x in b]
+define tiny(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i] * 1.0e-200
+        i is i + 1
+    return i
+xs is buffer of 9
+for k in range of 9:
+    xs[k] is 1.0e-200 * k
+out is buffer of 9
+print of (tiny of [out, xs, 9])
+word is "flags"
+print of (eval of ("math_" + word + " of []"))
+print of (list_of of out)

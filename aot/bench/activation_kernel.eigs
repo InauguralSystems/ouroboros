@@ -8,6 +8,7 @@
 # Measured (dev box, SSE2 2-wide, 4096 x 400 = 1.64M poly evals):
 #   VM 9.992s   AOT 0.033s   => ~303x, byte-identical output.
 #   (Combines native + unboxed + raw-pointer + SIMD; cloud AVX2 is wider.)
+# packed loops: 2
 
 define activate(out, x) as:
     i is 0

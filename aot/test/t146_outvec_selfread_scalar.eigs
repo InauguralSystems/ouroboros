@@ -9,6 +9,7 @@
 # outvec shape whose TERM reads the WRITTEN buffer at an O-INDEPENDENT
 # index (out[d]) -- a loop-carried dependence collect_ov_bufs never
 # records, so the ovb[RES] bail cannot see it.
+# packed loops: 2
 n is 8
 dn is 4
 w is buffer of 32

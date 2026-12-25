@@ -1071,8 +1071,10 @@ define cg_node(c, node) as:
         cg_emit of [c, OP_POP]
         local jfilt is 0 - 1
         if node[4] != null:
+            cg_part_line of [c, node[7]]
             cg_node of [c, node[4]]                    # filter condition
             jfilt is cg_emit_jump of [c, OP_JUMP_IF_FALSE]
+        cg_part_line of [c, node[6]]
         cg_node of [c, node[1]]                        # element expression
         cg_emit of [c, OP_LISTCOMP_APPEND]
         if jfilt >= 0:
@@ -1491,6 +1493,14 @@ define cg_due_line(c) as:
     if c.line_lost == 1:
         c.line_lost is 0
         cg_stmt_line of [c, ["_line", c.due, null]]
+
+# In such a default, in a comprehension: once its loop has begun, the VM notes
+# the line where the filter begins, and that of the element, which stands
+# before the filter.
+define cg_part_line(c, line) as:
+    if c.due > 0:
+        c.line_lost is 0
+        cg_stmt_line of [c, ["_line", line, null]]
 
 # Emit OP_LINE for a statement's source line (drives error messages and the
 # `<kw> is x at <line>` temporal query). `s` may be an _line-wrapped statement.

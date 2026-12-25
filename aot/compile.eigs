@@ -57,11 +57,6 @@ BIT_OPS is {"&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
 # concatenates); comparisons are NOT here (defined on all values).
 NUMONLY_OPS is {"-": 1, "*": 1, "/": 1, "//": 1, "%": 1, "&": 1, "|": 1, "^": 1, "<<": 1, ">>": 1}
 
-# Value-bound maps (name -> max |value| upper bound, or null = unknown). Set
-# once per program in emit_program; read in the vectorized path to decide whether
-# the packed guard can be ELIDED (no overflow possible -> raw SIMD).
-g_bufbound is {}
-g_scalbound is {}
 # The integer C variables of the current scope (name -> 1), without the names
 # that live in an environment there.
 g_int is {}
@@ -1124,10 +1119,7 @@ define env_write_num(name, dexpr) as:
         return "aot_lv_set_num(&" + (lv of name) + ", " + dexpr + ");"
     local hp is ic_cache of 0
     if g_boxshadow[name] == 1:
-        local gone is ""
-        if (keeps_last of [name, ["num", 0]]) == 0:
-            gone is "aot_last_gone(); "
-        return "{ " + hp[0] + "double _od = " + dexpr + "; " + gone + "aot_set_num_ic(" + (looked_up_in of name) + ", \"" + name + "\", " + hp[1] + ", _od); }"
+        return "{ " + hp[0] + "double _od = " + dexpr + "; aot_set_num_ic(" + (looked_up_in of name) + ", \"" + name + "\", " + hp[1] + ", _od); }"
     return "{ " + hp[0] + "aot_set_num_ic(" + (env_at of name) + ", " + hp[1] + ", " + dexpr + "); }"
 
 # Observed `catch` and loop variables that have an environment of their own: the
@@ -1759,7 +1751,7 @@ define int_expr_bound(node) as:
                 # int only for a C buffer var — boxed lists route through the
                 # generic numeric path (aot_num_ck of the boxed len call).
                 local la is unwrap of n[2]
-                if (la[0] == "ident") and (g_btmap[la[1]] == 1):
+                if (la[0] == "ident") and (g_btmap[la[1]] == 1) and (kind_builtin of "len"):
                     return 2147483648
         return null
     return null
@@ -2076,9 +2068,9 @@ define can_raise(node) as:
     if (t == "num") or (t == "str") or (t == "bool") or (t == "null") or (t == "lambda"):
         return 0
     if t == "ident":
-        if (g_cur_params[n[1]] == 1) or (g_cur_localmarked[n[1]] == 1):
+        if (g_boxshadow[n[1]] != 1) and ((g_cur_params[n[1]] == 1) or ((g_cur_localmarked[n[1]] == 1) and ((needs_local_check of n[1]) != 1))):
             return 0
-        return 1       # a variable of the module may not have been assigned yet
+        return 1       # there may be no variable of this name yet
     if t == "list":
         for part in n[1]:
             if (can_raise of part) == 1:
@@ -2111,7 +2103,7 @@ define evaluation_hazard(node, check_reads) as:
 # hot-loop shape; do not charge it a source-line store on every back-edge.
 # Everything else stays conservative (indexing, calls, arithmetic guards,
 # boxed truth/equality, predicates, and unknown future expression forms).
-define loop_condition_can_raise(node) as:
+define loop_condition_can_raise(node, nm, bt) as:
     local n is unwrap of node
     local t is n[0]
     if t == "ident":
@@ -2120,19 +2112,22 @@ define loop_condition_can_raise(node) as:
         return 0
     if t == "unary":
         if n[1] == "not":
-            return loop_condition_can_raise of n[2]
+            return loop_condition_can_raise of [n[2], nm, bt]
         return 1
     if t == "binop":
         if (n[1] == "and") or (n[1] == "or"):
-            if (loop_condition_can_raise of n[2]) == 1:
+            if (loop_condition_can_raise of [n[2], nm, bt]) == 1:
                 return 1
-            return loop_condition_can_raise of n[3]
+            return loop_condition_can_raise of [n[3], nm, bt]
         if CMP_OPS[n[1]] == 1:
             local l is unwrap of n[2]
             local r is unwrap of n[3]
             local la is (l[0] == "num") or (l[0] == "bool") or (l[0] == "ident")
             local ra is (r[0] == "num") or (r[0] == "bool") or (r[0] == "ident")
             if la and ra:
+                if (n[1] != "==") and (n[1] != "!="):
+                    if (has_checked_num_read of [n, nm, bt]) == 1:
+                        return 1
                 return needs_sequence of n
     return 1
 
@@ -2647,13 +2642,22 @@ define native_comparison(n, left, ltype, right, rtype, use) as:
         return use
     return restore_line of [n[5], use]
 
+# A statement begins on its own line, so that is in force where nothing else has
+# been noted. A parameter default over several lines can begin further up than
+# its outermost operator, whose line is the default's.
+DEFAULT_SPANS is [0]
+define needs_no_note(line) as:
+    if (DEFAULT_SPANS[0] == 0) and (line == g_emit_stmt_line[0]):
+        return 1
+    return 0
+
 # The C code of the operator `n`, whose operands have been evaluated. An
 # operator that isn't on the statement's line, or has a right side on another
 # one, is filed under its own (AOT_BINARY_LINE).
 define on_operator_line(n, use) as:
     if (len of n) < 6:
         return use
-    if (n[4] == 0) or ((n[4] == n[5]) and (n[5] == g_emit_stmt_line[0])):
+    if (n[4] == 0) or ((n[4] == n[5]) and ((needs_no_note of n[5]) == 1)):
         return use
     local after is str of n[5]
     use is "AOT_BINARY_LINE(" + (str of n[4]) + ", " + after + ", " + use + ")"
@@ -2666,7 +2670,7 @@ define on_operator_line(n, use) as:
 # an operator which line is in force after it (src/frontend.eigs, _p_operator
 # and _p_followed). A part on the statement's line needs nothing.
 define restore_line(line, use) as:
-    if (line == 0) or (line == g_emit_stmt_line[0]):
+    if (line == 0) or ((needs_no_note of line) == 1):
         return use
     return "AOT_RESTORE_LINE(" + (str of line) + ", " + use + ")"
 define after_unary(n, use) as:
@@ -2679,7 +2683,7 @@ define noted_at(line, use) as:
 # The C code `use` of `part`: the right side of an `and` or `or`, or a filter,
 # that begins on a line of its own.
 define on_own_line(line, part, use) as:
-    if (line == 0) or (line == g_emit_stmt_line[0]) or ((raises_unnoted of part) != 1):
+    if (line == 0) or ((needs_no_note of line) == 1) or ((raises_unnoted of part) != 1):
         return use
     return noted_at of [line, use]
 # What comes first in this part? 1: something that can raise. 2: an operator,
@@ -3646,7 +3650,7 @@ define emit_val(node, nm, bt) as:
     # #1637: a bool VALUE is one of the two immortal singletons; the C int
     # comes from the condition emitter wherever it has a native form (the
     # literal, a comparison of two doubles, `not`, a predicate verdict).
-    if (is_bool_expr of node) == 1:
+    if ((is_bool_expr of node) == 1) and ((not_over_lines of _vn) == 0):
         local _bv is emit_bool_c of [node, nm, bt]
         if _bv != "":
             return "make_bool(" + _bv + ")"
@@ -4459,14 +4463,34 @@ define emit_cond_c(node, nm, bt) as:
         return cn1
     return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
 
-# One side of an `and` or `or` in a condition. What follows it notes its own line
-# (on_own_line) or is another statement, so a comparison needn't.
+# One side of an `and` or `or`. In a condition, what follows it notes its own
+# line (on_own_line) or is another statement. So a comparison of two C numbers,
+# which can't raise, needn't note the line after it.
 define emit_side(node, nm, bt) as:
     local n is unwrap of node
+    if (n[0] == "unary") and (n[1] == "not"):
+        return "(!" + (emit_side of [n[2], nm, bt]) + ")"
     if (n[0] == "binop") and (CMP_OPS[n[1]] == 1) and ((len of n) >= 6):
-        n is n[0:6]
-        n[5] is g_emit_stmt_line[0]
+        local left is kind_in of [n[2], nm]
+        local right is kind_in of [n[3], nm]
+        if ((left == "int") or (left == "float")) and ((right == "int") or (right == "float")):
+            n is n[0:6]
+            n[5] is 0
     return emit_cond_c of [n, nm, bt]
+
+# Is this a `not` over an `and` or `or` with parts on several lines? As a value it
+# goes through emit_val, which notes the line in force after each side.
+define not_over_lines(n) as:
+    if (n[0] != "unary") or (n[1] != "not"):
+        return 0
+    loop while (n[0] == "unary") and (n[1] == "not"):
+        n is unwrap of n[2]
+    if (n[0] != "binop") or ((n[1] != "and") and (n[1] != "or")):
+        return 0
+    for line in [n[5], n[6], n[7]]:
+        if (line != 0) and ((needs_no_note of line) == 0):
+            return 1
+    return 0
 
 # A nan is neither less, equal nor greater: only `!=` holds.
 ORDERED is {"<": " && _order != 2", "<=": " && _order != 2", ">": " && _order != 2", ">=": " && _order != 2", "==": "", "!=": ""}
@@ -5092,6 +5116,11 @@ define emit_slot_condition(node, nm, bt) as:
 # (EigenScript#3322). Then it does so where the next part begins after a call,
 # a jump or a loop: ["_noted", line, part]. LINE_LOST[0] is 1 after one of these.
 LINE_LOST is [0]
+# Is the default's line due where a part begins on the line `at` (0: on none)?
+define due_at(at, line) as:
+    if (at == 0) or (at == line):
+        return 1
+    return 0
 define note_line_in(node, line) as:
     if ((type of node) != "list") or ((len of node) == 0):
         return node
@@ -5106,8 +5135,9 @@ define note_line_in(node, line) as:
     local noted is node[0:len of node]
     if kind == "listcomp":
         noted[3] is note_line_in of [node[3], line]
-        LINE_LOST[0] is 1
+        LINE_LOST[0] is due_at of [node[7], line]
         noted[4] is note_line_in of [node[4], line]
+        LINE_LOST[0] is due_at of [node[6], line]
         noted[1] is note_line_in of [node[1], line]
         LINE_LOST[0] is 1
     elif kind == "dict":
@@ -5119,6 +5149,10 @@ define note_line_in(node, line) as:
         for k in range of (len of node):
             if (kind == "call") and (k == 2) and ((node[k])[0] == "list") and ((len of node[k]) == 2):
                 noted[k] is ["list", note_line_in of [(node[k])[1], line]]      # arguments, not a value
+            elif (k == 3) and (kind == "binop") and ((node[1] == "and") or (node[1] == "or")):
+                if (due_at of [node[7], line]) == 0:
+                    LINE_LOST[0] is 0
+                noted[k] is note_line_in of [node[k], line]
             else:
                 noted[k] is note_line_in of [node[k], line]
         if (kind == "binop") and ((node[1] == "and") or (node[1] == "or")):
@@ -5378,13 +5412,15 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         return ind + "aot_set_location(\"" + (c_escape of lf) + "\", " + (str of node[1]) + "); __aot_ln = " + (str of node[1]) + ";\n" + line_body
     if t == "_default":
         # A parameter the call left out: ["_default", slot, name, class,
-        # default, line, noted]. On the VM this is an ordinary assignment on the
-        # line where the default starts. `noted` says when that line is noted:
-        # at the start, after the default has been evaluated, or never.
+        # default, line, noted, spans]. On the VM this is an ordinary assignment
+        # on the default's line. `noted` says when that line is noted: at the
+        # start, after the default has been evaluated, or never. `spans`: 1 if it
+        # stands on several lines.
         local slot is str of node[1]
         local name is node[2]
         local saved_stmt_line is g_emit_stmt_line[0]
         g_emit_stmt_line[0] is node[5]
+        DEFAULT_SPANS[0] is node[7]
         local restamp is assignment_restamp of null
         local pre is ""
         local note is ""
@@ -5408,6 +5444,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 note is note + " " + restamp + "aot_trace_own_val(\"" + (history_key of name) + "\", " + (cn of name) + ");"
             out is out + "aot_default(&__default_" + slot + ", " + (emit_val of [node[4], nm, bt]) + ");"
         g_emit_stmt_line[0] is saved_stmt_line
+        DEFAULT_SPANS[0] is 0
         return out + note + " }\n"
     if t == "_aot_file_begin":
         return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + "aot_set_location(\"" + (c_escape of node[1]) + "\", " + (str of node[2]) + "); __aot_ln = " + (str of node[2]) + "; aot_file_enter(NULL);\n"
@@ -5422,10 +5459,11 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         return ind + "{\n" + (quiet_kept of ind) + ind + "char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\", \"" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n" + (arm_questions of [node[3], ind])
     if t == "_module_pause":
         G_LOOP_HOMES[0] is ["__eigs_g"]
-        return ind + "}\n"
+        # Until _module_resume, for the module that is imported here.
+        return ind + "} { int __mf __attribute__((cleanup(aot_import_leave))) = !__modcached_" + (cn of node[1]) + "; if (__mf) aot_file_enter(__modenv_" + (cn of node[1]) + ");\n"
     if t == "_module_resume":
         G_LOOP_HOMES[0] is ["__modenv_" + (cn of node[1])]
-        return ind + "if (!__modcached_" + (cn of node[1]) + ") { " + (module_init_frame of node[1]) + "\n"
+        return ind + "} if (!__modcached_" + (cn of node[1]) + ") { " + (module_init_frame of node[1]) + "\n"
     if t == "_module_end":
         local me is "__modenv_" + (cn of node[1])
         G_LOOP_HOMES[0] is ["__eigs_g"]
@@ -5758,7 +5796,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local dn is "@destructure_" + (str of (G_SH_N[0]))
         local old_dict is g_dict[dn]
         g_dict[dn] is 1
-        local ds is ind + "{ Value* " + (cn of dn) + " = " + (emit_val of [node[2], nm, bt]) + "; aot_destructure_check(" + (cn of dn) + ", " + (str of (len of node[1])) + ");\n"
+        local whole is emit_val of [node[2], nm, bt]
+        local ds is ind + "{ Value* " + (cn of dn) + " = " + (before_store of ["Value*", whole, [whole]]) + "; aot_destructure_check(" + (cn of dn) + ", " + (str of (len of node[1])) + ");\n"
         local dnames is node[1]
         for di in range of (len of dnames):
             local delem is ["index", ["ident", dn], ["num", di]]
@@ -5896,7 +5935,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
     if t == "loop":
         local loop_source_line is str of g_emit_stmt_line[0]
         local loop_restamp is ""
-        if (loop_condition_can_raise of node[1]) == 1:
+        if (loop_condition_can_raise of [node[1], nm, bt]) == 1:
             loop_restamp is "aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "); "
         # What the VM does around a loop (compiler.c, AST_LOOP), as far as it
         # matters here. After every pass, also one that `continue` ends, comes
@@ -5912,8 +5951,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local named is g_loopexit_gate
         if (g_observed == 1) and (g_obs_all == 1) and ((G_CUR_FN[0]) == "<module>"):
             named is 1
-        # Without a step an observed loop still isn't for the vector kernels
-        # below: its numbers are boxed.
+        # An observed loop is never packed (packed_loop, below).
         if (g_observed == 1) or (named == 1):
             g_loop_seq is g_loop_seq + 1
             local lid is str of g_loop_seq
@@ -5942,28 +5980,6 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local whole is ind + head + ind + "    " + loop_restamp + "\n" + step
             whole is whole + ind + "    if (!(" + (emit_cond of [node[1], nm, bt]) + ")) " + leave + "\n"
             return whole + passes + ind + "}" + tail
-        # Vector kernels hoist raw pointer reads before the first trip.
-        # Keep a potentially raising local read inside its scalar iteration.
-        local loop_reads is {}
-        da_idents of [node, loop_reads]
-        local checked_loop is 0
-        for read_name in (keys of loop_reads):
-            if (needs_local_check of read_name) == 1:
-                checked_loop is 1
-                break
-        if checked_loop == 0:
-            local vinfo is vec_loop of [node, nm, bt]
-            if vinfo != null:
-                return emit_vectorized of [node, vinfo, ind, nm, bt, minits]
-            local mm is matmul_loop of [node, nm, bt]
-            if mm != null:
-                return emit_matmul of [mm, ind, nm, bt, minits]
-            local rm is rowmap_loop of [node, nm, bt]
-            if rm != null:
-                return emit_rowmap of [rm, ind, nm, bt, minits]
-            local ov is outvec_loop of [node, nm, bt]
-            if ov != null:
-                return emit_outvec of [ov, ind, nm, bt, 1, minits]
         local lg is loop_gf of [node, minits]
         # A comma expression executes on the initial test and every back-edge;
         # unlike a body-tail store, `continue` cannot skip it.
@@ -5971,7 +5987,13 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         if loop_restamp != "":
             plain_condition is "(aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "), " + plain_condition + ")"
         local s is ind + "while (" + plain_condition + ") {\n"
+        local packed is packed_loop of [node, ind + "    ", nm, bt, minits]
+        PK[0] is null
+        if packed != null:
+            s is ind + "{ " + packed[0] + s + packed[1]
         s is s + (emit_stmts of [node[2], ind + "    ", nm, bt, minits, lg])
+        if packed != null:
+            return s + ind + "} }\n"
         return s + ind + "}\n"
     if t == "return":
         if (G_CUR_FN[0]) == "<module>":
@@ -6535,7 +6557,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if mfirst == 0:
                     mkw is "else if"
                 local same is msub + " == " + (emit_num of [mpat, nm, bt, 0])
-                if (loop_condition_can_raise of mpat) == 1:
+                if (loop_condition_can_raise of [mpat, nm, bt]) == 1:
                     same is case_stamp of [mpair, same]
                 mout is mout + ind + "    " + mkw + " (" + same + ") {\n" + (emit_stmts of [mbody, ind + "        ", nm, bt, minits, gf]) + ind + "    }\n"
                 mfirst is 0
@@ -6578,1461 +6600,836 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         return ind + "val_decref(" + (emit_val of [node, nm, bt]) + ");\n"
     throw of ("AOT: cannot emit statement node '" + t + "'")
 
-# ---- buffer value-bound inference (for guard elision in vectorized maps) ----
-# A buffer starts at 0 (zeros/buffer init); each `buf[?] is expr` fill raises its
-# bound by expr's bound. expr_bound returns a finite upper bound only if NO
-# intermediate can overflow (all <= 1e300 << 1e308); else null (unknown/unsafe).
-# Then num_guard is provably identity on the map -> safe to emit raw SIMD.
-define expr_bound(node, bb) as:
-    local n is unwrap of node
-    local t is n[0]
-    if (t == "ident") and ((module_public of n[1]) == 1):
-        return null
-    if t == "num":
-        local a is n[1]
-        if a < 0:
-            a is 0 - a
-        return a
-    if t == "index":
-        local tgt is unwrap of n[1]
-        if tgt[0] != "ident":
-            return null
-        return bb[tgt[1]]
-    if t == "ident":
-        return g_scalbound[n[1]]
-    if t == "binop":
-        local op is n[1]
-        local ba is expr_bound of [n[2], bb]
-        if ba == null:
-            return null
-        local bc is expr_bound of [n[3], bb]
-        if bc == null:
-            return null
-        local r is 0
-        if op == "*":
-            r is ba * bc
-        elif op == "+":
-            r is ba + bc
-        elif op == "-":
-            r is ba + bc
-        else:
-            return null
-        if r > 1e300:
-            return null
-        return r
-    return null
+# ---- packed loops: several passes at once -----------------------------------
+#
+#     loop while d < n:                      loop while o < n:
+#         out[row + d] is x[d] * gain            s is 0
+#         d is d + 1                             d is 0
+#                                                loop while d < m:
+#                                                    s is s + x[row + d] * w[d * n + o]
+#                                                    d is d + 1
+#                                                out[row + o] is s
+#                                                o is o + 1
+#
+# Such a loop fills buffers, and no pass needs what another one has stored. So
+# AOT_VW passes can run side by side, each in a lane of a C vector. A lane does
+# the operations of its pass in the order of the source, so the numbers are the
+# same. (A sum over the passes of this loop would come out differently.)
+#
+# packed_loop gives the C for that. It stands inside the ordinary loop, in front
+# of a pass, and does passes as long as nothing can go wrong in them: each value
+# has the expected kind, no integer overflows, each index lies inside its buffer,
+# the buffers that are written are others than those that are read, and each
+# float is finite. Nothing is stored before that is certain for the whole group
+# of passes. Otherwise a `goto` leaves them to the ordinary loop, which raises,
+# or notes for math_flags, what the VM does and where. After the last group the
+# loop's variables get the values they would have had.
+#
+# What is known about the loop being looked at (see pk_look), or null:
+PK is [null]
+# May this program have packed loops? Not if it asks math_flags, which also
+# tells about results that were too small. And may stores into variables that are
+# in an environment be left out? The interpreter could ask how often there was one.
+PK_ALLOWED is [0, 0]
 
-# A numeric scalar is value-bounded if every assignment to it is a num literal
-# (bound = max |literal|); otherwise unknown. Catches constant coefficients.
-define infer_scalar_bounds(stmts, nm) as:
-    local assigns is collect_assigns of [stmts, {}]
-    local names is keys of assigns
-    local sb is {}
-    for k in range of (len of names):
-        local v is names[k]
-        if nm[v] == 1:
-            local rhss is assigns[v]
-            local mx is 0
-            local allok is 1
-            for j in range of (len of rhss):
-                local r is unwrap of rhss[j]
-                if r[0] == "num":
-                    local a is r[1]
-                    if a < 0:
-                        a is 0 - a
-                    if a > mx:
-                        mx is a
-                else:
-                    allok is 0
-            if allok == 1:
-                sb[v] is mx
-    return sb
+# A value in these passes. `kind`: "int", "float", or "num" (one of the two).
+# `form`: "one" (the same in all lanes; `code` is an int64_t or a double),
+# "steps" (an integer: `code` in the first lane and `step` more in each next
+# one) or "lanes" (doubles; `code` is an aot_vec). `level`: how often it has to
+# be worked out: 0 once, 1 for each group of passes, 2 for each pass of a loop in
+# the body, and so on. `made`: 1 if float arithmetic made it, so that it has to
+# be looked at. `name`: a variable in a box about which nothing is known yet.
+# `near`: 1 if the integers of all lanes are known to be far from overflowing.
+# `state`: for a "num", the C variable that says which of the two it is.
+define pk_value(kind, form, code, level) as:
+    return {"kind": kind, "form": form, "code": code, "level": level, "step": 0, "literal": null, "made": 0, "name": null, "near": 0, "state": null}
 
-define collect_iassigns_stmt(node, acc) as:
-    local t is node[0]
-    if t == "_line":
-        collect_iassigns_stmt of [node[2], acc]
-        return null
-    if t == "index_assign":
-        local tgt is unwrap of node[1]
-        if tgt[0] == "ident":
-            local b is tgt[1]
-            if acc[b] == null:
-                acc[b] is []
-            acc[b] is (append of [acc[b], node[3]])
-        return null
-    if t == "if":
-        collect_iassigns of [node[2], acc]
-        collect_iassigns of [node[3], acc]
-        return null
-    if t == "loop":
-        collect_iassigns of [node[2], acc]
-        return null
-    return null
-
-define collect_iassigns(stmts, acc) as:
-    for k in range of (len of stmts):
-        collect_iassigns_stmt of [stmts[k], acc]
-    return acc
-
-define infer_buffer_bounds(stmts, bt) as:
-    local fills is collect_iassigns of [stmts, {}]
-    local bb is {}
-    local bnames is keys of bt
-    for k in range of (len of bnames):
-        if bt[bnames[k]] == 1:
-            bb[bnames[k]] is 0
-    local changed is 1
-    local iters is 0
-    loop while (changed == 1) and (iters < 20):
-        changed is 0
-        iters is iters + 1
-        local fnames is keys of fills
-        for k in range of (len of fnames):
-            local b is fnames[k]
-            local vals is fills[b]
-            for j in range of (len of vals):
-                if bb[b] != null:
-                    local eb is expr_bound of [vals[j], bb]
-                    if eb == null:
-                        bb[b] is null
-                        changed is 1
-                    elif eb > bb[b]:
-                        bb[b] is eb
-                        changed is 1
-    return bb
-
-define map_elidable(val) as:
-    if (expr_bound of [val, g_bufbound]) == null:
-        return 0
-    return 1
-
-# ---- vectorized element-wise buffer-map recognition ----
-# Pattern: `loop while ctr < bound:  <buf>[ctr] is <vecexpr> ...;  ctr is ctr+1`
-# where every index is exactly the counter and vecexpr is buffer[ctr] reads,
-# numeric literals, and +/-/*. Emitted as a SIMD loop + scalar tail behind a
-# runtime guard (ctr==0 && bound<=len), with the scalar loop as the fallback —
-# so it is always correct regardless of the static analysis.
-define is_vec_expr(node, ctr, nm, bt) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "num":
-        return 1
-    if t == "ident":
-        # the counter as a value = iota ({_vi, _vi+1, ...}); any other numeric
-        # scalar is loop-invariant (the body only assigns the counter + buffer
-        # elements) and is broadcast across lanes.
-        if n[1] == ctr:
-            return 1
-        if nm[n[1]] == 1:
-            return 1
-        return 0
-    if t == "index":
-        local tgt is unwrap of n[1]
-        local idx is unwrap of n[2]
-        if tgt[0] != "ident":
-            return 0
-        if bt[tgt[1]] != 1:
-            return 0
-        # index must be the counter, or counter +/- a constant (a neighbor)
-        if idx[0] == "ident":
-            if idx[1] == ctr:
-                return 1
-            return 0
-        if idx[0] == "binop":
-            if (idx[1] != "+") and (idx[1] != "-"):
-                return 0
-            local ia is unwrap of idx[2]
-            local ib is unwrap of idx[3]
-            if ia[0] != "ident":
-                return 0
-            if ia[1] != ctr:
-                return 0
-            if ib[0] != "num":
-                return 0
-            return 1
-        return 0
-    if t == "binop":
-        local op is n[1]
-        if (op != "+") and (op != "-") and (op != "*") and (op != "/"):
-            return 0
-        if (is_vec_expr of [n[2], ctr, nm, bt]) == 0:
-            return 0
-        return is_vec_expr of [n[3], ctr, nm, bt]
+define pk_put(level, text) as:
+    append of [(PK[0]).blocks[level], text]
     return 0
+# Leave the passes to the ordinary loop if `test` holds.
+define pk_leave_if(level, test) as:
+    return pk_put of [level, "if (" + test + ") goto " + (PK[0]).out + ";"]
+define pk_new(prefix) as:
+    (PK[0]).count is (PK[0]).count + 1
+    return prefix + (str of (PK[0]).count)
 
-# Neighbor-offset helpers: idx node is `ctr` (0) or `ctr +/- const`.
-define idx_offset(idxnode, ctr) as:
-    local n is unwrap of idxnode
-    if n[0] == "ident":
-        return 0
-    local c is (unwrap of n[3])[1]
-    if n[1] == "+":
-        return c
-    return 0 - c
+# Where a variable is that the body doesn't assign: the C type and an expression
+# for it. null if it isn't as simple as that.
+define pk_place(name) as:
+    local pk is PK[0]
+    if (g_cur_fresh_for[name] == 1) and (g_cur_active_for[name] != 1):
+        return null
+    if ((needs_local_check of name) == 1) or (g_cur_shadowbit[name] == 1) or (g_boxshadow[name] == 1):
+        return null
+    if g_cur_for_slot[name] != null:
+        return ["EigsSlot", g_cur_for_slot[name]]
+    if (module_public of name) != 1:
+        if (g_tensor[name] == 1) or (g_nst_home[name] != null) or ((g_funcs[name] != null) and (g_cur_params[name] != 1)):
+            return null
+        if (g_bound_bit[name] == 1) and ((bound_bit_of of [name, pk.nm]) == 1):
+            pk_leave_if of [0, "!" + (cn of name) + "$b"]
+        if pk.nm[name] == 1:
+            if g_native_int[name] == 1:
+                return ["int64_t", cn of name]
+            return ["double", cn of name]
+        if (pk.bt[name] == 1) or (g_dict[name] == 1) or (g_genp[name] == 1):
+            return ["EigsSlot", "aot_lane_box(" + (cn of name) + ")"]
+        if (g_lowerloc == 1) and (g_envloc[name] == 1):
+            return ["EigsSlot", lv of name]
+    local cache is ic_cache of 0
+    pk_put of [0, cache[0]]
+    return ["EigsSlot", "aot_lane_var(" + (env_at of name) + ", " + cache[1] + ")"]
 
-define off_suffix(idxnode, ctr) as:
-    local o is idx_offset of [idxnode, ctr]
-    if o == 0:
+# The number in such a variable: "int" or "float" if it has to be that, "num" for
+# either as a double.
+PK_READERS is {"int": "slot_int_value(", "float": "slot_f64_value(", "num": "aot_slot_num_if("}
+define pk_read(name, kind) as:
+    local pk is PK[0]
+    local key is kind + " " + name
+    if pk.given[key] == null:
+        local place is pk_place of name
+        if place == null:
+            return null
+        local value is pk_value of [kind, "one", place[1], 0]
+        local ctype is "double"
+        if kind == "int":
+            ctype is "int64_t"
+        if place[0] != "EigsSlot":
+            if (kind != "num") and (place[0] != ctype):
+                return null
+        else:
+            value.code is pk_new of "_g"
+            pk_put of [0, ctype + " " + value.code + ";"]
+            pk_leave_if of [0, "!" + PK_READERS[kind] + place[1] + ", &" + value.code + ")"]
+        pk.given[key] is value
+    return pk.given[key]
+
+# The buffer in the variable `name`: what its C variables end with, or "". If
+# nothing is known about the name, the program finds out.
+define pk_buffer(name) as:
+    local pk is PK[0]
+    if (pk.own[name] == 1) or (name == pk.counter):
         return ""
-    if o > 0:
-        return " + " + (str of o)
-    return " - " + (str of (0 - o))
+    if pk.buffers[name] == null:
+        local kind is kind_in of [["ident", name], pk.nm]
+        if (pk.bt[name] != 1) and (kind != "buf") and (kind != "any"):
+            return ""
+        local place is pk_place of name
+        if place == null:
+            return ""
+        if place[0] != "EigsSlot":
+            return ""
+        local at is pk_new of ""
+        pk_put of [0, "double *_p" + at + "; int64_t _n" + at + ";"]
+        pk_leave_if of [0, "!aot_lane_buffer(" + place[1] + ", &_p" + at + ", &_n" + at + ")"]
+        pk.buffers[name] is at
+    return pk.buffers[name]
 
-define collect_offsets(node, ctr, acc) as:
-    local n is unwrap of node
-    if n[0] == "index":
-        return append of [acc, (idx_offset of [n[2], ctr])]
-    if n[0] == "binop":
-        return collect_offsets of [n[3], ctr, (collect_offsets of [n[2], ctr, acc])]
-    return acc
-
-define refs_ctr(node, ctr) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "ident":
-        if n[1] == ctr:
-            return 1
-        return 0
-    if t == "binop":
-        if (refs_ctr of [n[2], ctr]) == 1:
-            return 1
-        return refs_ctr of [n[3], ctr]
-    if t == "index":
-        return refs_ctr of [n[2], ctr]
-    if t == "unary":
-        return refs_ctr of [n[2], ctr]
-    return 0
-
-define reads_written_offset(node, ctr, wbufs) as:
-    # (round 76) does this expression READ a buffer this loop WRITES, at a
-    # NONZERO offset? Loop-carried dependence: the SIMD block reads lanes
-    # the serial VM has already updated (or not yet written), so the
-    # vectorized interior diverges -- `b[i] is b[i-1] + 1` printed
-    # 1 2 1 2... where the VM chains 1 2 3 4..., and a cross-statement
-    # b[i+1] read inverted the other way, both rc 0. Zero-offset reads of
-    # written buffers stay: per-statement vector emission preserves
-    # same-lane ordering in both directions (RMW and cross-statement),
-    # matching serial semantics. Nonzero-offset reads of written buffers
-    # bail to the scalar path, which is byte-exact by construction.
-    local n is unwrap of node
-    local t is n[0]
-    if t == "index":
-        local tgt is unwrap of n[1]
-        if (tgt[0] == "ident") and (wbufs[tgt[1]] == 1):
-            if (idx_offset of [n[2], ctr]) != 0:
-                return 1
-        return 0
-    if t == "binop":
-        if (reads_written_offset of [n[2], ctr, wbufs]) == 1:
-            return 1
-        return reads_written_offset of [n[3], ctr, wbufs]
-    return 0
-
-define collect_read_bufs(node, bufs) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "index":
-        local tgt is unwrap of n[1]
-        if tgt[0] == "ident":
-            bufs[tgt[1]] is 1
+define pk_name(name) as:
+    local pk is PK[0]
+    if name == pk.counter:
+        local pass is pk_value of ["int", "steps", pk.x, 1]
+        pass.step is 1
+        pass.near is 1
+        return pass
+    if pk.own[name] == 1:
+        local type is pk.types[name]
+        if (pk.ready[name] != 1) or (type == null):
+            return null                 # it can still have the value of the pass before
+        local level is 1
+        for i in range of (len of pk.loops):
+            if (pk.loops[i])[name] == 1:
+                level is i + 2
+        local value is pk_value of [type[0], type[1], "_l_" + (cn of name), level]
+        value.step is type[2]
+        value.near is 1
+        value.made is 1
+        value.state is "_k_" + (cn of name)
+        return value
+    local kind is kind_in of [["ident", name], pk.nm]
+    if (kind == "int") or (kind == "float"):
+        return pk_read of [name, kind]
+    if (kind != "num") and (kind != "any"):
         return null
-    if t == "binop":
-        collect_read_bufs of [n[2], bufs]
-        collect_read_bufs of [n[3], bufs]
+    local unknown is pk_value of ["num", "one", "", 0]
+    unknown.name is name
+    return unknown
+
+# The value as an integer, or null.
+define pk_int(value) as:
+    if value == null:
         return null
+    if value.kind == "int":
+        return value
+    if value.name != null:
+        return pk_read of [value.name, "int"]
     return null
+# Only the first lane's integer has been looked at. If it isn't near the limits,
+# neither are the others.
+define pk_near(value) as:
+    if (value.form == "steps") and (value.near == 0):
+        value.near is 1
+        pk_leave_if of [value.level, "aot_lane_far(" + value.code + ")"]
+    return value
+# A value that is the same in all lanes, as a C double. An integer is converted
+# as the VM converts the operand of a float operation. "" if it can't be read.
+define pk_double(value) as:
+    if value.name != null:
+        value is pk_read of [value.name, "num"]
+        if value == null:
+            return ""
+    return "(double)(" + value.code + ")"
+# Any value as an aot_vec, or "".
+define pk_lanes(value) as:
+    if value.form == "lanes":
+        return value.code
+    if value.form == "steps":
+        pk_near of value
+        return "aot_lane_steps(" + value.code + ", " + (str of value.step) + ")"
+    local all is pk_double of value
+    if all == "":
+        return ""
+    return "aot_vset(" + all + ")"
 
-define vec_loop(loopnode, nm, bt) as:
-    local cond is unwrap of loopnode[1]
-    if cond[0] != "binop":
+# An operation on two integers.
+define pk_whole(op, a, b, level) as:
+    local step is 0
+    local call is ""
+    if (op == "+") or (op == "-"):
+        step is a.step + b.step
+        call is "__builtin_add_overflow("
+        if op == "-":
+            step is a.step - b.step
+            call is "__builtin_sub_overflow("
+    elif op == "*":
+        call is "__builtin_mul_overflow("
+        if (a.step != 0) or (b.step != 0):
+            local by is a.literal
+            step is b.step
+            if by == null:
+                by is b.literal
+                step is a.step
+            if by == null:
+                return null
+            if (by > 1000000) or (by < (0 - 1000000)):
+                return null
+            step is step * by
+    elif (a.step != 0) or (b.step != 0):
         return null
-    if cond[1] != "<":
+    elif (op == "&") or (op == "|") or (op == "^"):
+        return pk_value of ["int", "one", "(" + a.code + " " + op + " " + b.code + ")", level]
+    elif op == "//":
+        call is "aot_lane_quotient("
+    elif op == "%":
+        call is "aot_lane_rest("
+    else:
         return null
-    local lhs is unwrap of cond[2]
-    if lhs[0] != "ident":
+    if (step > 1000000) or (step < (0 - 1000000)):
         return null
-    local ctr is lhs[1]
-    if nm[ctr] != 1:
+    pk_near of a
+    pk_near of b
+    local whole is pk_value of ["int", "one", pk_new of "_i", level]
+    if step != 0:
+        whole.form is "steps"
+        whole.step is step
+    pk_put of [level, "int64_t " + whole.code + ";"]
+    pk_leave_if of [level, call + a.code + ", " + b.code + ", &" + whole.code + ")"]
+    return whole
+
+PK_VECTOR is {"+": "aot_vadd(", "-": "aot_vsub(", "*": "aot_vmul(", "/": "aot_lane_div("}
+define pk_operation(op, a, b) as:
+    if (a == null) or (b == null):
         return null
-    local bound is unwrap of cond[3]
-    # bound may be any loop-invariant numeric expression (e.g. n - 1), but must
-    # not reference the counter (that's a degenerate loop the scalar path handles).
-    if (is_num_expr of [bound, nm, bt]) != 1:
+    local level is max of [a.level, b.level]
+    if (a.kind == "int") and (b.kind == "int") and (op != "/"):
+        return pk_whole of [op, a, b, level]
+    # Two values of which each could be an integer: that is another operation if
+    # both are. `/` gives a float in any case.
+    if (PK_VECTOR[op] == null) or ((op != "/") and (a.kind != "float") and (b.kind != "float")):
         return null
-    if (refs_ctr of [bound, ctr]) == 1:
-        return null
-    local body is loopnode[2]
-    local assigns is []
-    local bufs is {}
-    local wbufs is {}
-    local sawinc is 0
-    local inccount is 0
-    local incpos is 0 - 1
-    for k in range of (len of body):
-        local st is unwrap of body[k]
-        if st[0] == "assign":
-            if st[1] != ctr:
-                return null
-            local r is unwrap of st[2]
-            if r[0] != "binop":
-                return null
-            if r[1] != "+":
-                return null
-            local ra is unwrap of r[2]
-            local rb is unwrap of r[3]
-            if ra[0] != "ident":
-                return null
-            if ra[1] != ctr:
-                return null
-            if rb[0] != "num":
-                return null
-            if rb[1] != 1:
-                return null
-            sawinc is 1
-            inccount is inccount + 1
-            incpos is k
-        elif st[0] == "index_assign":
-            local tgt is unwrap of st[1]
-            local idx is unwrap of st[2]
-            if tgt[0] != "ident":
-                return null
-            if bt[tgt[1]] != 1:
-                return null
-            if idx[0] != "ident":
-                return null
-            if idx[1] != ctr:
-                return null
-            if (is_vec_expr of [st[3], ctr, nm, bt]) != 1:
-                return null
-            bufs[tgt[1]] is 1
-            wbufs[tgt[1]] is 1
-            collect_read_bufs of [st[3], bufs]
-            # (#1361) the statement's source line rides along: a raise
-            # inside the vector body (a strict NaN in aot_vguard, a checked
-            # boundary store) must name THIS line, as the VM's OP_LINE does.
-            local vln is 0
-            if (body[k])[0] == "_line":
-                vln is (body[k])[1]
-            assigns is (append of [assigns, {"buf": tgt[1], "val": st[3], "line": vln}])
+    local result is pk_value of ["float", "one", "", level]
+    result.made is 1
+    if (a.form == "one") and (b.form == "one"):
+        local left is pk_double of a
+        local right is pk_double of b
+        if (left == "") or (right == ""):
+            return null
+        result.code is pk_new of "_d"
+        if op == "/":
+            left is "aot_lane_ratio(" + left + ", " + right + ")"
         else:
-            return null
-    if sawinc != 1:
+            left is left + " " + op + " " + right
+        pk_put of [level, "double " + result.code + " = " + left + ";"]
+        return result
+    result.form is "lanes"
+    local first is pk_lanes of a
+    local second is pk_lanes of b
+    if (first == "") or (second == ""):
         return null
-    # (round 81) the increment's POSITION and COUNT are part of the
-    # semantics the emitters hard-code: they model increment-LAST, so a
-    # write after `ctr is ctr + 1` reads the POST-increment counter in
-    # the VM (executed: `i is i+1 / b[i] is i` -- VM 0 1 2 3, AOT
-    # 0 1 2 0, both rc 0; straddling writes hit wrong lanes both ways),
-    # and TWO increments make a step-2 loop the hoist would run as
-    # step-1. Admission requires exactly one increment, in final
-    # position; every other interleaving demotes to the scalar path,
-    # which is byte-exact by construction. Every green vec fixture
-    # already had it last -- invariants 16/19: no fixture had executed
-    # the other interleaving until round 81's probe.
-    if inccount != 1:
-        return null
-    if incpos != ((len of body) - 1):
-        return null
-    if (len of assigns) == 0:
-        return null
-    # (round 76) loop-carried dependence check -- runs AFTER the statement
-    # loop so wbufs holds every write target regardless of statement order
-    # (a read in stmt 1 of a buffer written in stmt 2 carries the same
-    # hazard). See reads_written_offset.
-    for dchk in range of (len of assigns):
-        if (reads_written_offset of [(assigns[dchk])["val"], ctr, wbufs]) == 1:
-            return null
-    # (round 79) the BOUND gets the round-78 rule too: emit_vectorized
-    # hoists it ONCE into _n, while the VM re-evaluates the condition
-    # every iteration -- a bound reading a buffer this loop WRITES went
-    # stale (`loop while i < b[0]` with `b[i] is 1`: VM exits after one
-    # iteration, the hoisted _n ran three). Index-shape-blind, per
-    # reads_buf_any; demotion is scalar and byte-exact.
-    local wbk79 is keys of wbufs
-    for wchk in range of (len of wbk79):
-        if (reads_buf_any of [bound, wbk79[wchk]]) == 1:
-            return null
-    if (kernel_can_read of [loopnode, bt]) == 0:
-        return null
-    return {"ctr": ctr, "bound": bound, "assigns": assigns, "bufs": keys of bufs}
+    result.code is pk_new of "_v"
+    pk_put of [level, "aot_vec " + result.code + " = " + PK_VECTOR[op] + first + ", " + second + ");"]
+    return result
 
-# Speculative packed loops mark each nonfinite read or intermediate result
-# with NaN. It propagates through the remaining arithmetic, even if an
-# infinite operand would have produced a finite quotient. Reject the chunk
-# before storing it and let the scalar loop reproduce the VM's store order,
-# arithmetic flags and first diagnostic.
-define vec_prop(e) as:
-    local marked is str_replace of [e, "aot_vload(", "aot_vload_probe("]
-    marked is str_replace of [marked, "aot_vset(", "aot_vset_probe("]
-    marked is str_replace of [marked, "aot_vguard(", "aot_vprobe("]
-    return str_replace of [marked, "aot_vdiv(", "aot_vdiv_probe("]
+# `buffer[index]`
+define pk_element(n) as:
+    local pk is PK[0]
+    local target is unwrap of n[1]
+    if target[0] != "ident":
+        return null
+    local buffer is pk_buffer of target[1]
+    local at is pk_int of (pk_eval of n[2])
+    if (buffer == "") or (at == null):
+        return null
+    append of [pk.accesses, [target[1], n[2]]]
+    if pk.stored[target[1]] != null:
+        return pk.stored[target[1]]     # the place is the same, see pk_places
+    pk.loaded[target[1]] is 1
+    if at.form == "one":
+        local element is pk_value of ["float", "one", pk_new of "_e", at.level]
+        pk_leave_if of [at.level, "(uint64_t)" + at.code + " >= (uint64_t)_n" + buffer]
+        pk_put of [at.level, "double " + element.code + " = _p" + buffer + "[" + at.code + "];"]
+        return element
+    if at.step != 1:
+        return null
+    local elements is pk_value of ["float", "lanes", pk_new of "_v", at.level]
+    pk_reach of [target[1], at]
+    pk_put of [at.level, "aot_vec " + elements.code + " = aot_vload(_p" + buffer + " + " + at.code + ");"]
+    return elements
+# One element for each lane, from `at` on: are they all in the buffer?
+define pk_reach(name, at) as:
+    local pk is PK[0]
+    local buffer is pk.buffers[name]
+    if pk.wide[name] == null:
+        pk.wide[name] is 1
+        pk_leave_if of [0, "_n" + buffer + " < AOT_VW"]
+    return pk_leave_if of [at.level, "(uint64_t)" + at.code + " > (uint64_t)(_n" + buffer + " - AOT_VW)"]
 
-# fwd: buffer name -> the C vector an EARLIER statement of the same chunk
-# computed for it (emit_vectorized's deferred stores); a same-element read
-# of that buffer takes the vector, the value the VM's element order reads.
-define emit_vec(node, ctr, raw, fwd) as:
+define pk_eval(node) as:
     local n is unwrap of node
     local t is n[0]
     if t == "num":
-        return "aot_vset(" + (str of n[1]) + ")"
-    if t == "index":
-        local tgt is unwrap of n[1]
-        if (fwd[tgt[1]] != null) and ((idx_offset of [n[2], ctr]) == 0):
-            return fwd[tgt[1]]
-        return "aot_vload(_p_" + (cn of tgt[1]) + " + _vi" + (off_suffix of [n[2], ctr]) + ")"
+        local literal is pk_value of [num_type of n[1], "one", "", 0]
+        if literal.kind == "int":
+            literal.code is c_int_literal of n[1]
+            literal.literal is n[1]
+        else:
+            literal.code is c_float_literal of n[1]
+        return literal
     if t == "ident":
-        if n[1] == ctr:
-            return "aot_viota(_vi)"
-        return "aot_vset(" + (cn of n[1]) + ")"
-    local op is n[1]
-    local a is emit_vec of [n[2], ctr, raw, fwd]
-    local b is emit_vec of [n[3], ctr, raw, fwd]
-    if op == "/":
-        return "aot_vdiv(" + a + ", " + b + ")"
-    local inner is ""
-    if op == "+":
-        inner is "aot_vadd(" + a + ", " + b + ")"
-    elif op == "-":
-        inner is "aot_vsub(" + a + ", " + b + ")"
-    else:
-        inner is "aot_vmul(" + a + ", " + b + ")"
-    if raw == 1:
-        return inner
-    return "aot_vguard(" + inner + ")"
-
-# Checked boundary value: buffer reads go through aot_buf_get (integer/negative-
-# resolve/bounds, exactly like the VM) using _vi + offset; the counter is _vi.
-define emit_vcheck(node, ctr) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "num":
-        return str of n[1]
-    if t == "ident":
-        if n[1] == ctr:
-            return "(double)_vi"
-        return cn of n[1]
+        return pk_name of n[1]
     if t == "index":
-        local tgt is unwrap of n[1]
-        return "aot_buf_get(" + (cn of tgt[1]) + ", (double)(_vi" + (off_suffix of [n[2], ctr]) + "))"
-    local op is n[1]
-    local a is emit_vcheck of [n[2], ctr]
-    local b is emit_vcheck of [n[3], ctr]
-    if op == "/":
-        return "aot_ddiv(" + a + ", " + b + ")"
-    if op == "+":
-        return "num_guard(" + a + " + " + b + ")"
-    if op == "-":
-        return "num_guard(" + a + " - " + b + ")"
-    return "num_guard(" + a + " * " + b + ")"
-
-define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
-    local ctr is vinfo["ctr"]
-    local bufs is vinfo["bufs"]
-    local assigns is vinfo["assigns"]
-    local bits is without_bits of [node, nm, {}]
-    local boundc is emit_num of [vinfo["bound"], nm, bt, 0]
-    # offset range across all reads (write is at offset 0)
-    local offs is []
-    for a in range of (len of assigns):
-        offs is collect_offsets of [(assigns[a])["val"], ctr, offs]
-    local minoff is 0
-    local maxoff is 0
-    for k in range of (len of offs):
-        if offs[k] < minoff:
-            minoff is offs[k]
-        if offs[k] > maxoff:
-            maxoff is offs[k]
-    local i2 is ind + "    "
-    local i3 is i2 + "    "
-    local i4 is i3 + "    "
-    local s is ind + "{\n"
-    # (round 79) ceiling + clamp, not truncation: the VM's `i < 2.5` runs
-    # 3 iterations and ends the counter at 3 where (long)2.5 ran 2; a
-    # NEGATIVE bound never enters the VM's loop and leaves the counter
-    # untouched, where the raw hoist force-assigned it to the bound (-3).
-    # (round 80) the bound is tested AS A DOUBLE before the cast:
-    # (long)ceil(1e19) is UB (LLONG_MIN on x86-64) and the round-79
-    # `_n < 0` clamp -- written for legitimately negative bounds --
-    # LAUNDERED the overflow sentinel into an empty loop (VM dies out of
-    # range; AOT printed 0, rc 0). An unrepresentable bound fails the
-    # guard and takes the scalar branch, which dies byte-exactly.
-    s is s + i2 + "double _bd = (" + boundc + ");\n"
-    s is s + i2 + "long _n = 0; if (_bd > 0 && _bd <= 9.2e18) _n = (long)ceil(_bd);\n"
-    # (round 80) the counter guard is an EXACT double compare: the old
-    # `(long)ctr == 0` truncation admitted any start in (-1, 1), so
-    # `i is 0.5` ran the integer-lane vector path (rc 0, wrong indices
-    # AND values) where the VM dies "index must be an integer, got 0.5".
-    # (round 88) per-name TYPE clauses come before anything that calls
-    # aot_buf_data: the bt class is "really INDEXABLE VALUE" and a LIST
-    # flowing through it is legal in the VM, but the _p_ hoists ran
-    # aot_buf_data BEFORE the guard and its VAL_BUFFER hard-assert killed
-    # an in-envelope program the scalar branch runs byte-exactly. The &&
-    # chain short-circuits, so the type checks license every later
-    # aot_buf_data; the hoists moved inside the guarded branch.
-    local guard is (cn of ctr) + " == 0.0 && _bd <= 9.2e18" + bits[0]
-    for k in range of (len of bufs):
-        guard is guard + " && " + (cn of bufs[k]) + " && " + (cn of bufs[k]) + "->type == VAL_BUFFER"
-    for k in range of (len of bufs):
-        guard is guard + " && _n <= (long)aot_buf_len(" + (cn of bufs[k]) + ")"
-    # (round 87) POINTER distinctness: buffer assignment ALIASES by
-    # reference in the VM (measured), so two NAMES can be one heap
-    # buffer and every by-name dependence bail is blind to it -- an
-    # in-place kernel called f of [b, b] printed six wrong numbers of
-    # eight, rc 0. Any written buffer aliasing any other touched name
-    # demotes to the scalar branch at runtime.
-    local vwr is {}
-    for k in range of (len of assigns):
-        vwr[((assigns[k])["buf"])] is 1
-    local vwk is keys of vwr
-    for k in range of (len of vwk):
-        for j in range of (len of bufs):
-            if (bufs[j]) != (vwk[k]):
-                guard is guard + " && aot_buf_data(" + (cn of vwk[k]) + ") != aot_buf_data(" + (cn of bufs[j]) + ")"
-    s is s + i2 + "if (" + guard + ") {\n"
-    for k in range of (len of bufs):
-        s is s + i3 + "double* _p_" + (cn of bufs[k]) + " = aot_buf_data(" + (cn of bufs[k]) + ");\n"
-    # (#1361) line stamps: one assign -> one stamp before the loops (the
-    # line never changes inside them, so the hot loop pays nothing); two or
-    # more -> a stamp before each store, so a raise names its statement.
-    local vstamp is {}
-    for a in range of (len of assigns):
-        vstamp[str of a] is ""
-        if ((len of assigns) > 1) and (((assigns[a])["line"]) > 0):
-            vstamp[str of a] is "g_trace_current_line = __aot_ln = " + (str of (assigns[a])["line"]) + "; "
-    if ((len of assigns) == 1) and (((assigns[0])["line"]) > 0):
-        s is s + i3 + "g_trace_current_line = __aot_ln = " + (str of (assigns[0])["line"]) + ";\n"
-    # safe interior [_lo, _hi): all neighbor offsets land in [0, _n)
-    s is s + i3 + "long _lo = " + (str of (0 - minoff)) + "; if (_lo > _n) _lo = _n;\n"
-    s is s + i3 + "long _hi = _n - " + (str of maxoff) + "; if (_hi < _lo) _hi = _lo;\n"
-    s is s + i3 + "long _vi = 0;\n"
-    # (#1361) the scalar loops (head, remainder, tail) are where a raise can
-    # happen, so each writes the counter before its element: a caught raise
-    # leaves it at the failing element, as the VM's does (it used to keep
-    # its entry value, 0, until the loop completed).
-    local vctr is (cn of ctr) + " = (double)_vi;\n"
-    # head boundary: checked (matches VM wrap/error)
-    s is s + i3 + "for (; _vi < _lo; _vi++) {\n"
-    s is s + i4 + vctr
-    for a in range of (len of assigns):
-        s is s + i4 + vstamp[str of a] + "aot_buf_set(" + (cn of (assigns[a])["buf"]) + ", (double)_vi, " + (emit_vcheck of [(assigns[a])["val"], ctr]) + ");\n"
-    s is s + i3 + "}\n"
-    # interior vector
-    # (#1361) A statement that can fail (a guard meeting a NaN, a zero
-    # divisor) runs in its propagating form (vec_prop), and nothing of a
-    # chunk is stored until every statement of it has been computed and the
-    # chunk tested once. A failing chunk BREAKS to the scalar remainder below
-    # with _vi at the chunk's first element, which runs the chunk and the
-    # rest of the interior element by element, statement by statement, as
-    # the VM does: the raise names the first failing (element, statement) in
-    # VM order and the elements before it are written. Testing per store, as
-    # the first cut did, raised the first failing STATEMENT of the chunk
-    # (critic round 1: VM line 12, AOT line 11) and left earlier lanes
-    # unwritten. Deferring the stores is sound because admission (vec_loop)
-    # allows a written buffer to be read only at offset 0 and never aliased:
-    # a same-element read of a buffer an earlier statement wrote takes that
-    # statement's vector (fwd), the value the store would have left. The
-    # packed loop holds no call, so gcc keeps its constants in registers
-    # (round 1's per-store test called aot_vnan inside it: +3.3% Ir on
-    # bench/activation_kernel, six constants re-loaded per chunk). At width 1
-    # the loop is skipped and the scalar remainder runs everything.
-    local vexp is []
-    local vchk is []
-    local vfwd is {}
-    for a in range of (len of assigns):
-        local rw is map_elidable of (assigns[a])["val"]
-        local ve is emit_vec of [(assigns[a])["val"], ctr, rw, vfwd]
-        local vp is vec_prop of ve
-        vexp is append of [vexp, vp]
-        if vp != ve:
-            vchk is append of [vchk, "aot_vnanany(_vs" + (str of a) + ")"]
-        vfwd[((assigns[a])["buf"])] is "_vs" + (str of a)
-    if (len of vchk) == 0:
-        # nothing in the body can fail: the plain per-store loop.
-        s is s + i3 + "for (; _vi + AOT_VW <= _hi; _vi += AOT_VW) {\n"
-        for a in range of (len of assigns):
-            local rw3 is map_elidable of (assigns[a])["val"]
-            s is s + i4 + "aot_vstore(_p_" + (cn of (assigns[a])["buf"]) + " + _vi, " + (emit_vec of [(assigns[a])["val"], ctr, rw3, {}]) + ");\n"
-        s is s + i3 + "}\n"
-    else:
-        s is s + i3 + "for (; AOT_VW > 1 && _vi + AOT_VW <= _hi; _vi += AOT_VW) {\n"
-        for a in range of (len of assigns):
-            s is s + i4 + "aot_vec _vs" + (str of a) + " = " + vexp[a] + ";\n"
-        s is s + i4 + "if (__builtin_expect(" + (join of [vchk, " | "]) + ", 0)) break;\n"
-        for a in range of (len of assigns):
-            s is s + i4 + "aot_vstore(_p_" + (cn of (assigns[a])["buf"]) + " + _vi, _vs" + (str of a) + ");\n"
-        s is s + i3 + "}\n"
-    # Scalar replay preserves IEEE cells and applies arithmetic flags in
-    # source order, just like the boundary loops.
-    s is s + i3 + "for (; _vi < _hi; _vi++) {\n"
-    s is s + i4 + vctr
-    for a in range of (len of assigns):
-        s is s + i4 + vstamp[str of a] + "aot_buf_set_i(" + (cn of (assigns[a])["buf"]) + ", _vi, " + (emit_vcheck of [(assigns[a])["val"], ctr]) + ");\n"
-    s is s + i3 + "}\n"
-    # tail boundary: checked
-    s is s + i3 + "for (; _vi < _n; _vi++) {\n"
-    s is s + i4 + vctr
-    for a in range of (len of assigns):
-        s is s + i4 + vstamp[str of a] + "aot_buf_set(" + (cn of (assigns[a])["buf"]) + ", (double)_vi, " + (emit_vcheck of [(assigns[a])["val"], ctr]) + ");\n"
-    s is s + i3 + "}\n"
-    s is s + i3 + (cn of ctr) + " = (double)_n;\n"
-    s is s + i2 + "} else {\n"
-    with_bits of bits[1]
-    local lg is loop_gf of [node, minits]
-    s is s + i3 + "while (" + (emit_cond of [node[1], nm, bt]) + ") {\n"
-    s is s + (emit_stmts of [node[2], i3 + "    ", nm, bt, minits, lg])
-    s is s + i3 + "}\n"
-    s is s + i2 + "}\n"
-    return s + ind + "}\n"
-
-# ---- output-axis SIMD for matmul-shaped loops ----
-# Vectorize the OUTPUT-column loop `o`, not the reduction: each SIMD lane is an
-# independent output `out[.. + o0+k]` summed over the inner index in the SAME
-# order the scalar VM uses, so it is BYTE-EXACT (no reassociation). The shape:
-#   loop while O < OBOUND:        # output column
-#       ACC is 0
-#       D is 0
-#       loop while D < IBOUND:    # reduction
-#           ACC is ACC + TERM
-#           D is D + 1
-#       RES[SBASE + O] is ACC     # contiguous store (O coeff 1)
-#       O is O + 1
-# TERM's buffer reads must each be O-independent (broadcast) or `base + O`
-# (coeff 1 -> contiguous vector load). The vector path touches a SUBSET of the
-# scalar loop's indices (same o range, grouped), so it inherits its bounds.
-
-# An index `base + O` / `O + base` with O appearing once at coeff 1 -> base node.
-define extract_o_base(idxnode, O) as:
-    local n is unwrap of idxnode
-    if (n[0] == "ident") and (n[1] == O):
-        return ["num", 0]
-    if n[0] != "binop" or n[1] != "+":
-        return null
-    local a is unwrap of n[2]
-    local b is unwrap of n[3]
-    local base is null
-    if a[0] == "ident" and a[1] == O:
-        base is b
-    elif b[0] == "ident" and b[1] == O:
-        base is a
-    if base == null or (name_in_expr of [base, O]) == 1:
-        return null
-    # Both SIMD emitters render the base with emit_int. A boxed parameter
-    # is a Value* even when every caller passes a number. Keep those loops
-    # scalar so the normal index expression performs the conversion.
-    if (is_int_expr of base) == 1:
-        return base
-    # A native counter already has integer storage. Its arithmetic needs
-    # checked helpers, so admit only the bare name here.
-    if base[0] == "ident" and g_native_int[base[1]] == 1:
-        return base
-    return null
-
-# TERM is vectorizable over O if every read is O-independent or `base+O`.
-define term_ov_ok(node, O, nm) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "num":
-        return 1
-    if t == "ident":
-        # emit_term_ov broadcasts the C variable directly as a double.
-        # As in is_vec_expr, a boxed parameter needs the scalar path
-        # even when every caller passes a number.
-        if (n[1] == O) or (nm[n[1]] != 1):
-            return 0
-        return 1
-    if t == "index":
-        if (name_in_expr of [n[2], O]) == 1:
-            if (extract_o_base of [n[2], O]) == null:
-                return 0
-            return 1
-        return 1
+        return pk_element of n
     if t == "binop":
-        local op is n[1]
-        if (op != "+") and (op != "-") and (op != "*"):
-            return 0
-        if (term_ov_ok of [n[2], O, nm]) == 0:
-            return 0
-        return term_ov_ok of [n[3], O, nm]
-    return 0
-
-define reads_buf_any(node, name) as:
-    # (round 78) does this expression READ buffer `name` at ANY index
-    # shape? The round-77 alias bail asked the right question of the wrong
-    # map: collect_ov_bufs records only O-indexed reads (its job is the
-    # _pv_ pointer declarations), so a read of the written buffer at a
-    # bare inner-counter index (`out[d]`) or a constant (`out[0]`) was
-    # invisible -- a Gauss-Seidel-style in-place kernel printed seven
-    # wrong numbers of eight, rc 0 (rowmap variant too). This walker is
-    # index-shape-blind on purpose; the bails consume it directly.
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    local n is unwrap of node
-    if ((type of n) == "list") and ((len of n) > 0):
-        if n[0] == "index":
-            local tg is unwrap of n[1]
-            if (tg[0] == "ident") and (tg[1] == name):
-                return 1
-        for k in range of (len of n):
-            if (reads_buf_any of [n[k], name]) == 1:
-                return 1
-    return 0
-
-define is_plain_step1(st, name) as:
-    # (round 82) exact-content check for `name is name + 1` -- the sibling
-    # recognizers admitted counter statements by POSITION and TARGET only
-    # while the emitters re-synthesized canonical `+ 1` stepping, so
-    # `d is d + 2` (and `d is 1` inits, and `o is o + 2`) were admitted
-    # and emitted as step-1: four executed silent-wrong shapes, one root
-    # (the round-81 lesson on CONTENT instead of position).
-    if st[0] != "assign":
-        return 0
-    if st[1] != name:
-        return 0
-    local r is unwrap of st[2]
-    if r[0] != "binop":
-        return 0
-    if r[1] != "+":
-        return 0
-    local ra is unwrap of r[2]
-    if ra[0] != "ident":
-        return 0
-    if ra[1] != name:
-        return 0
-    local rb is unwrap of r[3]
-    if rb[0] != "num":
-        return 0
-    if rb[1] != 1:
-        return 0
-    return 1
-
-define is_zero_init(st, name) as:
-    # (round 82) exact-content check for `name is 0`; see is_plain_step1.
-    if st[0] != "assign":
-        return 0
-    if st[1] != name:
-        return 0
-    local r is unwrap of st[2]
-    if r[0] != "num":
-        return 0
-    if r[1] != 0:
-        return 0
-    return 1
-
-define is_affine_in(node, name) as:
-    # (round 85) is this expression AFFINE in `name` (a*name + b with a, b
-    # name-free)? The endpoint evaluation in the round-84 bounds guard is
-    # sound only for affine bases -- the grammar admitted any O-free
-    # polynomial in D, and a concave base (d * (7 - d)) had endpoint
-    # values 0/0 with interior max 12: the guard passed and the vector
-    # path read heap garbage past the buffer (VM rc 1 out of range; AOT
-    # printed the garbage, rc 0).
-    local n is unwrap of node
-    if (name_in_expr of [node, name]) == 0:
-        return 1
-    if n[0] == "ident":
-        if n[1] == name:
-            return 1
-        return 1
-    if n[0] == "binop":
-        if (n[1] == "+") or (n[1] == "-"):
-            if (is_affine_in of [n[2], name]) == 0:
-                return 0
-            return is_affine_in of [n[3], name]
-        if n[1] == "*":
-            # affine iff at most one factor mentions the name, and that
-            # factor is itself affine
-            local lm is name_in_expr of [n[2], name]
-            local rm is name_in_expr of [n[3], name]
-            if (lm == 1) and (rm == 1):
-                return 0
-            if lm == 1:
-                return is_affine_in of [n[2], name]
-            return is_affine_in of [n[3], name]
-        return 0
-    if n[0] == "unary":
-        # (round 87) minus ONLY: emit_int compiles every unary as
-        # negation, so a `not d` base was admitted as affine and emitted
-        # as -d -- guard and vloads consistently wrong together, all
-        # eight outputs wrong, rc 0.
-        if n[1] != "-":
-            return 0
-        return is_affine_in of [n[2], name]
-    return 0
-
-define collect_ov_sites(node, O, acc) as:
-    # (round 84) O-dependent read SITES with their base expressions, for
-    # the runtime bounds guard: each vload reaches base(D) + [O, OBOUND).
-    local n is unwrap of node
-    if n[0] == "index":
-        if (name_in_expr of [n[2], O]) == 1:
-            acc is (append of [acc, {"buf": ((unwrap of n[1])[1]), "base": (extract_o_base of [n[2], O])}])
-        return acc
-    if n[0] == "binop":
-        acc is collect_ov_sites of [n[2], O, acc]
-        return collect_ov_sites of [n[3], O, acc]
-    return acc
-
-define collect_ov_bufs(node, O, acc) as:
-    local n is unwrap of node
-    if n[0] == "index":
-        if (name_in_expr of [n[2], O]) == 1:
-            acc[(unwrap of n[1])[1]] is 1
-        return null
-    if n[0] == "binop":
-        collect_ov_bufs of [n[2], O, acc]
-        collect_ov_bufs of [n[3], O, acc]
-        return null
+        local left is pk_eval of n[2]
+        if left == null:
+            return null
+        return pk_operation of [n[1], left, pk_eval of n[3]]
+    if (t == "unary") and (n[1] == "-"):
+        local operand is pk_eval of n[2]
+        if operand == null:
+            return null
+        if operand.kind == "num":
+            return null
+        local by is pk_value of [operand.kind, "one", "-1.0", 0]
+        if operand.kind == "int":
+            by.code is "INT64_C(-1)"
+            by.literal is 0 - 1
+        local negative is pk_operation of ["*", by, operand]
+        if (negative != null) and (operand.literal != null):
+            if (operand.literal > (0 - 1000000)) and (operand.literal < 1000000):
+                negative.literal is 0 - operand.literal
+        return negative
+    if t == "call":
+        local callee is unwrap of n[1]
+        local given is unwrap of n[2]
+        if (callee[0] != "ident") or (callee[1] != "len") or (given[0] != "ident") or not (kind_builtin of "len"):
+            return null
+        local buffer is pk_buffer of given[1]
+        if buffer == "":
+            return null
+        return pk_value of ["int", "one", "_n" + buffer, 0]
     return null
 
-# Emit TERM as a packed vector over O (lanes = consecutive output columns).
-# guard=0 drops the packed num_guard — sound only when the caller proved the
-# reduction can't overflow (emit_matmul's runtime precheck).
-define emit_term_ov(node, O, nm, bt, guard) as:
-    local n is unwrap of node
-    local t is n[0]
-    if t == "num":
-        return "aot_vset(" + (str of n[1]) + ")"
-    if t == "ident":
-        return "aot_vset((double)" + (cn of n[1]) + ")"
-    if t == "index":
-        local tg is unwrap of n[1]
-        if (name_in_expr of [n[2], O]) == 1:
-            local base is extract_o_base of [n[2], O]
-            return "aot_vload(_pv_" + (cn of tg[1]) + " + " + (emit_int of base) + " + " + (cn of O) + ")"
-        if (is_int_expr of n[2]) == 1:
-            return "aot_vset(aot_buf_get_i(" + (cn of tg[1]) + ", " + (emit_int of n[2]) + "))"
-        return "aot_vset(aot_buf_get(" + (cn of tg[1]) + ", " + (emit_num of [n[2], nm, bt, 0]) + "))"
-    local op is n[1]
-    local a is emit_term_ov of [n[2], O, nm, bt, guard]
-    local b is emit_term_ov of [n[3], O, nm, bt, guard]
-    local inner is ""
-    if op == "*":
-        inner is "aot_vmul(" + a + ", " + b + ")"
-    elif op == "+":
-        inner is "aot_vadd(" + a + ", " + b + ")"
-    else:
-        inner is "aot_vsub(" + a + ", " + b + ")"
-    if guard == 1:
-        return "aot_vguard(" + inner + ")"
-    return inner
-
-define outvec_loop(node, nm, bt) as:
-    local cond is unwrap of node[1]
-    if cond[0] != "binop":
-        return null
-    if cond[1] != "<":
-        return null
-    local lhs is unwrap of cond[2]
-    if lhs[0] != "ident":
-        return null
-    local O is lhs[1]
-    if nm[O] != 1:
-        return null
-    local OBOUND is cond[3]
-    local raw is node[2]
-    local stmts is []
-    for k in range of (len of raw):
-        stmts is (append of [stmts, unwrap of raw[k]])
-    if (len of stmts) != 5:
-        return null
-    # stmt0: ACC is 0
-    local s0 is stmts[0]
-    if s0[0] != "assign":
-        return null
-    local ACC is s0[1]
-    local s0r is unwrap of s0[2]
-    if s0r[0] != "num":
-        return null
-    if s0r[1] != 0:
-        return null
-    # stmt2: inner reduction loop -> D, IBOUND, TERM
-    local s2 is stmts[2]
-    if s2[0] != "loop":
-        return null
-    local icond is unwrap of s2[1]
-    if icond[0] != "binop":
-        return null
-    if icond[1] != "<":
-        return null
-    local ilhs is unwrap of icond[2]
-    if ilhs[0] != "ident":
-        return null
-    local D is ilhs[1]
-    # The output-column kernel reads and writes these C locals directly.
-    # Boxed accumulators or counters require normal binding loads/stores.
-    if (nm[ACC] != 1) or (g_int[D] != 1) or (nm[D] != 1):
-        return null
-    local IBOUND is icond[3]
-    # emit_outvec reads this bound before it knows whether the outer loop makes a
-    # pass, so reading it must not be able to raise.
-    local most is unwrap of IBOUND
-    if most[0] != "num":
-        if (most[0] != "ident") or (nm[most[1]] != 1) or (g_cur_for_slot[most[1]] != null):
-            return null
-        if ((obs_name of most[1]) == 1) or ((module_public of most[1]) == 1):
-            return null
-    local ibody is []
-    for k in range of (len of s2[2]):
-        ibody is (append of [ibody, unwrap of (s2[2])[k]])
-    if (len of ibody) != 2:
-        return null
-    local a0 is ibody[0]
-    # (#1361) the accumulation statement's line: the only statement of the
-    # vector body that can raise (a strict NaN in the packed guard or the
-    # scalar tail's num_guard), stamped once before the loops.
-    local ACCLINE is 0
-    if ((s2[2])[0])[0] == "_line":
-        ACCLINE is ((s2[2])[0])[1]
-    if a0[0] != "assign":
-        return null
-    if a0[1] != ACC:
-        return null
-    local a0r is unwrap of a0[2]
-    if a0r[0] != "binop":
-        return null
-    if a0r[1] != "+":
-        return null
-    local a0l is unwrap of a0r[2]
-    if a0l[0] != "ident":
-        return null
-    if a0l[1] != ACC:
-        return null
-    local TERM is a0r[3]
-    # (round 82) ibody[1] was NEVER examined -- `d is d + 2` was admitted
-    # and emitted as step-1. Exact content required.
-    if (is_plain_step1 of [ibody[1], D]) == 0:
-        return null
-    # stmt1: D is 0 (inner counter init) -- RHS content enforced (round 82:
-    # `d is 1` was admitted and emitted as `= 0`).
-    local s1 is stmts[1]
-    if (is_zero_init of [s1, D]) == 0:
-        return null
-    # stmt3: RES[SIDX] is ACC
-    local s3 is stmts[3]
-    if s3[0] != "index_assign":
-        return null
-    local rtg is unwrap of s3[1]
-    if rtg[0] != "ident":
-        return null
-    local RES is rtg[1]
-    if bt[RES] != 1:
-        return null
-    local SIDX is s3[2]
-    local sval is unwrap of s3[3]
-    if sval[0] != "ident":
-        return null
-    if sval[1] != ACC:
-        return null
-    # stmt4: O is O + 1 -- RHS content enforced (round 82: `o is o + 2`
-    # was admitted and emitted as step-1).
-    local s4 is stmts[4]
-    if (is_plain_step1 of [s4, O]) == 0:
-        return null
-    local SBASE is extract_o_base of [SIDX, O]
-    if SBASE == null:
-        return null
-    if (name_in_expr of [TERM, O]) == 0:
-        return null
-    if (term_ov_ok of [TERM, O, nm]) == 0:
-        return null
-    local ovb is {}
-    collect_ov_bufs of [TERM, O, ovb]
-    # (round 77/78) ALIAS/DEPENDENCE bail, the round-76 rule for this
-    # recognizer: if anything reads the buffer being written, lanes read
-    # stale/updated values the serial VM would not. Round 78 rebuilt the
-    # check on reads_buf_any -- the round-77 version consumed
-    # collect_ov_bufs, which records only O-indexed reads, so `out[d]`
-    # and `out[0]` reads were invisible (executed: seven wrong numbers of
-    # eight, rc 0). The BOUND and store-index expressions are checked too:
-    # the vector path re-evaluates them per BLOCK, not per iteration, so a
-    # bound reading the written buffer diverges the same way. Also covers
-    # matmul_loop (it wraps this recognizer) and its aot_buf_maxabs
-    # precheck's input reads.
-    if (reads_buf_any of [TERM, RES]) == 1:
-        return null
-    if (reads_buf_any of [OBOUND, RES]) == 1:
-        return null
-    if (reads_buf_any of [IBOUND, RES]) == 1:
-        return null
-    if (reads_buf_any of [SIDX, RES]) == 1:
-        return null
-    # (round 85) WRITTEN-NAME discipline on every hoisted expression --
-    # three executed members of one family: O in IBOUND gave every lane
-    # the BLOCK-BASE column's reduction length (triangular reduction,
-    # every odd column wrong, rc 0); D/ACC in SBASE made the round-84
-    # store-reach guard evaluate a STALE base and the vstore smash the
-    # heap; a non-affine read base defeated the endpoint bound. The
-    # loop's own written names (O, D, ACC) may not appear in the bounds
-    # or the store base, and read-site bases must be structurally AFFINE
-    # in D for the endpoint evaluation to bound them. Violations demote
-    # to the scalar path via the recognizer.
-    if (name_in_expr of [IBOUND, O]) == 1:
-        return null
-    if (name_in_expr of [IBOUND, ACC]) == 1:
-        return null
-    # (round 86) the SELF-counter checks the round-85 comment claimed and
-    # the code omitted: O in OBOUND admits a whole block when the block-
-    # BASE column satisfies a shrinking bound (VM stops at o=3, the AOT
-    # wrote out[3], rc 0); D in IBOUND defeats the round-84 guard's
-    # entry-hoisted _ibd (stale D=5 gave _ibn=3, the real loop reached
-    # d=3 past the buffer -- heap-garbage read, rc 0).
-    if (name_in_expr of [IBOUND, D]) == 1:
-        return null
-    if (name_in_expr of [OBOUND, O]) == 1:
-        return null
-    if (name_in_expr of [OBOUND, D]) == 1:
-        return null
-    if (name_in_expr of [OBOUND, ACC]) == 1:
-        return null
-    if (name_in_expr of [SBASE, D]) == 1:
-        return null
-    if (name_in_expr of [SBASE, ACC]) == 1:
-        return null
-    local r85sites is collect_ov_sites of [TERM, O, []]
-    for r85k in range of (len of r85sites):
-        local r85b is (r85sites[r85k])["base"]
-        if (name_in_expr of [r85b, ACC]) == 1:
-            return null
-        if (is_affine_in of [r85b, D]) == 0:
-            return null
-    if (kernel_can_read of [node, bt]) == 0:
-        return null
-    return {"O": O, "OBOUND": OBOUND, "ACC": ACC, "D": D, "IBOUND": IBOUND, "RES": RES, "SIDX": SIDX, "SBASE": SBASE, "TERM": TERM, "ACCLINE": ACCLINE, "ovbufs": (keys of ovb), "node": node}
-
-# May this loop become a vector kernel? One reads its buffers through C
-# variables, and it evaluates its other expressions in another order than the
-# VM and not as often, so that a call other than `len` would show.
-define kernel_can_read(node, bt) as:
-    if (type of node) != "list":
-        return 1
-    if (len of node) == 0:
-        return 1
-    if (node[0] == "ident") and (g_cur_shadowbit[node[1]] == 1):
-        return 0
-    if node[0] == "call":
-        local callee is unwrap of node[1]
-        if (callee[0] != "ident") or (callee[1] != "len"):
-            return 0
-    if (node[0] == "index") or (node[0] == "index_assign"):
-        local target is unwrap of node[1]
-        if (target[0] != "ident") or (bt[target[1]] != 1):
-            return 0
-    for part in node:
-        if (kernel_can_read of [part, bt]) == 0:
-            return 0
-    return 1
-
-# The names in a vector kernel are read without asking whether they have a value
-# yet. Returns the C test for that, to be made before the loop (the plain loop
-# then raises where the VM does), and what with_bits needs to ask again. `own`:
-# the names that the loop itself assigns before it reads them.
-define without_bits(node, nm, own) as:
-    local names is {}
-    da_idents of [node, names]
-    local test is ""
-    local kept is {}
-    for name in keys of names:
-        if g_bound_bit[name] == 1:
-            if ((bound_bit_of of [name, nm]) == 1) and (own[name] != 1):
-                test is test + " && " + (cn of name) + "$b"
-            kept[name] is 1
-    for name in keys of kept:
-        g_bound_bit[name] is null
-    return [test, kept]
-define with_bits(kept) as:
-    for name in keys of kept:
-        g_bound_bit[name] is 1
+# Is the float in this variable of the body finite? Asked before it gets another
+# value, and at the end. What it has gone into doesn't matter then: arithmetic on
+# an infinite or a NaN value never gives a finite one here (aot_lane_div sees to
+# that), and the result is looked at in its turn.
+define pk_check(code, level) as:
+    (PK[0]).checks is 1
+    return pk_put of [level, "_bad = aot_vadd(_bad, aot_vsub(" + code + ", " + code + "));"]
+define pk_used_in(node) as:
+    local pk is PK[0]
+    for name in keys of pk.open:
+        if (name_in_expr of [node, name]) == 1:
+            pk.open[name] is 0
     return 0
 
-define emit_outvec(d, ind, nm, bt, guard, minits) as:
-    local own is {}
-    own[d["ACC"]] is 1
-    own[d["D"]] is 1
-    local bits is without_bits of [d["node"], nm, own]
-    local O is d["O"]
-    local OB is emit_num of [d["OBOUND"], nm, bt, 0]
-    local IB is emit_num of [d["IBOUND"], nm, bt, 0]
-    local D is d["D"]
-    local ACC is d["ACC"]
-    local RES is d["RES"]
-    local SBASE is emit_int of d["SBASE"]
-    local TERM is d["TERM"]
-    local ovbufs is d["ovbufs"]
-    # (round 77) every source-name emission goes through cn: this emitter
-    # family was missed when cn went prefix-everything (99de31a), and its
-    # raw names either failed gcc unnamed or -- for source names spelled
-    # eig_X -- aliased into a SIBLING variable's mangled storage and
-    # compiled cleanly against the wrong memory (the loop ran as a no-op,
-    # rc 0). cn(O)/cn(D)/cn(ACC)/cn(RES) are the C locals; _pv_ pointers
-    # key on cn too so emit_term_ov's vloads match the declarations.
-    local cO is cn of O
-    local cD is cn of D
-    local cACC is cn of ACC
-    local cRES is cn of RES
+# Does the program have to find out whether `name` has been assigned in a pass,
+# or what kind of number it is then? (`_k_<name>`: 0 no, 1 an integer, 2 a float)
+define pk_asks(name) as:
+    local pk is PK[0]
+    if (pk.direct[name] == 1) and ((pk.types[name])[0] != "num"):
+        return 0
+    return 1
+
+# `name is value` for a variable of the body.
+define pk_assign(name, node) as:
+    local pk is PK[0]
+    local value is pk_eval of node
+    if value == null:
+        return 0
+    if value.name != null:
+        value is pk_read of [value.name, "float"]       # an integer would have to stay one
+        if value == null:
+            return 0
+    local level is (len of pk.blocks) - 1
+    local before is pk.types[name]
+    local type is ["int", "one", 0]
+    local c is cn of name
+    local state is "1"
+    if (value.kind == "int") and ((before == null) or (before[0] == "int")):
+        if value.step != 0:
+            type is ["int", "steps", value.step]
+        if before != null:
+            if before[2] != type[2]:
+                return 0
+        pk_near of value
+        pk_put of [level, "_l_" + c + " = " + value.code + ";"]
+    else:
+        type is ["num", "lanes", 0]
+        if value.kind == "float":
+            state is "2"
+            if before == null:
+                type[0] is "float"
+            else:
+                if before[0] == "float":
+                    type[0] is "float"
+        elif value.kind == "num":
+            state is value.state
+        local lanes is pk_lanes of value
+        if lanes == "":
+            return 0
+        if (pk.open[name] == 1) and ((name_in_expr of [node, name]) == 0):
+            pk_check of ["_l_" + c, level]
+        pk_used_in of node
+        pk.open[name] is value.made
+        pk_put of [level, "_l_" + c + " = " + lanes + ";"]
+    if before == null:
+        pk.again is 1
+    else:
+        if (before[0] != type[0]) or (before[1] != type[1]):
+            pk.again is 1
+    pk.types[name] is type
+    if (pk_asks of name) == 1:
+        pk_put of [level, "_k_" + c + " = " + state + ";"]
+    pk.ready[name] is 1
+    return 1
+
+# `buffer[index] is value`. The store itself comes last, see packed_loop.
+define pk_store(n) as:
+    local pk is PK[0]
+    local target is unwrap of n[1]
+    if target[0] != "ident":
+        return 0
+    local given is n[3]
+    if (len of n) >= 5:
+        given is ["binop", n[4], ["index", n[1], n[2]], n[3]]
+    local value is pk_eval of given
+    if value == null:
+        return 0
+    local buffer is pk_buffer of target[1]
+    local at is pk_int of (pk_eval of n[2])
+    if (buffer == "") or (at == null):
+        return 0
+    if at.step != 1:
+        return 0
+    local lanes is pk_lanes of value
+    if lanes == "":
+        return 0
+    local elements is pk_value of ["float", "lanes", pk_new of "_v", 1]
+    pk_reach of [target[1], at]
+    pk_put of [1, "aot_vec " + elements.code + " = " + lanes + ";"]
+    if value.made == 1:
+        pk_check of [elements.code, 1]      # so `elements` needs no look any more
+    pk_used_in of given
+    append of [pk.accesses, [target[1], n[2]]]
+    append of [pk.stores, "aot_vstore(_p" + buffer + " + " + at.code + ", " + elements.code + ");"]
+    pk.stored[target[1]] is elements
+    return 1
+
+# A loop in the body: `loop while d < bound`, with the same bound for all its
+# passes and all lanes, and one `d is d + <a positive number>`. So it ends, and
+# makes the same number of passes in every lane.
+define pk_inner(n) as:
+    local pk is PK[0]
+    local cond is unwrap of n[1]
+    if cond[0] != "binop":
+        return 0
+    if (cond[1] != "<") and (cond[1] != "<="):
+        return 0
+    local d is unwrap of cond[2]
+    if d[0] != "ident":
+        return 0
+    d is d[1]
+    local assigned is collect_assigns of [n[2], {}]
+    if (pk.own[d] != 1) or (assigned[d] == null):
+        return 0
+    if (len of assigned[d]) != 1:
+        return 0
+    local step is unwrap of (assigned[d])[0]
+    if step[0] != "binop":
+        return 0
+    if (step[1] != "+") or ((pk_same of [step[2], ["ident", d]]) == 0):
+        return 0
+    local by is unwrap of step[3]
+    if by[0] != "num":
+        return 0
+    if ((num_type of by[1]) != "int") or (by[1] < 1):
+        return 0
+    local each is 0
+    for st in n[2]:
+        local direct is unwrap of st
+        if (direct[0] == "assign") and (direct[1] == d):
+            each is 1
+    if each == 0:
+        return 0                        # it is in a loop further in
+    local names is {}
+    local open is {}
+    local ready is {}
+    for name in keys of pk.open:
+        open[name] is pk.open[name]
+    for name in keys of pk.ready:
+        ready[name] is pk.ready[name]
+    for name in keys of assigned:
+        names[name] is 1
+    # Which variables have an unchecked value after a pass of this loop is known
+    # from the look before this one.
+    local number is pk.number
+    pk.number is number + 1
+    if number == (len of pk.after):
+        append of [pk.after, {}]
+    for name in keys of pk.after[number]:
+        pk.open[name] is 1
+    append of [pk.loops, names]
+    append of [pk.blocks, []]
+    local level is (len of pk.blocks) - 1
+    local left is pk_eval of cond[2]
+    local bound is pk_int of (pk_eval of cond[3])
+    if (left == null) or (bound == null):
+        return 0
+    if (left.kind != "int") or (left.form != "one") or (bound.form != "one") or (bound.level >= level):
+        return 0
+    pk_leave_if of [level - 1, "aot_lane_long(" + left.code + ", " + bound.code + ")"]
+    pk_put of [level, "if (!(" + left.code + " " + cond[1] + " " + bound.code + ")) break;"]
+    for st in n[2]:
+        local inner is unwrap of st
+        local done is 0
+        if inner[0] == "assign":
+            done is pk_assign of [inner[1], inner[2]]
+        elif inner[0] == "loop":
+            done is pk_inner of inner
+        if done == 0:
+            return 0
+    for name in keys of pk.open:
+        if (pk.open[name] == 1) and ((pk.after[number])[name] == null):
+            (pk.after[number])[name] is 1
+            pk.again is 1
+    local body is pk.blocks[level]
+    list_truncate of [pk.blocks, level]
+    list_truncate of [pk.loops, level - 2]
+    pk_put of [level - 1, "for (;;) {"]
+    for text in body:
+        pk_put of [level - 1, "    " + text]
+    pk_put of [level - 1, "}"]
+    # It may have made no pass at all.
+    for name in keys of open:
+        if open[name] == 1:
+            pk.open[name] is 1
+    pk.ready is ready
+    return 1
+
+# Do two expressions say the same, apart from the lines they stand on?
+define pk_same(a, b) as:
+    local x is unwrap of a
+    local y is unwrap of b
+    if x[0] != y[0]:
+        return 0
+    if x[0] == "ident":
+        if x[1] == y[1]:
+            return 1
+        return 0
+    if x[0] == "num":
+        if (num_type of x[1]) == (num_type of y[1]):
+            if x[1] == y[1]:
+                return 1
+        return 0
+    if x[0] == "unary":
+        if x[1] != y[1]:
+            return 0
+        return pk_same of [x[2], y[2]]
+    if x[0] == "binop":
+        if x[1] != y[1]:
+            return 0
+        return (pk_same of [x[2], y[2]]) * (pk_same of [x[3], y[3]])
+    return 0
+
+# A pass may read a buffer that the loop fills, or fill it twice, only where it
+# stores itself. So all places in this buffer have to be the same expression, of
+# variables that keep their value for the whole pass. (What only a loop in the
+# body assigns can't be in the index of a store, see `ready`.)
+define pk_places(assigned) as:
+    local pk is PK[0]
+    local first is {}
+    for access in pk.accesses:
+        local name is access[0]
+        if pk.stored[name] != null:
+            if first[name] == null:
+                first[name] is access[1]
+            elif (pk_same of [first[name], access[1]]) == 0:
+                return 0
+            else:
+                for own in keys of pk.own:
+                    if (name_in_expr of [access[1], own]) == 1:
+                        if (len of assigned[own]) != 1:
+                            return 0
+    return 1
+
+# Would anyone notice that a store into `name` was left out, as long as the last
+# one is made?
+define pk_unnoticed(name) as:
+    if ((obs_name of name) == 1) or (g_outward_obs[name] == 1) or (g_cur_observed_params[name] == 1):
+        return 0
+    if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
+        return 0
+    if (g_history_count[(source_spelling of (module_fn_name of name))] == 1) or (g_cur_ordinals[name] == 1):
+        return 0
+    if (g_boxshadow[name] == 1) or (g_cond_env[name] == 1) or (g_cur_for_slot[name] != null) or (g_tensor[name] == 1) or (g_cur_shadowbit[name] == 1):
+        return 0
+    if (PK_ALLOWED[1] == 1) or ((PK[0]).nm[name] == 1) or ((PK[0]).bt[name] == 1) or (g_dict[name] == 1) or (g_genp[name] == 1):
+        return 1
+    if (g_lowerloc == 1) and (g_envloc[name] == 1):
+        return 1
+    return 0
+
+# Go once over the loop's body. The types of the body's variables and `after`
+# come from the look before; `again` says that they have changed.
+define pk_look(stmts, bound, more) as:
+    local pk is PK[0]
+    for key in ["given", "buffers", "ready", "open", "wide", "stored", "loaded"]:
+        pk[key] is {}
+    for key in ["loops", "accesses", "stores"]:
+        pk[key] is []
+    pk.blocks is [[], []]
+    pk.count is 0
+    pk.number is 0
+    pk.checks is 0
+    pk.again is 0
+    local end is pk_eval of bound
+    if end == null:
+        return 0
+    if (end.form != "one") or (end.level != 0):
+        return 0
+    if (end.kind == "int") or (end.name != null):
+        end is pk_int of end
+        if end == null:
+            return 0
+        pk_leave_if of [0, "aot_lane_end_int(" + end.code + ", " + (str of more) + ", &_end)"]
+    else:
+        pk_leave_if of [0, "aot_lane_end(" + end.code + ", " + (str of more) + ", &_end)"]
+    pk.head is len of pk.blocks[0]
+    for i in range of ((len of stmts) - 1):
+        local st is unwrap of stmts[i]
+        local done is 0
+        if st[0] == "assign":
+            done is pk_assign of [st[1], st[2]]
+        elif st[0] == "index_assign":
+            done is pk_store of st
+        elif st[0] == "loop":
+            done is pk_inner of st
+        if done == 0:
+            return 0
+    for name in keys of pk.open:
+        if pk.open[name] == 1:
+            pk_check of ["_l_" + (cn of name), 1]
+    return 1
+
+# Is this statement `name is name + 1`, to the letter?
+define is_plain_step1(st, name) as:
+    if (st[0] != "assign") or (st[1] != name):
+        return 0
+    local sum is unwrap of st[2]
+    if sum[0] != "binop":
+        return 0
+    if (sum[1] != "+") or ((pk_same of [sum[2], ["ident", name]]) == 0):
+        return 0
+    return pk_same of [sum[3], ["num", 1]]
+
+# `name is <C variable>`, as the ordinary code would store it.
+define pk_give(name, whole, code, ind, minits) as:
+    local pk is PK[0]
+    local from is "@" + (pk_new of "y")
+    local ctype is "double "
+    if whole == 1:
+        ctype is "int64_t "
+        g_native_int[from] is 1
+    pk.nm[from] is 1
+    local stored is emit_stmts of [[["assign", name, ["ident", from]]], ind + "  ", pk.nm, pk.bt, minits, {}]
+    dict_remove of [pk.nm, from]
+    if whole == 1:
+        dict_remove of [g_native_int, from]
+    return ind + "{ " + ctype + (cn of from) + " = " + code + ";\n" + stored + ind + "}\n"
+
+# [the C before the ordinary loop, the C at the start of each of its passes], or
+# null if this loop can't do that.
+G_PACKED is [0]
+define packed_loop(node, ind, nm, bt, minits) as:
+    local cond is unwrap of node[1]
+    local stmts is node[2]
+    if (PK_ALLOWED[0] == 0) or (cond[0] != "binop") or ((len of stmts) < 2):
+        return null
+    local counter is unwrap of cond[2]
+    if ((cond[1] != "<") and (cond[1] != "<=")) or (counter[0] != "ident"):
+        return null
+    counter is counter[1]
+    if (is_plain_step1 of [unwrap of stmts[(len of stmts) - 1], counter]) == 0:
+        return null
+    local fills is 0
+    local direct is {}
+    for st in stmts:
+        local n is unwrap of st
+        if n[0] == "index_assign":
+            fills is 1
+        elif n[0] == "assign":
+            direct[n[1]] is 1
+        elif n[0] != "loop":
+            return null
+    local assigned is collect_assigns of [stmts, {}]
+    if (fills == 0) or ((len of assigned[counter]) != 1):
+        return null
+    G_PACKED[0] is G_PACKED[0] + 1
+    local id is str of G_PACKED[0]
+    PK[0] is {"counter": counter, "x": "_x" + id, "out": "_ordinary" + id, "nm": nm, "bt": bt, "own": {}, "types": {}, "after": [], "direct": direct}
+    local pk is PK[0]
+    for name in keys of assigned:
+        if (pk_unnoticed of name) == 0:
+            return null
+        if name != counter:
+            pk.own[name] is 1
+    local more is 0
+    if cond[1] == "<=":
+        more is 1
+    pk.again is 1
+    local looks is 0
+    loop while pk.again == 1:
+        looks is looks + 1
+        if looks == 20:
+            return null
+        if (pk_look of [stmts, cond[3], more]) == 0:
+            return null
+    if (pk_places of assigned) == 0:
+        return null
+    # Each group can store something again that is there already, if no pass reads
+    # it. Then the last group need not start where the one before has ended.
+    local repeatable is 1
+    for name in keys of pk.stored:
+        if pk.loaded[name] == 1:
+            repeatable is 0
+    # A C variable takes numbers of one kind only.
+    for name in keys of assigned:
+        local whole is 1
+        if name != counter:
+            whole is 0
+            if (pk.types[name])[0] == "int":
+                whole is 1
+        if (nm[name] == 1) and (g_native_int[name] != whole) and ((whole == 1) or (g_native_int[name] == 1)):
+            return null
+    local heads is pk.blocks[0]
+    pk.blocks[0] is []
+    local at is (pk_place of counter)
+    if at == null:
+        return null
+    if at[0] == "EigsSlot":
+        pk_leave_if of [0, "!slot_int_value(" + at[1] + ", &" + pk.x + ")"]
+    else:
+        pk_put of [0, pk.x + " = " + at[1] + ";"]
+    local from is "_from" + id
+    local next is "_next" + id
+    pk_put of [0, from + " = " + next + " = " + pk.x + ";"]
+    pk_leave_if of [0, "aot_lane_far(" + pk.x + ")"]
+    local tries is "_tries" + id
     local i2 is ind + "    "
     local i3 is i2 + "    "
     local i4 is i3 + "    "
-    local s is ind + "{\n"
-    # (round 84) RUNTIME BOUNDS GUARD. The old design comment claimed the
-    # vector path "inherits the scalar loop's bounds" -- true only when
-    # the scalar loop COMPLETES. When the VM would die "buffer index out
-    # of range" mid-loop, the raw _pv_ loads/stores read heap garbage
-    # (silent-wrong, rc 0) or smashed the heap (SIGABRT, executed both
-    # ways). Entry checks: the store reach (SBASE + [O, ceil(OBOUND)))
-    # within RES; each O-dependent read site's reach, with its base
-    # evaluated at the inner counter's ENDPOINTS (bases are affine in D
-    # in this grammar, so the endpoints bound the range); O nonnegative;
-    # bounds representable (the round-80 rule). Any failure demotes to
-    # the faithful scalar while below, which dies byte-exactly.
-    s is s + i2 + "int _ovok = 1" + bits[0] + ";\n"
-    s is s + i2 + "double _obd = (" + OB + "); double _ibd = (" + IB + ");\n"
-    s is s + i2 + "long _obn = 0; if (_obd > 0 && _obd <= 9.2e18) _obn = (long)ceil(_obd); else if (_obd > 9.2e18) _ovok = 0;\n"
-    s is s + i2 + "long _ibn = 0; if (_ibd > 0 && _ibd <= 9.2e18) _ibn = (long)ceil(_ibd); else if (_ibd > 9.2e18) _ovok = 0;\n"
-    s is s + i2 + "if (" + cO + " < 0) _ovok = 0;\n"
-    # (round 87) pointer distinctness -- see the vec guard note: aliasing
-    # is a runtime fact the by-name bails cannot see (a helper reading a
-    # param while writing the module global it aliases diverged rc 0).
-    # (round 88) TYPE checks first: a LIST through a bt name is legal in
-    # the VM and aot_buf_data hard-asserts VAL_BUFFER, so the compares
-    # are gated on _ovok after per-name type clauses.
-    s is s + i2 + "if (!(" + cRES + ") || (" + cRES + ")->type != VAL_BUFFER) _ovok = 0;\n"
-    for pk in range of (len of ovbufs):
-        s is s + i2 + "if (!(" + (cn of ovbufs[pk]) + ") || (" + (cn of ovbufs[pk]) + ")->type != VAL_BUFFER) _ovok = 0;\n"
-    s is s + i2 + "if (_ovok) { long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _obn, (long)aot_buf_len(" + cRES + "))) _ovok = 0; }\n"
-    for pk in range of (len of ovbufs):
-        if (ovbufs[pk]) != RES:
-            s is s + i2 + "if (_ovok && aot_buf_data(" + cRES + ") == aot_buf_data(" + (cn of ovbufs[pk]) + ")) _ovok = 0;\n"
-    local ovsites is collect_ov_sites of [TERM, O, []]
-    for sk in range of (len of ovsites):
-        local sbuf is cn of ((ovsites[sk])["buf"])
-        local sbase is emit_int of ((ovsites[sk])["base"])
-        s is s + i2 + "if (_ovok && _ibn > 0) { long _dsv = " + cD + "; " + cD + " = 0; long _b0 = (" + sbase + "); " + cD + " = _ibn - 1; long _b1 = (" + sbase + "); " + cD + " = _dsv; long _blo = _b0 < _b1 ? _b0 : _b1; long _bhi = _b0 > _b1 ? _b0 : _b1; if (_blo < 0 || !aot_buf_reach_ok(_bhi, _obn, (long)aot_buf_len(" + sbuf + "))) _ovok = 0; }\n"
-    s is s + i2 + "if (_ovok) {\n"
-    for name in keys of own:
-        if (bits[1])[name] == 1:
-            s is s + i2 + "if (" + cO + " < _obn) " + (cn of name) + "$b = 1;\n"
-    s is s + i2 + "double* _pv_" + cRES + " = aot_buf_data(" + cRES + ");\n"
-    for k in range of (len of ovbufs):
-        s is s + i2 + "double* _pv_" + (cn of ovbufs[k]) + " = aot_buf_data(" + (cn of ovbufs[k]) + ");\n"
-    # vector loop over O (each lane = one output column), byte-exact d-order sum.
-    # guard=0 -> raw accumulate (caller proved no overflow); guard=1 -> packed guard.
-    local accline is "_acc = aot_vadd(_acc, " + (emit_term_ov of [TERM, O, nm, bt, guard]) + ");\n"
-    if guard == 1:
-        accline is "_acc = aot_vguard(aot_vadd(_acc, " + (emit_term_ov of [TERM, O, nm, bt, 1]) + "));\n"
-    if d["ACCLINE"] > 0:
-        s is s + i2 + "g_trace_current_line = __aot_ln = " + (str of d["ACCLINE"]) + ";\n"
-    s is s + i2 + "long _oent = " + cO + ";\n"
-    # (#1361) the guarded arm at width 1 would raise INSIDE this loop, where
-    # the sum lives in _acc and ACC keeps a stale value; skipping the loop
-    # there hands every column to the scalar tail (it is scalar code anyway).
-    local ovw1 is ""
-    if guard == 1:
-        ovw1 is "AOT_VW > 1 && "
-    s is s + i2 + "for (; " + ovw1 + "_obn - " + cO + " >= AOT_VW; " + cO + " += AOT_VW) {\n"
-    s is s + i3 + "aot_vec _acc = aot_vset(0.0);\n"
-    s is s + i3 + cD + " = 0;\n"
-    s is s + i3 + "while (" + cD + " < " + IB + ") {\n"
-    s is s + i4 + (vec_prop of accline)
-    s is s + i4 + cD + " = " + cD + " + 1;\n"
-    s is s + i3 + "}\n"
-    # (#1361) one test per chunk, both arms. A NaN in _acc (a NaN element on
-    # the unguarded arm, which aot_buf_maxabs does not screen; any NaN on the
-    # guarded arm, whose accumulator runs propagating) sends the chunk
-    # unstored to the scalar tail below, which runs it and the rest of the
-    # row column by column with num_guard, as the VM does: a strict raise
-    # names the VM's first failing (column, term) with the earlier columns
-    # stored and ACC/D at their VM values. The guarded arm used to raise the
-    # chunk in place (aot_vnan), leaving its earlier columns unwritten.
-    s is s + i3 + "if (__builtin_expect(aot_vnanany(_acc), 0)) break;\n"
-    s is s + i3 + "aot_vstore(_pv_" + cRES + " + " + SBASE + " + " + cO + ", _acc);\n"
-    s is s + i2 + "}\n"
-    # (round 83) materialize the carried scalar: the vector block
-    # accumulates in the C-local aot_vec and never wrote cACC, so an ACC
-    # read AFTER the loop was stale exactly when OBOUND % AOT_VW == 0 --
-    # the scalar tail, the only cACC writer, never ran (VM 76.75, AOT 0,
-    # both rc 0; appears and disappears with buffer size and SIMD width).
-    # The last stored column IS ACC's final value (the stores are the
-    # per-column sums, guarded and elided arms alike), so read it back.
-    # (round 84) predicate corrected: `cO > 0` was a proxy for "the loop
-    # advanced" and fired on ZERO-iteration entries with O pre-set,
-    # clobbering ACC with a cell the loop never wrote (VM 99, AOT 0, both
-    # rc 0) -- and with entry O past the buffer it was itself an OOB
-    # read. Entry-value compare: only a loop that ADVANCED materializes.
-    s is s + i2 + "if (" + cO + " > _oent) " + cACC + " = _pv_" + cRES + "[" + SBASE + " + " + cO + " - 1];\n"
-    # scalar tail for the remaining columns (reuses the checked emit path)
-    s is s + i2 + "while (" + cO + " < " + OB + ") {\n"
-    s is s + i3 + cACC + " = 0;\n"
-    s is s + i3 + cD + " = 0;\n"
-    s is s + i3 + "while (" + cD + " < " + IB + ") {\n"
-    s is s + i4 + cACC + " = num_guard(" + cACC + " + " + (emit_num of [TERM, nm, bt, 0]) + ");\n"
-    s is s + i4 + cD + " = " + cD + " + 1;\n"
-    s is s + i3 + "}\n"
-    s is s + i3 + "aot_buf_set_i(" + cRES + ", " + (emit_int of d["SIDX"]) + ", " + cACC + ");\n"
-    s is s + i3 + cO + " = " + cO + " + 1;\n"
-    s is s + i2 + "}\n"
-    s is s + i2 + "} else {\n"
-    # faithful scalar fallback (the emit_vectorized pattern): the original
-    # loop through the plain path, checked accesses, dies exactly as the
-    # VM does.
-    local ovnode is d["node"]
-    with_bits of bits[1]
-    local ovlg is loop_gf of [ovnode, minits]
-    s is s + i3 + "while (" + (emit_cond of [ovnode[1], nm, bt]) + ") {\n"
-    s is s + (emit_stmts of [ovnode[2], i3 + "    ", nm, bt, minits, ovlg])
-    s is s + i3 + "}\n"
-    s is s + i2 + "}\n"
-    return s + ind + "}\n"
-
-# ---- matmul: output-axis SIMD + accumulator num_guard elision ----
-# Recognize the i-loop wrapping an outvec o-loop whose term is a two-read product
-# A[.]*B[.] (matmul / context / projection — the dominant transformer kernel).
-# Then a once-per-matmul precheck (Din*max|A|*max|B| <= 1e308) decides whether to
-# run the UNGUARDED accumulation (byte-identical when no overflow) or the guarded
-# one — eliding the per-op num_guard from the hot reduction when it's provably
-# identity. Shape:  loop while I < OUTER: O is 0; <outvec o-loop>; I is I+1
-define matmul_loop(node, nm, bt) as:
-    local cond is unwrap of node[1]
-    if cond[0] != "binop":
-        return null
-    if cond[1] != "<":
-        return null
-    local clhs is unwrap of cond[2]
-    if clhs[0] != "ident":
-        return null
-    local I is clhs[1]
-    if nm[I] != 1:
-        return null
-    local raw is node[2]
-    local stmts is []
-    for k in range of (len of raw):
-        stmts is (append of [stmts, unwrap of raw[k]])
-    if (len of stmts) != 3:
-        return null
-    # stmt0: O is 0
-    local s0 is stmts[0]
-    if s0[0] != "assign":
-        return null
-    local s0r is unwrap of s0[2]
-    if s0r[0] != "num":
-        return null
-    if s0r[1] != 0:
-        return null
-    local O is s0[1]
-    # stmt1: the outvec o-loop
-    local s1 is stmts[1]
-    if s1[0] != "loop":
-        return null
-    local ov is outvec_loop of [s1, nm, bt]
-    if ov == null:
-        return null
-    if (ov["O"]) != O:
-        return null
-    # stmt2: I is I + 1
-    local s2 is stmts[2]
-    if s2[0] != "assign":
-        return null
-    if s2[1] != I:
-        return null
-    # term must be a two-read product A[.]*B[.] so the overflow bound is
-    # Din*max|A|*max|B| (covers every product and partial sum).
-    local term is unwrap of (ov["TERM"])
-    if term[0] != "binop":
-        return null
-    if term[1] != "*":
-        return null
-    local ta is unwrap of term[2]
-    local tb is unwrap of term[3]
-    if ta[0] != "index":
-        return null
-    if tb[0] != "index":
-        return null
-    if (kernel_can_read of [node[1], bt]) == 0:
-        return null
-    return {"icond": node[1], "oinit": raw[0], "iincr": raw[2], "ov": ov, "bufA": (unwrap of ta[1])[1], "bufB": (unwrap of tb[1])[1]}
-
-define emit_matmul(d, ind, nm, bt, minits) as:
-    local ov is d["ov"]
-    # Only an estimate: emit_outvec tests the names.
-    local kept is (without_bits of [ov["IBOUND"], nm, {}])[1]
-    local IB is emit_num of [(ov["IBOUND"]), nm, bt, 0]
-    with_bits of kept
-    local i2 is ind + "    "
-    local i3 is i2 + "    "
-    local s is ind + "{\n"
-    # (round 77) cn-migrated with the rest of the family -- the fourth
-    # un-migrated emitter, found by the module-level matmul probe built to
-    # put the elision path under the oracle (gcc: 'w' undeclared).
-    s is s + i2 + "double _mxA = aot_buf_maxabs(" + (cn of d["bufA"]) + ");\n"
-    s is s + i2 + "double _mxB = aot_buf_maxabs(" + (cn of d["bufB"]) + ");\n"
-    # Din*max|A|*max|B| <= 1e308  =>  no product/partial-sum exceeds 1e308  =>
-    # num_guard is identity  =>  the unguarded reduction is byte-exact vs the VM.
-    s is s + i2 + "int _noof = ((double)(" + IB + ") * _mxA * _mxB <= 1e308);\n"
-    s is s + i2 + "while (" + (emit_cond of [d["icond"], nm, bt]) + ") {\n"
-    s is s + (emit_stmt of [d["oinit"], i3, nm, bt, minits, {}])
-    s is s + i3 + "if (_noof) {\n"
-    s is s + (emit_outvec of [ov, i3 + "    ", nm, bt, 0, minits])
-    s is s + i3 + "} else {\n"
-    s is s + (emit_outvec of [ov, i3 + "    ", nm, bt, 1, minits])
-    s is s + i3 + "}\n"
-    s is s + (emit_stmt of [d["iincr"], i3, nm, bt, minits, {}])
-    s is s + i2 + "}\n"
-    return s + ind + "}\n"
-
-# ---- row-wise element-wise map: RES[BASE+D] = vec_expr(D) ----
-# Like the whole-buffer vec map, but the write index carries a loop-invariant
-# base (`out[i*D + d]`) and reads may be at the bare counter (`gamma[d]`) or
-# `base2 + d` (`x[i*D + d]`). Element-wise -> BYTE-EXACT (reuses emit_term_ov's
-# broadcast/contiguous-load packing; the vstore touches a subset of the scalar
-# loop's indices, so it inherits its bounds). Vectorizes layernorm's normalize.
-define rowmap_loop(node, nm, bt) as:
-    local cond is unwrap of node[1]
-    if cond[0] != "binop":
-        return null
-    if cond[1] != "<":
-        return null
-    local lhs is unwrap of cond[2]
-    if lhs[0] != "ident":
-        return null
-    local D is lhs[1]
-    if nm[D] != 1:
-        return null
-    local BOUND is cond[3]
-    local raw is node[2]
-    local stmts is []
-    for k in range of (len of raw):
-        stmts is (append of [stmts, unwrap of raw[k]])
-    if (len of stmts) != 2:
-        return null
-    # stmt0: RES[SIDX] is VEXPR
-    local s0 is stmts[0]
-    if s0[0] != "index_assign":
-        return null
-    local rtg is unwrap of s0[1]
-    if rtg[0] != "ident":
-        return null
-    local RES is rtg[1]
-    if bt[RES] != 1:
-        return null
-    local SIDX is s0[2]
-    local VEXPR is s0[3]
-    # stmt1: D is D + 1 -- RHS content enforced (round 82: `d2 is d2 + 2`
-    # was admitted and emitted as step-1, filling elements the VM skips).
-    local s1 is stmts[1]
-    if (is_plain_step1 of [s1, D]) == 0:
-        return null
-    local SBASE is extract_o_base of [SIDX, D]
-    if SBASE == null:
-        return null
-    if (name_in_expr of [VEXPR, D]) == 0:
-        return null
-    if (term_ov_ok of [VEXPR, D, nm]) == 0:
-        return null
-    local vb is {}
-    collect_ov_bufs of [VEXPR, D, vb]
-    # (round 77/78) ALIAS/DEPENDENCE bail (the round-76 rule): any read of
-    # the written buffer bails to the scalar path. Round 78 rebuilt it on
-    # reads_buf_any -- the collect_ov_bufs-based check missed non-D-indexed
-    # reads (`out[0]` served stale, rc 0, executed) -- and covers the
-    # bound/store-index expressions, which the vector path re-evaluates
-    # per block.
-    if (reads_buf_any of [VEXPR, RES]) == 1:
-        return null
-    if (reads_buf_any of [BOUND, RES]) == 1:
-        return null
-    if (reads_buf_any of [SIDX, RES]) == 1:
-        return null
-    local vbufs is []
-    local vbk is keys of vb
-    for k in range of (len of vbk):
-        if vbk[k] != RES:
-            vbufs is (append of [vbufs, vbk[k]])
-    # (round 85) written-name discipline, the outvec rule: the loop's
-    # counter may not appear in the hoisted bound or store base.
-    if (name_in_expr of [BOUND, D]) == 1:
-        return null
-    if (name_in_expr of [SBASE, D]) == 1:
-        return null
-    # (#1361) the store's source line, stamped before the vector loop: a
-    # strict raise inside it names the statement, not the loop header.
-    local RMLINE is 0
-    if (raw[0])[0] == "_line":
-        RMLINE is (raw[0])[1]
-    if (kernel_can_read of [node, bt]) == 0:
-        return null
-    return {"D": D, "BOUND": BOUND, "RES": RES, "SBASE": SBASE, "SIDX": SIDX, "VEXPR": VEXPR, "vbufs": vbufs, "node": node, "LINE": RMLINE}
-
-define emit_rowmap(d, ind, nm, bt, minits) as:
-    local bits is without_bits of [d["node"], nm, {}]
-    local D is d["D"]
-    local OB is emit_num of [d["BOUND"], nm, bt, 0]
-    local RES is d["RES"]
-    local SBASE is emit_int of d["SBASE"]
-    local i2 is ind + "    "
-    local i3 is i2 + "    "
-    # (round 77) cn-migrated with emit_outvec; see the note there.
-    local cD is cn of D
-    local cRES is cn of RES
-    local s is ind + "{\n"
-    # (round 84) runtime bounds guard, the emit_outvec rule: raw _pv_
-    # stores past the buffer smashed the heap where the VM dies cleanly.
-    # Rowmap bases are loop-invariant (no inner counter), so reaches are
-    # directly evaluable. Any failure demotes to the faithful scalar
-    # while, which dies byte-exactly.
-    s is s + i2 + "int _rmok = 1" + bits[0] + ";\n"
-    s is s + i2 + "double _rbd = (" + OB + ");\n"
-    s is s + i2 + "long _rbn = 0; if (_rbd > 0 && _rbd <= 9.2e18) _rbn = (long)ceil(_rbd); else if (_rbd > 9.2e18) _rmok = 0;\n"
-    s is s + i2 + "if (" + cD + " < 0) _rmok = 0;\n"
-    # (round 87) pointer distinctness -- see the vec guard note.
-    # (round 88) type checks first; see the outvec note.
-    local rmvb is d["vbufs"]
-    s is s + i2 + "if (!(" + cRES + ") || (" + cRES + ")->type != VAL_BUFFER) _rmok = 0;\n"
-    for pk in range of (len of rmvb):
-        s is s + i2 + "if (!(" + (cn of rmvb[pk]) + ") || (" + (cn of rmvb[pk]) + ")->type != VAL_BUFFER) _rmok = 0;\n"
-    s is s + i2 + "if (_rmok) { long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _rbn, (long)aot_buf_len(" + cRES + "))) _rmok = 0; }\n"
-    for pk in range of (len of rmvb):
-        if (rmvb[pk]) != RES:
-            s is s + i2 + "if (_rmok && aot_buf_data(" + cRES + ") == aot_buf_data(" + (cn of rmvb[pk]) + ")) _rmok = 0;\n"
-    local rmsites is collect_ov_sites of [d["VEXPR"], D, []]
-    for sk in range of (len of rmsites):
-        local sbuf is cn of ((rmsites[sk])["buf"])
-        local sbase is emit_int of ((rmsites[sk])["base"])
-        s is s + i2 + "if (_rmok) { long _b = (" + sbase + "); if (!aot_buf_reach_ok(_b, _rbn, (long)aot_buf_len(" + sbuf + "))) _rmok = 0; }\n"
-    s is s + i2 + "if (_rmok) {\n"
-    s is s + i2 + "double* _pv_" + cRES + " = aot_buf_data(" + cRES + ");\n"
-    local vbufs is d["vbufs"]
-    for k in range of (len of vbufs):
-        s is s + i2 + "double* _pv_" + (cn of vbufs[k]) + " = aot_buf_data(" + (cn of vbufs[k]) + ");\n"
-    if d["LINE"] > 0:
-        s is s + i2 + "g_trace_current_line = __aot_ln = " + (str of d["LINE"]) + ";\n"
-    # (#1361) compute the chunk propagating, test it once, store it; a NaN
-    # chunk BREAKS, unstored, to the scalar loop below, which runs it and the
-    # rest of the row element by element with num_guard, as the VM does: a
-    # strict raise leaves the chunk's earlier elements written and D at the
-    # failing element. Raising the chunk in place (vec_nancheck's aot_vnan, rounds
-    # 1-2) left its earlier elements unwritten.
-    s is s + i2 + "for (; _rbn - " + cD + " >= AOT_VW; " + cD + " += AOT_VW) {\n"
-    local rme is emit_term_ov of [d["VEXPR"], D, nm, bt, 1]
-    s is s + i3 + "aot_vec _vs = " + (vec_prop of rme) + ";\n"
-    if (vec_prop of rme) != rme:
-        s is s + i3 + "if (__builtin_expect(aot_vnanany(_vs), 0)) break;\n"
-    s is s + i3 + "aot_vstore(_pv_" + cRES + " + " + SBASE + " + " + cD + ", _vs);\n"
-    s is s + i2 + "}\n"
-    s is s + i2 + "while (" + cD + " < " + OB + ") {\n"
-    s is s + i3 + "aot_buf_set_i(" + cRES + ", " + (emit_int of d["SIDX"]) + ", " + (emit_num of [d["VEXPR"], nm, bt, 0]) + ");\n"
-    s is s + i3 + cD + " = " + cD + " + 1;\n"
-    s is s + i2 + "}\n"
-    s is s + i2 + "} else {\n"
-    local rmnode is d["node"]
-    with_bits of bits[1]
-    local rmlg is loop_gf of [rmnode, minits]
-    s is s + i3 + "while (" + (emit_cond of [rmnode[1], nm, bt]) + ") {\n"
-    s is s + (emit_stmts of [rmnode[2], i3 + "    ", nm, bt, minits, rmlg])
-    s is s + i3 + "}\n"
-    s is s + i2 + "}\n"
-    return s + ind + "}\n"
+    local s is i2 + "int64_t " + pk.x + " = 0, " + from + " = 0, " + next + " = 0, _end = 0;\n"
+    # The variables of the last pass that is done.
+    local opening is ""
+    local closing is ""
+    local giving is pk_give of [counter, 1, next, i3, minits]
+    for name in keys of pk.own:
+        local c is cn of name
+        local type is pk.types[name]
+        local one is "aot_vec "
+        local zero is "aot_vset(0.0)"
+        local value is "aot_lane_last(_f_" + c + ")"
+        if type[0] == "int":
+            one is "int64_t "
+            zero is "0"
+            value is "_f_" + c
+            if type[2] != 0:
+                value is value + " + INT64_C(" + (str of type[2]) + ") * (AOT_VW - 1)"
+        s is s + i2 + one + "_f_" + c + " = " + zero + ";"
+        opening is opening + i4 + one + "_l_" + c + " = " + zero + ";"
+        closing is closing + i4 + "_f_" + c + " = _l_" + c + ";"
+        local whole is 0
+        if type[0] == "int":
+            whole is 1
+        local give is pk_give of [name, whole, value, i3, minits]
+        if (pk_asks of name) == 1:
+            s is s + " int _fk_" + c + " = 0;"
+            opening is opening + " int _k_" + c + " = 0;"
+            closing is closing + " _fk_" + c + " = _k_" + c + ";"
+            give is i3 + "if (_fk_" + c + ")\n" + give
+            if type[0] == "num":
+                pk_leave_if of [1, "_k_" + c + " == 1"]
+        s is s + "\n"
+        opening is opening + "\n"
+        closing is closing + "\n"
+        giving is giving + give
+    for text in pk.blocks[0]:
+        s is s + i2 + text + "\n"
+    for i in range of pk.head:
+        s is s + i2 + heads[i] + "\n"
+    s is s + i2 + "if (_end - " + pk.x + " >= AOT_VW) {\n"
+    for i in range of ((len of heads) - pk.head):
+        s is s + i3 + heads[pk.head + i] + "\n"
+    local others is keys of pk.buffers
+    for i in range of (len of others):
+        for j in range of i:
+            if (pk.stored[others[i]] != null) or (pk.stored[others[j]] != null):
+                s is s + i3 + "if (_p" + pk.buffers[others[i]] + " == _p" + pk.buffers[others[j]] + ") goto " + pk.out + ";\n"
+    if repeatable == 1:
+        s is s + i3 + "while (" + next + " < _end) {\n"
+        s is s + i4 + pk.x + " = _end - " + next + " >= AOT_VW ? " + next + " : _end - AOT_VW;\n"
+    else:
+        s is s + i3 + "while (_end - " + next + " >= AOT_VW) {\n"
+        s is s + i4 + pk.x + " = " + next + ";\n"
+    s is s + opening
+    if pk.checks == 1:
+        s is s + i4 + "aot_vec _bad = aot_vset(0.0);\n"
+    for text in pk.blocks[1]:
+        s is s + i4 + text + "\n"
+    if pk.checks == 1:
+        s is s + i4 + "if (aot_vnanany(_bad)) goto " + pk.out + ";\n"
+    for text in pk.stores:
+        s is s + i4 + text + "\n"
+    s is s + closing + i4 + next + " = " + pk.x + " + AOT_VW;\n"
+    s is s + i3 + "}\n" + i2 + "}\n"
+    s is s + i2 + tries + " = 0;\n"
+    s is s + i2 + "if (0) { " + pk.out + ": " + tries + " = " + next + " != " + from + " ? AOT_VW : " + tries + " - 1; }\n"
+    s is s + i2 + "if (" + next + " != " + from + ") {\n" + giving
+    s is s + i3 + "if (" + next + " == _end) continue;\n" + i2 + "}\n"
+    return ["int " + tries + " = AOT_VW > 1 ? AOT_VW + 1 : 0;   /* attempts left */\n", ind + "if (" + tries + ") {\n" + s + ind + "}\n"]
 
 # ---- user functions (slice 2 + buffer params) ----
 # A param is a BUFFER (C Value*) if used as one in the body (indexed or len-of);
@@ -11840,7 +11237,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                     if (LINE_LOST[0] == 1) or (((finfo["default_lines"])[k])[1] == 1):
                         noted is "end"
                 filed is starts
-                local fill is ["_default", k, params[k], ptypes[k], given, starts, noted]
+                local fill is ["_default", k, params[k], ptypes[k], given, starts, noted, ((finfo["default_lines"])[k])[1]]
                 decls is decls + (emit_stmts of [[fill], "    ", fnm, fbt, {}, {}])
                 G_DEFAULT_COUNTS[params[k]] is "1 + (__argc <= " + (str of k) + ")"
         G_DEFAULT_COUNTS is {}
@@ -12282,6 +11679,8 @@ define look_up(body, name, fn) as:
             same_facts of [fn, name, renamed[name]]
             if G_SAYS_LOCAL[fn[1]] != null:
                 (G_SAYS_LOCAL[fn[1]])[renamed[name]] is (G_SAYS_LOCAL[fn[1]])[name]
+            if G_TEXT_MADE[fn[1]] != null:
+                (G_TEXT_MADE[fn[1]])[renamed[name]] is (G_TEXT_MADE[fn[1]])[name]
         name is renamed[name]
     G_LOOKED_UP[name] is 1
     if fn != null:
@@ -16179,6 +15578,12 @@ define emit_program(ast) as:
     g_uf_gate is 0
     if (mentions_builtin of [ast, "math_flags"]) == 1:
         g_uf_gate is 1
+    PK_ALLOWED[1] is 1
+    if ((len of texts) > 0) or (code.other == 1):
+        PK_ALLOWED[1] is 0
+    PK_ALLOWED[0] is 1 - g_uf_gate
+    if (code.other == 1) or ((mentions_builtin of [texts, "math_flags"]) == 1):
+        PK_ALLOWED[0] is 0
     # (round 134, #190) the loop-exit bookkeeping gate, same shape
     g_counts_quiet is counts_quiet of [ast]
     g_loopexit_gate is 0
@@ -16959,15 +16364,12 @@ define emit_program(ast) as:
             if (_cpt[p]) == "num":
                 if (param_rebind_unproven of [_cfn, _cfm, p]) == 1:
                     throw of ("AOT internal: parameter '" + ((_cfn[2])[p]) + "' of " + (_cfn[1]) + " is a C double, but a value stored in it is not proven numeric on the final module maps (EigenScript#1637); the store would die where the VM keeps the value")
-    # Emit functions with EMPTY value-bounds (params/globals unbounded -> maps
-    # inside them stay guarded, sound). Definitions are emitted FIRST (into a
-    # buffer): emit_function computes the real signature — its int inference
+    # Definitions are emitted FIRST (into a buffer): emit_function computes the
+    # real signature — its int inference
     # sees int-by-assignment params, which the old proto-side iparams missed
     # (#74) — and records it in g_fsigs; the forward protos (still printed
     # first, for recursion) are then derived from the recorded sigs, so proto
     # and definition cannot disagree.
-    g_scalbound is {}
-    g_bufbound is {}
     local fdefs is ""
     # (round 117) boundness bits: every module name with NO plain top-level
     # bind (bound only inside a conditional, a loop, or a function). Filled
@@ -17024,8 +16426,6 @@ define emit_program(ast) as:
             _rsv is "_V"
         fc is fc + (g_fsigs[(funcs[k])[1]]) + ";\n#define " + _rsn + "(...) AOT_RESTAMP" + _rsv + "(" + _rsn + "(__VA_ARGS__))\n"
     fc is fc + fdefs
-    g_scalbound is infer_scalar_bounds of [rest, nm]
-    g_bufbound is infer_buffer_bounds of [rest, bt]
     local minits is module_inits of rest
     # module globals as FILE-SCOPE decls (so functions can read them); main's
     # body assigns them (no re-declaration in main).

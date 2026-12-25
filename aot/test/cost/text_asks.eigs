@@ -1,0 +1,18 @@
+# text_nested.eigs in a program that asks what was observed last. Only a value
+# that goes to a variable outside the nested function is observed; after a store
+# into the function's own nothing is, once the call has ended.
+define outer(n, run, text) as:
+    run of text
+    define step(k) as:
+        total is 0
+        i is 0
+        loop while i < k:
+            total is total + i
+            i is i + 1
+        return total
+    return step of n
+total is outer of [10, eval, "1"]
+file_exists of "/call-cost/begin"
+total is outer of [200, eval, "2"]
+file_exists of "/call-cost/end"
+print of [total, converged]

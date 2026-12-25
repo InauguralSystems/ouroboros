@@ -1,0 +1,88 @@
+# A loop that fills a buffer may read the same buffer under another name: as the
+# coefficients of a sum, as a factor, or in its own bound. What one pass stored
+# is what the next one reads, so such a loop must not run several at once.
+# packed loops: 7
+define filter(out, signal, taps, n) as:
+    local x is 0
+    loop while x < n:
+        local acc is 0.0
+        local d is 0
+        loop while d < 3:
+            acc is acc + taps[d] * signal[d + x]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return [out[k] for k in range of 8]
+define scale(out, a, b, n) as:
+    local x is 0
+    loop while x < n:
+        out[x] is a[x] * b[0]
+        x is x + 1
+    return [out[k] for k in range of 8]
+define scale_row(out, a, b, to, n) as:
+    local x is 0
+    loop while x < n:
+        out[to + x] is a[x] * b[1]
+        x is x + 1
+    return [out[k] for k in range of 8]
+define until(out, a, lim) as:
+    local x is 0
+    loop while x < lim[1]:
+        out[x] is a[x] - 6.0
+        x is x + 1
+    return [x, [out[k] for k in range of 8]]
+define until_row(out, a, lim, to) as:
+    local x is 0
+    loop while x < lim[2]:
+        out[to + x] is a[x] - 6.0
+        x is x + 1
+    return [x, [out[k] for k in range of 8]]
+define fresh() as:
+    local b is buffer of 12
+    for k in range of 12:
+        b[k] is k + 1
+    return b
+for same in [0, 1]:
+    local out is fresh of []
+    local a is fresh of []
+    local other is fresh of []
+    if same == 1:
+        other is out
+    print of (filter of [out, a, other, 8])
+    out is fresh of []
+    if same == 1:
+        other is out
+    print of (scale of [out, a, other, 8])
+    out is fresh of []
+    if same == 1:
+        other is out
+    print of (scale_row of [out, a, other, 1, 7])
+    out is fresh of []
+    other is fresh of []
+    other[1] is 8
+    other[2] is 7
+    if same == 1:
+        other is out
+        out[1] is 8
+        out[2] is 7
+    print of (until of [out, a, other])
+    out[1] is 8
+    out[2] is 7
+    print of (until_row of [out, a, other, 1])
+    print of (filter of [a, a, other, 8])
+# Two names of the module, and one of them as a parameter.
+total is fresh of []
+running is total
+x is 0
+loop while x < 8:
+    total[x] is running[3] + 1.0
+    x is x + 1
+print of [total[k] for k in range of 8]
+define add_to_total(v, n) as:
+    local x is 0
+    loop while x < n:
+        total[x] is v[0] + total[x]
+        x is x + 1
+    return [total[k] for k in range of 8]
+print of (add_to_total of [total, 8])
+print of (add_to_total of [(fresh of []), 8])

@@ -1,5 +1,6 @@
 # (#1361) A NaN at W[7] is first read at column 3, d=1. The standalone
 # output-axis loop must preserve columns 0 through 2 and its counters.
+# packed loops: 2
 load_file of "data/strict_nan_seed.eigs"
 define ov(out, X, W, Din, Dout) as:
     o is 0

@@ -4,6 +4,8 @@
 # after one iteration when b[0] shrinks; the hoist ran three) -- now
 # the round-78 index-shape-blind rule covers the bound and demotes
 # to scalar.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 0
 b is buffer of 10
 b[0] is 3
 b[1] is 9
