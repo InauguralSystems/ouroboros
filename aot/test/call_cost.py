@@ -8,6 +8,8 @@ counts are compared with ../call_budget.txt, in both directions.
 
 Exit status: 0 all in the budget, 1 not, 2 nothing was measured.
 """
+import contextlib
+import io
 import os
 from pathlib import Path
 import platform
@@ -93,7 +95,9 @@ def selftest():
     for counts, bad in [({'first': 1000, 'second': 50}, 0), ({'first': 1100, 'second': 40}, 0),
                         ({'first': 1101, 'second': 50}, 1), ({'first': 899, 'second': 50}, 1),
                         ({'first': 5000, 'second': 1}, 2)]:
-        assert compare(rows, counts) == bad, counts
+        with contextlib.redirect_stdout(io.StringIO()):      # no FAIL lines in the log
+            found = compare(rows, counts)
+        assert found == bad, counts
         cases += 1
     for fault in ['', '# only a comment', 'first 1000 10', 'first 1000 10 a\nfirst 1000 10 b',
                   'first 0 10 zero', 'first 1000 0 none', 'first 1000 90 wide']:

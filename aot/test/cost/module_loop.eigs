@@ -1,0 +1,13 @@
+# The loop of asks_named outside functions, where its variables are in the
+# environment. Nothing asks about them.
+x is 1.0
+steps is 0
+loop while steps < 3:
+    x is x * 0.9999
+    steps is steps + 1
+file_exists of "/call-cost/begin"
+loop while steps < 103:
+    x is x * 0.9999
+    steps is steps + 1
+file_exists of "/call-cost/end"
+print of [x, steps]

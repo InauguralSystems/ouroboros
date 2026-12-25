@@ -920,6 +920,14 @@ define cg_node(c, node) as:
             return null
         cg_node of [c, node[2]]
         cg_node of [c, node[3]]
+        # In a default whose own line isn't noted (cg_func), the VM notes the
+        # operator's if anything up to here stands on another one.
+        if c.due != 0:
+            local ends is node[5]
+            if (len of node) > 6:
+                ends is node[6]
+            if (node[4] != c.due) or (ends != c.due):
+                cg_stmt_line of [c, ["_line", node[4], null]]
         cg_emit of [c, cg_binop_code of op]
         return null
     if t == "unary":

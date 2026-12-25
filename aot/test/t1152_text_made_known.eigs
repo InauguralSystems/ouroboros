@@ -1,0 +1,61 @@
+# The names that literal `eval` text makes are known: a nested function finds
+# those of the function around it, and no others.
+define branch(t) as:
+    eval of "a is 100"
+    define g(k) as:
+        if k > 2:
+            local a is k
+        a is k * 2
+        return a
+    return [g of 1, a, g of 5, a]
+print of (branch of 0)
+define other(n) as:
+    eval of "x is 5"
+    return x
+define own(n) as:
+    define step(k) as:
+        x is k
+        x is x + 1
+        return [x, prev of x]
+    return step of n
+print of (other of 0)
+print of (own of 4)
+define own_beside(n) as:
+    eval of "y is 1"
+    define step(k) as:
+        x is k
+        x is x + 1
+        return [x, prev of x, when is x]
+    return [step of n, y]
+print of (own_beside of 4)
+define comprehension(t) as:
+    eval of "y is 1"
+    define step(k) as:
+        x is [x * 2 for x in range of k]
+        return [x, what is x]
+    return [step of 4, y]
+print of (comprehension of 0)
+# After a loop its variable is gone, and the text's is there again.
+define after_loop(t) as:
+    eval of "i is 7"
+    for i in range of 2:
+        n is i
+    return [i, n]
+print of (after_loop of 0)
+define after_inner_loop(t) as:
+    eval of "b is 115"
+    define inner(k) as:
+        for b in range of 1:
+            z is b
+        return [b, z]
+    return inner of 0
+print of (after_inner_loop of 0)
+# The nested function asks about it.
+define asks(n) as:
+    eval of "seen is 1"
+    define inner(n) as:
+        seen is n
+        seen is n + 1
+        return [seen, prev of seen, when is seen]
+    return [inner of n, seen]
+print of (asks of 4)

@@ -3009,8 +3009,9 @@ frees them.
 **A default is an assignment** on the line of its `define`: it is in the name's
 history, `when` counts it, and an error in it names that line (#448), also in
 functions that ask observer questions. Its value belongs to the call
-(`aot_default`); it used to leak (#443). A default that itself asks is refused
-(`param_defaults_observed`).
+(`aot_default`); it used to leak (#443). A default can ask about a parameter too.
+Nothing has observed one at that point, so the answer is fixed
+(`default_observed`, `t1158`).
 
 **A `define` is in the name's history too.** `prev of x` and `what is x at N`
 read one history per name for the whole program, and the VM adds a function to
@@ -3402,7 +3403,7 @@ order was fine.
   on one line has no line of its own when the caller gives the first one. Until
   its first call, jump or loop it belongs to the line of the call (`t1129`). One
   that goes on over several lines keeps the caller's line until a part on another
-  line begins (`_p_spans`, `t1146`).
+  line begins (`_p_spans`, `t1146`). A question to the observer is no call (`t1161`).
 - *A function has its name once its `define` has run* (#439, `defined_check`).
   A use before that raises "undefined variable", as in the VM, and so does a
   question like `report of f` (`t1125`). It counts when the use runs, not where it
@@ -3425,6 +3426,8 @@ order was fine.
   (`kernel_can_read`): the compact forms of a loop over buffers skipped the
   checks, so one that read a buffer or number before it had a value took 0, or
   stopped the program. Now it takes the ordinary path then, which raises (`t1084`).
+  The bound of the inner loop must be a literal or a C number, which can be read
+  before the outer loop runs at all (`t1150`).
 
 **Refused, each with a program in `aot/test/refuse/`:** a function that can run
 before the module's assignment and assigns the name, when it asks about the name
@@ -3440,7 +3443,7 @@ by name (`too_many_variables_asked`).
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
 `t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
 `t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107`, `t1115`,
-`t1123`–`t1126`, `t1129` and `t1146`;
+`t1123`–`t1126`, `t1129`, `t1146`, `t1150`, `t1158` and `t1161`;
 `leak/l20_for_left_early`,
 `leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
@@ -3499,8 +3502,13 @@ print of (prev of x)               VM 2   AOT 1
   it from then on, a closure made there keeps it, and no other call sees it
   (`aot_text_begin`, `text_env_of`). It used to end up in the program's or the
   imported module's environment. A nested function that assigns such a name finds
-  it too (`look_up` in `lift_nested_fn`, `t1144`, `t1145`), and an assignment in
-  text to a caught variable counts for `when is e` (`t1140`). Which functions can
+  it too (`look_up` in `lift_nested_fn`, `t1144`, `t1145`), also if it asks about
+  the name (`t1151`, `t1152`), and a function with a loop over the name finds it
+  after the loop (`loop_names_outside`, `t1153`). A name counts whether the text
+  assigns it, imports it or loads a file that does (`note_code_names`, `t1154`,
+  `t1155`). Finding it means a walk through environments, so a call remembers where
+  it was (`g_found_at`). An assignment in text to a caught variable counts for
+  `when is e` (`t1140`). Which functions can
   run text depends on what they call: also a parameter or a caught value, whatever
   its name, once the program has `eval` as a value (`calls_value`, `t1139`). Most
   of their calls don't run any, so the environment is made when something needs it
@@ -3509,17 +3517,21 @@ print of (prev of x)               VM 2   AOT 1
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
 only exists in a call that comes before the module's assignment
-(`early_function_eval_text`); `eval` in a comprehension (`listcomp_eval`); a
-nested function that assigns a name which text around it makes and asks about its
-past (`nested_text_name_asked`). A file
+(`early_function_eval_text`); `eval` in a comprehension (`listcomp_eval`). A file
 loaded in a function or block that gives one of the program's functions a new
 value, if the program uses that function afterwards, stops the program when it
 comes to the load (`rtrefuse/load_replaces_function`); one that never runs does
 no harm (`t1101`).
 
+- *A file's code counts as a call*, as in the VM: with one nested in the other,
+  loaded or imported, 4096 calls are used up earlier. Compiled code didn't count
+  it, and then crashed at the limit in a function that runs text (`aot_file_enter`,
+  `t1156`, `t1157`).
+
 **Still different.** Text put together at run time can't see the function's own
 variables. The other way round, a function that assigns a name only in one of its
-branches doesn't find what text made of it. In a loop whose body has a scope of
+branches doesn't find what text made of it, and a nested function doesn't find
+what a file made that such text loads. In a loop whose body has a scope of
 its own in the VM, `define` and `local` in text belong to one pass; in compiled
 code they belong to the whole call. When such text gives the name of a compiled
 function another value, calls of that name still run the compiled function (all
@@ -3528,7 +3540,7 @@ function another value, calls of that name still run the compiled function (all
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
 `t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
-`t1144` and `t1145`. Up to `t1101`, the compiler before this fix gives wrong
+`t1144`, `t1145` and `t1151`–`t1157`. Up to `t1101`, the compiler before this fix gives wrong
 answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`, stops with an
 error in `t1029`, passes `t1101` and refuses the others.
 
@@ -3540,16 +3552,20 @@ last: the `match`, or whatever the subject had called. `src/frontend.eigs` now
 keeps the line in the case (`[pattern, body, line]`).
 
 **Expressions over several lines** (part of #481). The VM notes the line of every
-part that starts on another one. The tree has lines only for operators: their own,
-the one where the next part begins, and for `and` and `or` the one that stays when
-the left side decides (`_p_operator`, `_p_followed`). Compiled code goes back to
-these lines after an operand (`AOT_BINARY_LINE`, `restore_line`), also for
-operators on C numbers. Open: a part without an operator (an index, a field, an
-argument, a list element) on a line of its own has none, and the self-hosted
-compiler only knows the operator's.
+part that starts on another one, and the statement's again before it stores the
+value. The tree has lines only for operators: their own, the one where the next
+part begins, and for `and` and `or` the one that stays when the left side decides
+and the one where the right side begins (`_p_operator`, `_p_followed`). For a
+comprehension it has those of the bracket, the expression and the filter. Compiled
+code goes back to these lines after an operand (`AOT_BINARY_LINE`, `restore_line`,
+`before_store`), also for operators on C numbers. Open: a part without an operator
+(an index, a field, an argument, a list element) on a line of its own has none.
+The self-hosted compiler files every error in such an expression under the line of
+the statement (F-OURO-53).
 
 **Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`; `t1122`,
-`t1136` and `t1137` for split expressions.
+`t1136`, `t1137`, `t1147`–`t1149` and `t1162` for split expressions. Each place in
+the compiler that goes back to a line was switched off once, and a test failed.
 
 ## F-OURO-53 — loops, history and observer questions in the self-hosted compiler — FIXED
 
@@ -3627,8 +3643,8 @@ them, and most are older than the change that added the first tests here.
   decided when it is loaded, and an imported module always gets the instruction
   (`t1141`–`t1143`).
 - *A default's line* is the one described in F-OURO-50, with its exception
-  (`test/programs/default_lambda_lines`, `default_two_lines`); an error in a lambda
-  names the lambda's line.
+  (`test/programs/default_lambda_lines`, `default_two_lines`,
+  `default_operator_two_lines`); an error in a lambda names the lambda's line.
 - *A loop over a parameter that the function asks about* gives the assignments in
   its body to the parameter by name when the body has an environment of its own
   (`loop_over_parameter_asked`).
@@ -3651,7 +3667,10 @@ them, and most are older than the change that added the first tests here.
 **Not the same yet:**
 
 - The line of an error in an expression over several lines is the statement's (the
-  VM has the operator's).
+  VM has the operator's). Of two defaults on one line, when the caller gives the
+  first, the second one's errors belong to the line of the call until an operator
+  stands on another line. In the VM an index or a field on another line ends that
+  too; the AOT compiler doesn't know their lines either (#481).
 - The program runs inside a call of `vm_run_bytecode`, below the compiler's own
   variables. So the file of an error is `<native>`, its frames include the
   compiler's, an undefined name that the compiler defines (`cg_...`) isn't
@@ -3673,7 +3692,8 @@ them, and most are older than the change that added the first tests here.
 `parameter_questions`, `observer_questions`, `closure_questions`, `node_names`,
 `questions_in_try`, `questions_in_try_locals`, `counts_in_closures`,
 `default_counts`, `default_question_lines`, `default_lambda_lines`,
-`default_two_lines`, `loop_over_parameter_asked`, `state_at_parameters`,
+`default_two_lines`, `default_operator_two_lines`, `loop_over_parameter_asked`,
+`state_at_parameters`,
 `dispatch_fixed` and `parser_limits`; the gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
 for a jump" and "refused by name" in `test/run.sh`.
 

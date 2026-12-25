@@ -1,0 +1,36 @@
+# `eval` text outside functions makes variables of the module, from when it has
+# run on.
+define f(n) as:
+    define step(k) as:
+        x is k
+        x is x + 1
+        return [x, prev of x]
+    return step of n
+print of (f of 4)
+eval of "x is 5"
+print of [f of 6, x]
+eval of "i is 7"
+define after_loop(t) as:
+    for i in range of 2:
+        n is i
+    return [i, n]
+print of (after_loop of 0)
+eval of "b is 115"
+define around(t) as:
+    define inner(k) as:
+        for b in range of 1:
+            z is b
+        return [b, z]
+    return inner of 0
+print of (around of 0)
+try:
+    throw of 1
+catch e:
+    eval of "local held is 5"
+define beside(t) as:
+    define step(k) as:
+        held is k * 0.5
+        held is held + 1
+        return [held, prev of held]
+    return step of 4
+print of (beside of 0)

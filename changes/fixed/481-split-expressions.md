@@ -1,1 +1,2 @@
-- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or`, `-` or a comparison (part of #481).
+- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or`, `-` or a comparison, and in the filter of a comprehension (part of #481).
+- A store at the end of such an expression belongs to the line of its statement in compiled programs, as in the interpreter: for `xs[9] is …` with a value over several lines, the error named the last of them.

@@ -1,0 +1,28 @@
+# `dispatch` by name, in a program whose text could bind it anew: the function that
+# it runs goes on with the caller's count of quiet passes, as in t1000 and t1038.
+define h(v) as:
+    local k is 0
+    local x is v
+    loop while k < 90 and not (converged and k > 400):
+        k is k + 1
+        x is x * 1
+    return k
+define outer(n) as:
+    local i is 0
+    local y is 1
+    loop while i < 50 and not (stable and i > 400):
+        i is i + 1
+        y is 1
+    return dispatch of [[h], 0, 5]
+define change(text) as:
+    return eval of text
+print of (outer of 1)
+change of "dispatch is (x) => \"mine\""
+print of (outer of 1)
+i is 0
+y is 1
+loop while i < 50 and not (stable and i > 400):
+    i is i + 1
+    y is 1
+print of (dispatch of [[h], 0, 5])
+print of (h of 5)

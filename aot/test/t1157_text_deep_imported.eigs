@@ -1,0 +1,7 @@
+# As t1156, for an imported module.
+import _text_deep
+print of _text_deep.in_file
+print of (_text_deep.reach of 0)
+define inside(n) as:
+    return _text_deep.reach of n
+print of (inside of 0)

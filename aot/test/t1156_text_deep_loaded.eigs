@@ -1,0 +1,8 @@
+# The code of a loaded file counts as a call for the limit. A function that can
+# run `eval` text reaches it like any other: an error, not a crash.
+load_file of "_text_deep.eigs"
+print of in_file
+print of (reach of 0)
+define inside(n) as:
+    return reach of n
+print of (inside of 0)

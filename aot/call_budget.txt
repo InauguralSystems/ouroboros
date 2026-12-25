@@ -10,9 +10,11 @@
 # and -march=native stay within 7% of the numbers below.
 #
 # The first four programs before #422 was fixed (d9a8a8d): 240458, 150116, 507562,
-# 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335. The last two: 123741
-# and 68703 before #507, 88047 and 157444 on the VM. They allocate, so the C library
-# counts too.
+# 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335. text_call and
+# text_dispatch: 123741 and 68703 before #507, 88047 and 157444 on the VM. text_nested
+# didn't compile before; 435430 on the VM. asks_named, asks_last and module_loop:
+# 283894, 388630 and 73746 at d9a8a8d, 127118, 157591 and 102340 on the VM. These six
+# allocate, so the C library counts too.
 #
 # name       count  tol%  basis
 fib_int      17500  12    177 calls at 97, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping (frame, depth, line).
@@ -21,3 +23,7 @@ buffer_scan  17500  12    200 elements at 85: an index check, a load, `-`, two o
 range_sum     6950  12    200 passes at 30: the loop counts in C and doesn't build the list; `%` checks its divisor.
 text_call   147000  20    20 calls at 7350 of a function that could run text, each with a call of its parameter. The environment for what text makes costs nothing until something needs it (#507); with one for every call it was 230000. What is left keeps the parameters and results by name and observes them, because the text could ask about them (#510).
 text_dispatch 34500 20    20 calls at 1725 of `dispatch of [table, key, x]` where the name can have a new value: it is looked up, but the three are not put in a list; that took 57900.
+text_nested 298000  20    200 passes at 1490 of a loop in a nested function whose variables `eval` text around it could have made. They stay in environments, boxed. Each call looks for them once, at its first assignment; looking at every use took 827000.
+asks_named  123000  20    100 passes at 1140 with `x is x * 0.9999` and `steps is steps + 1`, in a function that asks `converged of x`. `x` is in the environment and observed; `steps` is a C number. Without a question a pass takes 47.
+asks_last   263000  20    The same loop with a bare `converged`: both variables are observed, at 2490 a pass. Each store looks its variable up by name (#510); on the VM a pass takes 1420.
+module_loop  40000  20    The same loop outside functions at 380 a pass: its variables are in the environment, boxed.

@@ -1,0 +1,31 @@
+# The second default on a line goes on over the next line and an operator in it
+# raises, while the caller gave the first one: the line that the VM notes for the
+# operator is there, although the default's own isn't (EigenScript#3322).
+define plus(p, a is 1, b is p + (p +
+        "x")) as:
+    return b
+define divided(p, a is 1, b is [p // (p -
+        p)]) as:
+    return b
+define asks(trajectory, a is 1, b is (report of
+        trajectory)) as:
+    return [what is b at 10, what is b at 11, b]
+define asks_field(observe, a is 1, b is (observe of
+        observe)[0]) as:
+    return [what is b at 13, what is b at 14, b]
+define run(f, args, name) as:
+    try:
+        if (len of args) == 1:
+            print of [name, f of args[0]]
+        else:
+            print of [name, f of [args[0], args[1]]]
+    catch e:
+        print of [name, e.line, e.message]
+run of [asks, [5, 7], "asks"]
+run of [asks_field, [5, 7], "asks_field"]
+run of [plus, [1, 2], "plus"]
+run of [plus, ([1]), "plus"]
+run of [divided, [1, 2], "divided"]
+run of [divided, ([1]), "divided"]
+run of [asks, ([5]), "asks"]
+run of [asks_field, ([5]), "asks_field"]

@@ -1,0 +1,1 @@
+- The code of a loaded or imported file counts as a call in compiled programs, as in the interpreter: recursion that starts there ends with "call stack overflow" at the same depth.

@@ -1,0 +1,18 @@
+# A nested function counts in a loop, in a program where unknown `eval` text runs:
+# the text around it could have made `total` and `i`. Each call looks for them
+# once, when it first assigns them (#507).
+define outer(n, run, text) as:
+    run of text
+    define step(k) as:
+        total is 0
+        i is 0
+        loop while i < k:
+            total is total + i
+            i is i + 1
+        return total
+    return step of n
+total is outer of [10, eval, "1"]
+file_exists of "/call-cost/begin"
+total is outer of [200, eval, "2"]
+file_exists of "/call-cost/end"
+print of total

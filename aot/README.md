@@ -422,15 +422,14 @@ lever, cleanly isolated by the audit). Measured n=5: verbatim checksum
 EigenScript tracks selected bindings in per-slot windows. Bare predicates (`converged`, `stable`,
 `improving`, `oscillating`, `diverging`, `equilibrium`, `chaotic`) read the last-observed
 variable's slot. This is fundamentally at odds with the AOT's unboxing: a `double`
-in a register has no slot, so it can't be observed. The resolution: when a
-program uses observer predicates, numeric variables are **kept in the env**
-(boxed) and their assignments run through the runtime observer — `aot_observe_num`
+in a register has no slot, so it can't be observed. The resolution: a numeric
+variable that a question can reach is **kept in the env** (boxed), and its
+assignments run through the runtime observer — `aot_observe_num`
 mirrors the VM's `OBSERVE_NAME_POST` (store → resolve slot → `observer_slot_update`
 → set the global last-observer), and `aot_predicate` mirrors `CASE(PREDICATE)`
 (read the last-observer's slot → `observer_slot_<kind>`). Both call the *same*
-runtime functions the VM uses, so the VM stays the byte-exact oracle. Unboxing and
-int-typing switch off for observed programs — observation needs the slot, and an
-observer program is about the observer, not raw arithmetic speed.
+runtime functions the VM uses, so the VM stays the byte-exact oracle. The other
+variables of such a program stay C numbers.
 
 **What a question costs.** `converged of x` observes `x` alone. A bare `converged`
 asks about whichever variable was assigned last, so every assignment of the
@@ -443,14 +442,15 @@ which the VM doesn't do (#510). Instructions for one pass of a loop with
 
 | | compiled | VM (v0.49.0) |
 |---|---|---|
-| in a function, no question | 50 | 869 |
-| in a function, `converged of x` after the loop | 1,197 | 1,111 |
-| in a function, bare `converged` after the loop | 2,596 | 1,376 |
-| top level, no question | 420 | 966 |
-| top level, bare `converged` after the loop | 2,657 | 1,580 |
+| in a function, no question | 47 | 910 |
+| in a function, `converged of x` after the loop | 1,140 | 1,153 |
+| in a function, bare `converged` after the loop | 2,486 | 1,418 |
+| top level, no question | 380 | 1,007 |
+| top level, bare `converged` after the loop | 2,556 | 1,622 |
 
 So ask about a named variable where you can, and keep a hot loop in a function
-that nothing asks about.
+that nothing asks about. `call_budget.txt` has rows for three of the loops
+(`test/cost/asks_named.eigs`, `asks_last.eigs`, `module_loop.eigs`).
 
 `t27_observer` (a diverging trajectory) and `t28_observer_conv` (converging) match
 the VM byte-for-byte. This is **slice 1** — the bare predicates over observed

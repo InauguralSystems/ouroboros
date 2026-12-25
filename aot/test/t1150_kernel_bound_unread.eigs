@@ -1,0 +1,90 @@
+# Loops that compiled code can turn into vector kernels. A bound that isn't a
+# plain C number may raise, so it's read when the VM reads it: not at all if the
+# loop around makes no pass, else in the pass, after what the pass did before.
+out is buffer of 4
+b is buffer of 4
+if b[0] == 1:
+    unbound is 2
+define divided(v, n, z) as:
+    x is 0
+    loop while x < n:
+        acc is 0.0
+        d is 0
+        loop while d < 6 // z:
+            acc is acc + v[d] * v[d + x]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return x
+define module_name(v, n) as:
+    x is 0
+    loop while x < n:
+        acc is 0.0
+        d is 0
+        loop while d < unbound:
+            acc is acc + v[d] * v[d + x]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return x
+define state(v, n, z) as:
+    local acc is 5.5
+    local d is 7
+    x is 0
+    try:
+        loop while x < n:
+            acc is 0.0
+            d is 0
+            loop while d < 6 // z:
+                acc is acc + v[d] * v[d + x]
+                d is d + 1
+            out[x] is acc
+            x is x + 1
+    catch e:
+        return [e.line, e.message, x, acc, d]
+    return x
+define matrix(v, n, z) as:
+    r is 0
+    loop while r < n:
+        c is 0
+        loop while c < unbound:
+            acc is 0.0
+            k is 0
+            loop while k < 6 // z:
+                acc is acc + v[r * 2 + k] * b[k * 2 + c]
+                k is k + 1
+            out[r * 2 + c] is acc
+            c is c + 1
+        r is r + 1
+    return r
+define rows(v, n) as:
+    r is 0
+    loop while r < n:
+        c is 0
+        loop while c < unbound:
+            out[r * unbound + c] is v[r * unbound + c] * 1.5
+            c is c + 1
+        r is r + 1
+    return r
+print of (divided of [b, 0, 0])
+print of (module_name of [b, 0])
+print of (state of [b, 2, 0])
+print of (state of [b, 2, 3])
+print of (matrix of [b, 0, 0])
+print of (rows of [b, 0])
+try:
+    divided of [b, 2, 0]
+catch e:
+    print of [e.line, e.message]
+try:
+    module_name of [b, 2]
+catch e:
+    print of [e.line, e.message]
+try:
+    matrix of [b, 1, 0]
+catch e:
+    print of [e.line, e.message]
+try:
+    rows of [b, 1]
+catch e:
+    print of [e.line, e.message]

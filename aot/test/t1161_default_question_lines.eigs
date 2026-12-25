@@ -1,0 +1,37 @@
+# Two defaults on a line, the first one given: the second is filed under the line
+# of the call (EigenScript#3322), unless it makes the VM forget which line it
+# noted last. A call does, a question to the observer doesn't.
+m is 1
+m is 2
+define one(x) as:
+    return x
+define f1(p, a1 is 1, b1 is (report of m)) as:
+    return [what is b1 at 8, b1]
+define f2(p, a2 is 1, b2 is (report of p)) as:
+    return [what is b2 at 10, b2]
+define f3(p, a3 is 1, b3 is (converged of m)) as:
+    return [what is b3 at 12, b3]
+define f4(p, a4 is 1, b4 is (observe of m)[0]) as:
+    return [what is b4 at 14, b4]
+define f5(p, a5 is 1, b5 is (one of m)) as:
+    return [what is b5 at 16, b5]
+define f6(p, a6 is 1, b6 is [report of m, one of m, report of m]) as:
+    return [what is b6 at 18, b6]
+define f7(p, a7 is 1, b7 is (trajectory of m).values) as:
+    return [what is b7 at 20, b7]
+define f8(p, a8 is 1, b8 is (report_value of m)) as:
+    return [what is b8 at 22, b8]
+define f9(p, a9 is 1, b9 is (what is m)) as:
+    return [what is b9 at 24, b9]
+define g1(p, c1 is 1, d1 is converged) as:
+    return [what is d1 at 26, d1]
+define g2(trajectory, c2 is 1, d2 is (report of
+        trajectory)) as:
+    return [what is d2 at 28, what is d2 at 29, d2]
+define g3(observe, c3 is 1, d3 is (observe of
+        observe)[0]) as:
+    return [what is d3 at 31, what is d3 at 32, d3]
+for f in [f1, f2, f3, f4, f5, f6, f7, f8, f9, g1, g2, g3]:
+    print of (f of [5, 7])
+for f in [f1, f2, f3, f4, f5, f6, f7, f8, f9, g1, g2, g3]:
+    print of (f of 5)

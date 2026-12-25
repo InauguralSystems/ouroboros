@@ -1,0 +1,89 @@
+# The line that an operand leaves behind (#481). After `-` or `~` over an operator
+# the right side of the next one stands on a line of its own; where the left side
+# of an `and` or `or` decides, the line of its last part stays.
+define box_neg(a, b, s) as:
+    return (-(a + b) +
+        s.k)
+define box_not(a, b, s) as:
+    return (~(a + b) +
+        s.k)
+define int_neg(a, b, s) as:
+    local i is 1
+    local j is 2
+    return (-(i + j) +
+        s.k)
+define int_not(a, b, s) as:
+    local i is 1
+    local j is 2
+    return (~(i + j) +
+        s.k)
+define float_neg(a, b, s) as:
+    local i is 1
+    local f is 1.5
+    return (-(i + f) +
+        s.k)
+define neg_compare(a, b, s) as:
+    if (-(a + b) <
+        s[9]):
+        return 1
+    return 2
+define neg_index(a, b, s) as:
+    return [1, 2, 3, 4][-(a + b) +
+        s.k]
+define neg_of(a, b, s) as:
+    return (-(a + b)) of (
+        s.k)
+define and_first(z, one, s) as:
+    return [
+        z
+        and one, -s]
+define or_first(z, one, s) as:
+    return [
+        one
+        or z, -s]
+define and_element(z, one, s) as:
+    return [
+        z[0]
+        and one, -s]
+define or_call(z, one, s) as:
+    return [
+        len of s
+        or one, -s]
+define and_plus(z, one, s) as:
+    return ((
+        z
+        and one) + s)
+define and_neg(z, one, s) as:
+    return -(
+        z
+        and one)
+define and_right(z, one, s) as:
+    return [
+        one
+        and z, -s]
+define run(f, name) as:
+    try:
+        f of [1, 2, "s"]
+        print of f"{name} none"
+    catch e:
+        print of f"{name} {e.line} {e.message}"
+define decide(f, name, z) as:
+    try:
+        print of f"{name} {f of [z, 1, "s"]}"
+    catch e:
+        print of f"{name} {e.line} {e.message}"
+run of [box_neg, "box_neg"]
+run of [box_not, "box_not"]
+run of [int_neg, "int_neg"]
+run of [int_not, "int_not"]
+run of [float_neg, "float_neg"]
+run of [neg_compare, "neg_compare"]
+run of [neg_index, "neg_index"]
+decide of [and_first, "and_first", 0]
+decide of [or_first, "or_first", 0]
+decide of [and_element, "and_element", [0]]
+decide of [or_call, "or_call", 0]
+decide of [and_plus, "and_plus", 0]
+decide of [and_neg, "and_neg", null]
+decide of [and_neg, "and_neg", ""]
+decide of [and_right, "and_right", 0]

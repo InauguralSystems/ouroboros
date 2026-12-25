@@ -949,6 +949,35 @@ define lv(name) as:
 # variable of that name may not exist yet: then the module's is meant. The
 # aot_*_sh helpers ask the call's environment first, as the VM does.
 g_boxshadow is {}
+# Once the function has assigned such a variable, it stays where it is, unless
+# the function runs `eval` text itself. So a call looks for it once and keeps
+# the environment in this C variable, which is NULL before that.
+g_found_at is {}
+define looked_up_in(name) as:
+    local key is "\"" + (module_key of name) + "\""
+    local search is "aot_home_sh(__eigs_l, " + (outer_env_of of name) + ", " + key + ")"
+    if g_found_at[name] == null:
+        return search
+    return "AOT_FOUND(" + g_found_at[name] + ", " + search + ")"
+# Read it with "aot_get" (counted) or "aot_getb" (borrowed).
+define looked_up_read(reader, name) as:
+    local key is "\"" + (module_key of name) + "\""
+    local search is reader + "_sh(__eigs_l, " + (outer_env_of of name) + ", " + key + ")"
+    local found is g_found_at[name]
+    if found == null:
+        return search
+    local hc is ic_cache of 0
+    return "({ " + hc[0] + found + " ? " + reader + "_at(" + found + ", __eigs_l, " + key + ", " + hc[1] + ") : " + search + "; })"
+# Store the C value `x` in it. `own`: a `local` makes it the function's.
+define looked_up_store(name, x, own) as:
+    local hc is ic_cache of 0
+    local key is ", \"" + (module_key of name) + "\", "
+    if own == 1:
+        local declared is hc[0] + "aot_set_ic(__eigs_l" + key + hc[1] + ", " + x + "); "
+        if g_found_at[name] != null:
+            declared is declared + g_found_at[name] + " = __eigs_l; "
+        return declared
+    return hc[0] + "aot_set_ic(" + (looked_up_in of name) + key + hc[1] + ", " + x + "); "
 # A function that writes a conditionally bound module name resolves the
 # destination at runtime. Its fresh frame owns the binding if neither
 # scope holds it. An existing frame binding wins on subsequent accesses.
@@ -1009,7 +1038,10 @@ define envc(name) as:
     local outside is outer_env_of of name
     local key is module_key of name
     if g_boxshadow[name] == 1:
-        return "(aot_env_bound(__eigs_l, \"" + key + "\") ? __eigs_l : " + outside + ")"
+        local search is "(aot_env_bound(__eigs_l, \"" + key + "\") ? __eigs_l : " + outside + ")"
+        if g_found_at[name] == null:
+            return search
+        return "(" + g_found_at[name] + " ? " + g_found_at[name] + " : " + search + ")"
     if g_cond_env[name] == 1:
         return "(aot_env_bound(__eigs_l, \"" + key + "\") || !aot_env_bound(" + outside + ", \"" + key + "\") ? __eigs_l : " + outside + ")"
     if g_envloc[name] == 1 or (g_genp[name] == 1 and (obs_name of name) == 1) or g_cur_observed_params[name] == 1:
@@ -1040,11 +1072,11 @@ define env_read_storage(name) as:
         local mk is module_key of name
         local me is outer_env_of of name
         if g_boxshadow[name] == 1:
-            return "aot_get_sh(__eigs_l, " + me + ", \"" + mk + "\")"
+            return looked_up_read of ["aot_get", name]
         local mc is ic_cache of 0
         return "({ " + mc[0] + "aot_get_named_ic(" + me + ", \"" + mk + "\", " + mc[1] + "); })"
     if g_boxshadow[name] == 1:
-        return "aot_get_sh(__eigs_l, " + (outer_env_of of name) + ", \"" + name + "\")"
+        return looked_up_read of ["aot_get", name]
     if (g_lowerloc == 1) and (g_envloc[name] == 1):
         return "aot_lv_get(&" + (lv of name) + ")"
     local hp is ic_cache of 0
@@ -1090,10 +1122,12 @@ define env_write_num(name, dexpr) as:
         return "aot_lv_set_num(&" + g_cur_for_slot[name] + ", " + dexpr + ");"
     if (g_lowerloc == 1) and (g_envloc[name] == 1) and (g_boxshadow[name] != 1):
         return "aot_lv_set_num(&" + (lv of name) + ", " + dexpr + ");"
-    if g_boxshadow[name] == 1:
-        local hs is ic_hash_only of 0
-        return "{ " + hs[0] + "aot_set_num_sh(__eigs_l, " + (outer_env_of of name) + ", \"" + name + "\", " + hs[1] + ", " + dexpr + "); }"
     local hp is ic_cache of 0
+    if g_boxshadow[name] == 1:
+        local gone is ""
+        if (keeps_last of [name, ["num", 0]]) == 0:
+            gone is "aot_last_gone(); "
+        return "{ " + hp[0] + "double _od = " + dexpr + "; " + gone + "aot_set_num_ic(" + (looked_up_in of name) + ", \"" + name + "\", " + hp[1] + ", _od); }"
     return "{ " + hp[0] + "aot_set_num_ic(" + (env_at of name) + ", " + hp[1] + ", " + dexpr + "); }"
 
 # Observed `catch` and loop variables that have an environment of their own: the
@@ -1184,7 +1218,7 @@ define note_dispatch(st) as:
     if G_DISPATCH_BOUND[0] == 1:
         return 0
     local names is {}
-    note_file_names of [st, names]
+    note_code_names of [st, names]
     local code is interpreted_code of st
     if (names["dispatch"] == 1) or (code.other == 1) or ((binds_name of [(trees_of of code), "dispatch"]) == 1):
         G_DISPATCH_BOUND[0] is 1
@@ -1261,11 +1295,11 @@ define env_readb_storage(name) as:
         local mk is module_key of name
         local me is outer_env_of of name
         if g_boxshadow[name] == 1:
-            return "aot_getb_sh(__eigs_l, " + me + ", \"" + mk + "\")"
+            return looked_up_read of ["aot_getb", name]
         local mc is ic_cache of 0
         return "({ " + mc[0] + "aot_getb_named_ic(" + me + ", \"" + mk + "\", " + mc[1] + "); })"
     if g_boxshadow[name] == 1:
-        return "aot_getb_sh(__eigs_l, " + (outer_env_of of name) + ", \"" + name + "\")"
+        return looked_up_read of ["aot_getb", name]
     if (g_lowerloc == 1) and (g_envloc[name] == 1):
         return "aot_lv_getb(&" + (lv of name) + ")"
     local hp is ic_cache of 0
@@ -2603,16 +2637,30 @@ INT_OPS is {"+": "aot_i64_add(_a, _b)", "-": "aot_i64_sub(_a, _b)", "*": "aot_i6
 FLOAT_OPS is {"+": "num_guard(_a + _b)", "-": "num_guard(_a - _b)", "*": "aot_mul_uf(_a, _b)", "/": "aot_ddiv_uf(_a, _b)", "//": "aot_f64_div(_a, _b)", "%": "aot_dmod(_a, _b)"}
 
 # `use` works on the operands _a and _b of the operator `n`. The left one is
-# evaluated first, as on the VM: either may raise. An operator on another line
-# than its statement is filed there (as in emit_val).
+# evaluated first, as on the VM: either may raise.
 define native_operator(n, left, ltype, right, rtype, use) as:
-    local line is ""
-    if ((len of n) >= 6) and ((n[4] != n[5]) or (n[5] != g_emit_stmt_line[0])):
-        local rhs is unwrap of n[3]
-        if (rhs[0] != "binop") and (rhs[0] != "call"):
-            line is "aot_set_location(aot_current_file, " + (str of n[5]) + "); __aot_ln = " + (str of n[5]) + "; "
-        use is "AOT_BINARY_LINE(" + (str of n[4]) + ", " + (str of n[5]) + ", " + use + ")"
-    return "({ " + ltype + " _a = " + left + "; " + rtype + " _b = " + right + "; " + line + use + "; })"
+    return "({ " + ltype + " _a = " + left + "; " + rtype + " _b = " + right + "; " + (on_operator_line of [n, use]) + "; })"
+# A comparison of two C numbers can't raise: only the line after it counts.
+define native_comparison(n, left, ltype, right, rtype, use) as:
+    use is "({ " + ltype + " _a = " + left + "; " + rtype + " _b = " + right + "; " + use + "; })"
+    if (len of n) < 6:
+        return use
+    return restore_line of [n[5], use]
+
+# The C code of the operator `n`, whose operands have been evaluated. An
+# operator that isn't on the statement's line, or has a right side on another
+# one, is filed under its own (AOT_BINARY_LINE).
+define on_operator_line(n, use) as:
+    if (len of n) < 6:
+        return use
+    if (n[4] == 0) or ((n[4] == n[5]) and (n[5] == g_emit_stmt_line[0])):
+        return use
+    local after is str of n[5]
+    use is "AOT_BINARY_LINE(" + (str of n[4]) + ", " + after + ", " + use + ")"
+    local rhs is unwrap of n[3]
+    if (rhs[0] == "binop") or (rhs[0] == "call"):
+        return use
+    return "aot_set_location(aot_current_file, " + after + "); __aot_ln = " + after + "; " + use
 
 # Where the parts of an expression stand on several lines, the parser notes in
 # an operator which line is in force after it (src/frontend.eigs, _p_operator
@@ -2625,19 +2673,43 @@ define after_unary(n, use) as:
     if (len of n) > 3:
         return restore_line of [n[3], use]
     return use
-# The right side `use` of the `and` or `or` in `n`, which begins on a line of
-# its own.
-define on_own_line(n, use) as:
-    local line is n[7]
-    if (line == 0) or (line == g_emit_stmt_line[0]):
-        return use
-    local first is unwrap of n[3]
-    loop while (first[0] == "binop") or (first[0] == "unary"):
-        first is unwrap of first[2]
-    if (can_raise of first) == 0:       # an operator notes its line itself
-        return use
+define noted_at(line, use) as:
     line is str of line
     return "({ aot_set_location(aot_current_file, " + line + "); __aot_ln = " + line + "; " + use + "; })"
+# The C code `use` of `part`: the right side of an `and` or `or`, or a filter,
+# that begins on a line of its own.
+define on_own_line(line, part, use) as:
+    if (line == 0) or (line == g_emit_stmt_line[0]) or ((raises_unnoted of part) != 1):
+        return use
+    return noted_at of [line, use]
+# What comes first in this part? 1: something that can raise. 2: an operator,
+# which notes its line itself. 0: neither.
+define raises_unnoted(part) as:
+    local n is unwrap of part
+    if n[0] == "unary":
+        local first is raises_unnoted of n[2]
+        if (first == 0) and (n[1] != "not"):
+            return 1
+        return first
+    if n[0] != "binop":
+        return can_raise of n
+    local first is raises_unnoted of n[2]
+    if (first == 0) and (n[1] != "and") and (n[1] != "or"):
+        first is raises_unnoted of n[3]
+        if (first == 0) and (n[4] != 0):
+            return 2
+    return first
+
+# Can this C code leave another line in force than the statement's? A store is
+# filed under the statement's line, wherever its operands stand (restamp_line in
+# compiler.c). `last` is the operand that is evaluated last, `codes` all of them.
+define moves_line(code) as:
+    return (contains of [code, "__aot_ln = "]) or (contains of [code, "AOT_BINARY_LINE("]) or (contains of [code, "AOT_RESTORE_LINE("])
+define before_store(ctype, last, codes) as:
+    for code in codes:
+        if moves_line of code:
+            return "({ " + ctype + " _slv = " + last + "; " + (assignment_restamp of null) + "_slv; })"
+    return last
 
 # A direct call of a compiled function that returns a `ctype`, or "".
 define native_call(n, ctype, nm, bt) as:
@@ -2755,7 +2827,9 @@ define buffer_store(node, ind, nm, bt) as:
             before is "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; "
             after is " val_decref(_sat);"
     local at is buffer_index of [node[2], nm, bt]
-    return ind + "{ " + before + at[0] + " _sai = " + at[1] + "; double _sav = " + (as_double of [node[3], kind, nm, bt]) + "; aot_buf_set" + at[2] + target + ", _sai, _sav" + at[3] + ";" + after + " }\n"
+    local stored is as_double of [node[3], kind, nm, bt]
+    stored is before_store of ["double", stored, [before, at[1], stored]]
+    return ind + "{ " + before + at[0] + " _sai = " + at[1] + "; double _sav = " + stored + "; aot_buf_set" + at[2] + target + ", _sai, _sav" + at[3] + ";" + after + " }\n"
 
 # `node` gives an integer (or a float), says kind_in. If its last step has no
 # native form, the number is taken out of its box, which checks that again.
@@ -3611,7 +3685,7 @@ define emit_val(node, nm, bt) as:
             local plain is ""
             if (form == "what") and ((captured_source of ie[1]) != null):
                 plain is "aot_interrogate_named(__eigs_g, NULL, 0, " + (emit_val of [ie, nm, bt]) + ")"
-            local closed is closure_observed of [form, ie[1], plain]
+            local closed is (closure_observed of [form, ie[1], plain]) + (default_observed of [form, ie[1], nm, bt])
             if closed != "":
                 return closed
         # #868 `when <n>` qualifier (5th element since #99): generated main
@@ -3666,7 +3740,7 @@ define emit_val(node, nm, bt) as:
                     if (g_module_names[ie[1]] == 1) and (g_cur_active_for[ie[1]] != 1) and ((aot_is_builtin_name of ie[1]) == 1):
                         before is "1"
                     local counter is c_escape of ie[1]
-                    if g_env_counts[ie[1]] == 1:
+                    if (made_by_text of ie[1]) == 1:
                         counter is ""
                     return "aot_when_of(\"" + counter + "\", " + (env_at of ie[1]) + ", " + before + ", " + (emit_val of [node[2], nm, bt]) + ")"
                 if ik > 2:
@@ -3753,15 +3827,21 @@ define emit_val(node, nm, bt) as:
         return "({ " + ic[0] + "aot_dot_get_ic(" + (emit_val of [node[1], nm, bt]) + ", \"" + (c_escape of node[2]) + "\", " + ic[1] + "); })"
     if t == "listcomp":
         local source is emit_val of [node[3], nm, bt]
-        local state is "_aot_comp_" + (str of node[7])
+        local state is "_aot_comp_" + (str of node[9])
         g_cur_for_slot[node[2]] is state + ".item"
         local guard is ""
         if node[4] != null:
-            guard is "if (" + (emit_cond of [node[4], nm, bt]) + ") "
+            guard is emit_cond of [node[4], nm, bt]
+            if node[7] != node[5]:
+                guard is on_own_line of [node[7], node[4], guard]
+            guard is "if (" + guard + ") "
         local expr is emit_val of [node[1], nm, bt]
+        if (node[6] != node[5]) or (moves_line of guard):
+            if (can_raise of node[1]) == 1:
+                expr is noted_at of [node[6], expr]
         g_cur_for_slot[node[2]] is null
         local binder_name is "NULL"
-        local key is history_key of node[6]
+        local key is history_key of node[8]
         if (reads_past of key) == 1:
             binder_name is "AOT_KEY(\"" + key + "\")"
         local stamp is "aot_set_location(aot_current_file, __aot_ln = " + (str of node[5]) + "); "
@@ -3824,10 +3904,6 @@ define emit_val(node, nm, bt) as:
         throw of ("AOT: cannot emit value unary '" + uop + "'")
     if t == "binop":
         local bop is node[1]
-        local vbline is 0
-        if len of node > 5:
-            if (node[4] != node[5]) or (node[5] != g_emit_stmt_line[0]):
-                vbline is node[4]
         # `and`/`or` short-circuit and return the OPERAND value (1 and 2 -> 2,
         # 0 or 3 -> 3), not a boolean. is_truthy does NOT consume, so the kept
         # operand survives; the discarded one is decref'd. The right operand is
@@ -3835,7 +3911,7 @@ define emit_val(node, nm, bt) as:
         # matching the VM's short-circuit semantics.
         if (bop == "and") or (bop == "or"):
             local kept is restore_line of [node[6], "_x"]
-            local right is restore_line of [node[5], (on_own_line of [node, (emit_val of [node[3], nm, bt])])]
+            local right is restore_line of [node[5], (on_own_line of [node[7], node[3], (emit_val of [node[3], nm, bt])])]
             right is "({ val_decref(_x); " + right + "; })"
             local taken is right + " : " + kept
             if bop == "or":
@@ -3844,14 +3920,8 @@ define emit_val(node, nm, bt) as:
         local cn2 is emit_cmp_n of [node, nm, bt, 0]
         if cn2 != "":
             return cn2
-        local vop is (binfn of bop) + "(_sql, _sqr)"
-        local vpre is ""
-        if vbline != 0:
-            local _vbrhs is unwrap of node[3]
-            if (_vbrhs[0] != "binop") and (_vbrhs[0] != "call"):
-                vpre is "aot_set_location(aot_current_file, " + (str of node[5]) + "); __aot_ln = " + (str of node[5]) + "; "
-            vop is "AOT_BINARY_LINE(" + (str of vbline) + ", " + (str of node[5]) + ", " + vop + ")"
-        return ordered_operands of [(emit_val of [node[2], nm, bt]), "Value*", (emit_val of [node[3], nm, bt]), "Value*", 1, node[3], vpre + vop]
+        local vop is on_operator_line of [node, (binfn of bop) + "(_sql, _sqr)"]
+        return ordered_operands of [(emit_val of [node[2], nm, bt]), "Value*", (emit_val of [node[3], nm, bt]), "Value*", 1, node[3], vop]
     if t == "call":
         local callee is unwrap of node[1]
         if (len of node) == 4:          # see G_REDEFINED
@@ -3871,7 +3941,7 @@ define emit_val(node, nm, bt) as:
         if callee[0] == "predicate":
             local pa is unwrap of node[2]
             if pa[0] == "ident":
-                local closed is closure_observed of [_predicates[callee[1]], pa[1], ""]
+                local closed is (closure_observed of [_predicates[callee[1]], pa[1], ""]) + (default_observed of [_predicates[callee[1]], pa[1], nm, bt])
                 if closed != "":
                     return closed
                 local pfn is 0
@@ -3922,7 +3992,7 @@ define emit_val(node, nm, bt) as:
         if (callee[1] == "report") or (callee[1] == "report_value") or (callee[1] == "trajectory") or (callee[1] == "observe"):
             local ra is unwrap of node[2]
             if ra[0] == "ident":
-                local closed is closure_observed of [callee[1], ra[1], ""]
+                local closed is (closure_observed of [callee[1], ra[1], ""]) + (default_observed of [callee[1], ra[1], nm, bt])
                 if closed != "":
                     return closed
                 local rfn is "0"
@@ -4316,8 +4386,8 @@ define emit_cmp_n(node, nm, bt, want_bool) as:
                 else:
                     fn is CMPNB_L[n[1]]
     if rnum == 1:
-        return ordered_operands of [boxed, btype, num, "double", owns_box, n[3], fn + "(_sql, _sqr)"]
-    return ordered_operands of [num, "double", boxed, btype, 0, n[3], fn + "(_sqr, _sql)"]
+        return ordered_operands of [boxed, btype, num, "double", owns_box, n[3], (on_operator_line of [n, fn + "(_sql, _sqr)"])]
+    return ordered_operands of [num, "double", boxed, btype, 0, n[3], (on_operator_line of [n, fn + "(_sqr, _sql)"])]
 
 # Does this expression contain a CALL? A borrowed container is only safe while
 # nothing can replace the slot holding it, and a call is the only thing in an
@@ -4381,13 +4451,22 @@ define emit_cond_c(node, nm, bt) as:
         if ((n[1] == "and") or (n[1] == "or")) and ((needs_sequence of node) == 1):
             return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
         if n[1] == "and":
-            return "(" + (emit_cond_c of [n[2], nm, bt]) + " && " + (on_own_line of [n, (emit_cond_c of [n[3], nm, bt])]) + ")"
+            return "(" + (emit_side of [n[2], nm, bt]) + " && " + (on_own_line of [n[7], n[3], (emit_side of [n[3], nm, bt])]) + ")"
         if n[1] == "or":
-            return "(" + (emit_cond_c of [n[2], nm, bt]) + " || " + (on_own_line of [n, (emit_cond_c of [n[3], nm, bt])]) + ")"
+            return "(" + (emit_side of [n[2], nm, bt]) + " || " + (on_own_line of [n[7], n[3], (emit_side of [n[3], nm, bt])]) + ")"
     cn1 is emit_cmp_n of [node, nm, bt, 1]
     if cn1 != "":
         return cn1
     return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
+
+# One side of an `and` or `or` in a condition. What follows it notes its own line
+# (on_own_line) or is another statement, so a comparison needn't.
+define emit_side(node, nm, bt) as:
+    local n is unwrap of node
+    if (n[0] == "binop") and (CMP_OPS[n[1]] == 1) and ((len of n) >= 6):
+        n is n[0:6]
+        n[5] is g_emit_stmt_line[0]
+    return emit_cond_c of [n, nm, bt]
 
 # A nan is neither less, equal nor greater: only `!=` holds.
 ORDERED is {"<": " && _order != 2", "<=": " && _order != 2", ">": " && _order != 2", ">=": " && _order != 2", "==": "", "!=": ""}
@@ -4419,14 +4498,14 @@ define emit_bool_c(node, nm, bt) as:
         # the float is a nan.
         if (left == "int") and (right == "float"):
             local use is "({ int _order = eigs_cmp_int_float(_a, _b); _order " + n[1] + " 0" + ORDERED[n[1]] + "; })"
-            return native_operator of [n, as_int of [n[2], nm, bt], "int64_t", as_float of [n[3], nm, bt], "double", use]
+            return native_comparison of [n, as_int of [n[2], nm, bt], "int64_t", as_float of [n[3], nm, bt], "double", use]
         if (left == "float") and (right == "int"):
             local use is "({ int _order = eigs_cmp_int_float(_b, _a); 0 " + n[1] + " _order" + ORDERED[n[1]] + "; })"
-            return native_operator of [n, as_float of [n[2], nm, bt], "double", as_int of [n[3], nm, bt], "int64_t", use]
+            return native_comparison of [n, as_float of [n[2], nm, bt], "double", as_int of [n[3], nm, bt], "int64_t", use]
         local use is "_a " + n[1] + " _b"
         if left == "int":
-            return native_operator of [n, as_int of [n[2], nm, bt], "int64_t", as_int of [n[3], nm, bt], "int64_t", use]
-        return native_operator of [n, as_float of [n[2], nm, bt], "double", as_float of [n[3], nm, bt], "double", use]
+            return native_comparison of [n, as_int of [n[2], nm, bt], "int64_t", as_int of [n[3], nm, bt], "int64_t", use]
+        return native_comparison of [n, as_float of [n[2], nm, bt], "double", as_float of [n[3], nm, bt], "double", use]
     return ""
 
 define emit_cond(node, nm, bt) as:
@@ -4990,7 +5069,7 @@ define emit_slot_condition(node, nm, bt) as:
         if n[1] == "or":
             op is " || "
         # Only condition position: and/or in value position return operands.
-        return "(" + left_cond + op + (on_own_line of [n, right_cond]) + ")"
+        return "(" + left_cond + op + (on_own_line of [n[7], n[3], right_cond]) + ")"
     if (n[1] != "==") and (n[1] != "!="):
         return ""
     if (slot_scalar_rhs_safe of [n[3], nm, bt]) != 1:
@@ -5045,7 +5124,9 @@ define note_line_in(node, line) as:
         if (kind == "binop") and ((node[1] == "and") or (node[1] == "or")):
             LINE_LOST[0] is 1
         elif kind == "call":
-            LINE_LOST[0] is 1
+            # `report of x` and its like are instructions, not calls.
+            if ((unwrap of node[1])[0] != "predicate") and ((observer_question of node) == 0):
+                LINE_LOST[0] is 1
     if lost == 1:
         return ["_noted", line, noted]
     return noted
@@ -5128,7 +5209,7 @@ define trace_open(name, val) as:
 # that it can name, and `mod.name is x` an imported module's, so then the
 # environment does the counting.
 define counts(name) as:
-    if (G_TEXT_NAMES[name] == 1) or ((module_public of name) == 1):
+    if (G_TEXT_NAMES[name] == 1) or ((module_public of name) == 1) or ((made_by_text of name) == 1):
         return 0
     if g_history_count[(source_spelling of (module_fn_name of name))] == 1:
         return 1
@@ -5170,20 +5251,25 @@ define store_where_bound(node, ind, nm, bt) as:
     local watched is ((obs_name of name) == 1) or ((obs_mod_name of name) == 1)
     if not (past or counted or watched):
         return ""
-    local place is outer_env_of of name
     local key is "\"" + (module_key of name) + "\""
     local note is ""
     if counted:
         note is (assignment_restamp of null) + "aot_trace_home(_at != __eigs_l, " + (str of past) + ", \"" + name + "\", \"" + (history_key of name) + "\", _ov); "
     elif past == 1:
         note is (assignment_restamp of null) + "aot_trace_own_val(\"" + (history_key of name) + "\", _ov); "
-    local store is "env_set_local_owned(_at, " + key + ", _ov);"
+    local hc is ic_cache of 0
+    local store is "aot_set_ic(_at, " + key + ", " + hc[1] + ", _ov);"
     if watched:
         local entry is "NULL"
         if past == 1:
             entry is "\"" + (history_key of name) + "\""
-        store is "aot_observe_val(_at, " + key + ", _ov, " + entry + ");"
-    return ind + "{ Value* _ov = " + (emit_val of [node[2], nm, bt]) + "; Env* _at = aot_home_sh(__eigs_l, " + place + ", " + key + "); " + note + store + " }\n"
+        local seen is "aot_observe_val(_at, " + key + ", _ov, " + entry + ");"
+        # In a function that asks nothing, only the variable outside is seen.
+        if ((obs_name of name) == 1) or (g_found_at[name] == null):
+            store is seen
+        else:
+            store is "if (_at == __eigs_l) " + store + " else " + seen
+    return ind + "{ " + hc[0] + "Value* _ov = " + (emit_val of [node[2], nm, bt]) + "; Env* _at = " + (looked_up_in of name) + "; " + note + (forget_stored of [name, node[2], "_ov"]) + store + " }\n"
 
 # Record the value that the store just emitted gave `name`, a variable of the
 # function (see traced_name).
@@ -5201,14 +5287,22 @@ define record_store(name, ind, nm) as:
 # `name is value` has run in a function where the observer isn't on. A bare
 # predicate that is asked after the call must not go on answering about the
 # variable observed before it (see aot_last_gone). null isn't an observation.
-define forget_last(name, value, ind, nm, bt) as:
-    if (g_last_asked == 0) or (g_observed == 1) or ((G_CUR_FN[0]) == "<module>"):
-        return ""
+define keeps_last(name, value) as:
+    if (g_last_asked == 0) or (g_observed == 1) or ((G_CUR_FN[0]) == "<module>") or ((unwrap of value)[0] == "null"):
+        return 1
     if (g_module_names[name] == 1) and (g_cur_params[name] != 1) and (g_cur_localmarked[name] != 1) and (g_cur_for_slot[name] == null):
+        return 1
+    return 0
+# The same for the C value `x` that is about to be stored in a variable that is
+# looked up.
+define forget_stored(name, value, x) as:
+    if (keeps_last of [name, value]) == 1:
+        return ""
+    return "if (" + x + "->type != VAL_NULL) aot_last_gone(); "
+define forget_last(name, value, ind, nm, bt) as:
+    if ((keeps_last of [name, value]) == 1) or (g_boxshadow[name] == 1):
         return ""
     local given is (unwrap of value)[0]
-    if given == "null":
-        return ""
     if (nm[name] == 1) or (bt[name] == 1) or (g_tensor[name] == 1) or (g_native_int[name] == 1) or (given == "list") or (given == "dict") or (given == "str") or ((is_num_expr of [value, nm, bt]) == 1):
         return ind + "aot_last_gone();\n"
     if (g_genp[name] == 1) and (g_cur_for_slot[name] == null):
@@ -5316,9 +5410,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         g_emit_stmt_line[0] is saved_stmt_line
         return out + note + " }\n"
     if t == "_aot_file_begin":
-        return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + "aot_set_location(\"" + (c_escape of node[1]) + "\", " + (str of node[2]) + "); __aot_ln = " + (str of node[2]) + "; aot_frame_enter(\"<module>\");\n"
+        return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + "aot_set_location(\"" + (c_escape of node[1]) + "\", " + (str of node[2]) + "); __aot_ln = " + (str of node[2]) + "; aot_file_enter(NULL);\n"
     if t == "_aot_file_end":
-        return ind + "aot_frame_leave(NULL);" + (quiet_back of []) + "\n"
+        return ind + "aot_file_leave(NULL);" + (quiet_back of []) + "\n"
     if t == "_module_begin":
         local mc is "__modcache_" + (cn of node[1])
         local me is "__modenv_" + (cn of node[1])
@@ -5354,14 +5448,17 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # and a real per-call shadow use original source-key identity.
             local mk is module_key of name
             local me is outer_env_of of name
+            local found is ""
             if g_boxshadow[name] == 1:
                 if (len of node) >= 4:
                     me is "__eigs_l"
+                    if g_found_at[name] != null:
+                        found is " " + g_found_at[name] + " = __eigs_l;"
                 else:
                     local seen is store_where_bound of [node, ind, nm, bt]
                     if seen != "":
                         return seen
-                    me is "aot_home_sh(__eigs_l, " + me + ", \"" + mk + "\")"
+                    me is looked_up_in of name
             local mc is ic_cache of 0
             local ms is ""
             if (is_num_expr of [node[2], nm, bt]) == 1:
@@ -5372,15 +5469,19 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     ms is ms + (observe_as of ["num", me + ", \"" + mk + "\"", "__mv", name])
                 else:
                     ms is ms + "aot_set_num_ic(" + me + ", \"" + mk + "\", " + mc[1] + ", __mv);"
+                if (g_boxshadow[name] == 1) and ((keeps_last of [name, node[2]]) == 0):
+                    ms is ms + " aot_last_gone();"
             else:
                 ms is "Value* __mv = " + (emit_val of [node[2], nm, bt]) + "; "
+                if g_boxshadow[name] == 1:
+                    ms is ms + (forget_stored of [name, node[2], "__mv"])
                 if (traced_name of name) == 1:
                     ms is ms + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "__mv); "
                 if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
                     ms is ms + (observe_as of ["val", me + ", \"" + mk + "\"", "__mv", name])
                 else:
                     ms is ms + "aot_set_ic(" + me + ", \"" + mk + "\", " + mc[1] + ", __mv);"
-            return ind + "{ " + mc[0] + ms + " }\n"
+            return ind + "{ " + mc[0] + ms + found + " }\n"
         if g_genp[name] == 1:
             # Keep the incoming borrowed value alive until the RHS is evaluated.
             # Subsequent rebinds replace an owned pointer. An observed parameter
@@ -5402,17 +5503,17 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # like the VM.
             if (len of node) >= 4:
                 if (obs_name of name) == 1:
-                    return observed_store of [name, "__eigs_l", emit_val of [node[2], nm, bt], ind]
-                if (g_lowerloc == 1) and (g_envloc[name] == 1):
-                    return ind + "aot_lv_set(&" + (lv of name) + ", " + (emit_val of [node[2], nm, bt]) + ");\n" + (record_store of [name, ind, nm])
-                local dc is ic_cache of 0
-                return ind + "{ " + dc[0] + "aot_set_ic(__eigs_l, \"" + name + "\", " + dc[1] + ", " + (emit_val of [node[2], nm, bt]) + "); }\n" + (record_store of [name, ind, nm])
+                    local kept is observed_store of [name, "__eigs_l", emit_val of [node[2], nm, bt], ind]
+                    if g_found_at[name] != null:
+                        kept is kept + ind + g_found_at[name] + " = __eigs_l;\n"
+                    return kept
+                return ind + "{ Value* _ov = " + (emit_val of [node[2], nm, bt]) + "; " + (forget_stored of [name, node[2], "_ov"]) + (looked_up_store of [name, "_ov", 1]) + "}\n" + (record_store of [name, ind, nm])
             local seen is store_where_bound of [node, ind, nm, bt]
             if seen != "":
                 return seen
             if (is_num_expr of [node[2], nm, bt]) == 1:
                 return ind + (env_write_num of [name, (emit_num of [node[2], nm, bt, 0])]) + "\n"
-            return ind + "aot_set_sh(__eigs_l, " + (outer_env_of of name) + ", \"" + name + "\", " + (emit_val of [node[2], nm, bt]) + ");\n"
+            return ind + "{ Value* _ov = " + (emit_val of [node[2], nm, bt]) + "; " + (forget_stored of [name, node[2], "_ov"]) + (looked_up_store of [name, "_ov", 0]) + "}\n"
         if g_tensor[name] == 1:
             local tensor_rhs is emit_tensor of [node[2], nm, bt]
             local seen is ""
@@ -5579,7 +5680,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (len of node) > 5:
                 if node[5] != g_emit_stmt_line[0]:
                     copexpr is "AOT_BINARY_LINE(" + (str of node[5]) + ", " + (str of node[5]) + ", " + copexpr + ")"
-            return ind + "{ Value* _cat = " + (emit_val of [node[1], nm, bt]) + "; Value* _cai = " + (emit_val of [node[2], nm, bt]) + "; val_incref(_cat); val_incref(_cai); Value* _cal = aot_index_get(_cat, _cai); Value* _car = " + (emit_val of [node[3], nm, bt]) + "; Value* _cav = " + copexpr + "; aot_index_set(_cat, _cai, _cav); }\n"
+            local parts is [(emit_val of [node[1], nm, bt]), (emit_val of [node[2], nm, bt]), (emit_val of [node[3], nm, bt]), copexpr]
+            return ind + "{ Value* _cat = " + parts[0] + "; Value* _cai = " + parts[1] + "; val_incref(_cat); val_incref(_cai); Value* _cal = aot_index_get(_cat, _cai); Value* _car = " + parts[2] + "; Value* _cav = " + (before_store of ["Value*", copexpr, parts]) + "; aot_index_set(_cat, _cai, _cav); }\n"
         local numbers is buffer_store of [node, ind, nm, bt]
         if numbers != "":
             return numbers
@@ -5597,44 +5699,56 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # non-integer index (ouroboros#266 critic, p11), and refused a
                 # literal str/null RHS at build time while the VM (#1061)
                 # raises at run time.
-                if (is_int_expr of node[2]) == 1:
-                    # (round 91) index before value, VM order (the boxed
-                    # twins got this in round 88; this arm did not).
-                    if ((buffer_first of [tgt[1], node[2], nm, bt]) == 1) or ((buffer_first of [tgt[1], node[3], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
-                        return ind + (seq_buftgt_i of ["aot_buf_set_i", (read_cvar of tgt[1]), (emit_int of node[2]), (emit_num of [node[3], nm, bt, 0])]) + "\n"
-                    return ind + "aot_buf_set_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
-                if ((buffer_first of [tgt[1], node[2], nm, bt]) == 1) or ((buffer_first of [tgt[1], node[3], nm, bt]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
-                    return ind + (seq_buftgt of ["aot_buf_set", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), (emit_num of [node[3], nm, bt, 0]), "double"]) + "\n"
-                return ind + "aot_buf_set(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
+                local place is ""
+                local as_long is is_int_expr of node[2]
+                if as_long == 1:
+                    place is emit_int of node[2]
+                else:
+                    place is emit_num of [node[2], nm, bt, 0]
+                local number is emit_num of [node[3], nm, bt, 0]
+                # Index before value, as on the VM.
+                local in_order is ((buffer_first of [tgt[1], node[2], nm, bt]) == 1) or ((buffer_first of [tgt[1], node[3], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1)
+                if as_long == 1:
+                    if in_order:
+                        return ind + (seq_buftgt_i of ["aot_buf_set_i", (read_cvar of tgt[1]), place, number]) + "\n"
+                    return ind + "aot_buf_set_i(" + (read_cvar of tgt[1]) + ", " + place + ", " + number + ");\n"
+                if in_order or ((has_checked_num_read of [node[2], nm, bt]) == 1):
+                    return ind + (seq_buftgt of ["aot_buf_set", (read_cvar of tgt[1]), place, number, "double"]) + "\n"
+                return ind + "aot_buf_set(" + (read_cvar of tgt[1]) + ", " + place + ", " + number + ");\n"
         # general boxed index-assign (#86): list / dict / buffer target as a
         # Value* — aot_index_set mirrors OP_INDEX_SET and consumes/adopts.
+        # (round 88) SEQUENCE the target before the rhs: C argument
+        # order is unspecified, and gcc evaluated an outward-rebinding
+        # rhs FIRST, so the setter wrote into the container the rebind
+        # just installed where the VM writes into the OLD one it
+        # pushed before the rhs (VM 100, AOT 7, both rc 0). Temps in
+        # VM push order (target, index, value) make the order a
+        # sequence point, not a compiler mood.
         if (num_store_ok of [node[2], nm, bt]) == 1:
-            local sib is emit_val_borrow of [node[1], nm, bt, [node[2], node[3]]]
-            if (sib != "") and ((num_store_ok of [node[3], nm, bt]) == 1):
+            local lent is emit_val_borrow of [node[1], nm, bt, [node[2], node[3]]]
+            local target is lent
+            if lent == "":
+                target is emit_val of [node[1], nm, bt]
+            local nth is emit_num of [node[2], nm, bt, 0]
+            if (num_store_ok of [node[3], nm, bt]) == 1:
                 # (round 169) a numeric store into a list element or a buffer
                 # slot without boxing (in place when the slot holds an
                 # exclusive number; DMG's `_exec_ctx[2] is op` and `mem.data[i]
                 # is v` boxed once per emulated instruction).
-                return ind + "{ Value* _sib = " + sib + "; double _sai = " + (emit_num of [node[2], nm, bt, 0]) + "; double _sav = " + (emit_num of [node[3], nm, bt, 0]) + "; aot_index_set_num_ib(_sib, _sai, _sav); }\n"
-            if sib != "":
-                return ind + "{ Value* _sib = " + sib + "; double _sai = " + (emit_num of [node[2], nm, bt, 0]) + "; aot_index_set_ib(_sib, _sai, " + (emit_val of [node[3], nm, bt]) + "); }\n"
-            # (round 88) SEQUENCE the target before the rhs: C argument
-            # order is unspecified, and gcc evaluated an outward-rebinding
-            # rhs FIRST, so the setter wrote into the container the rebind
-            # just installed where the VM writes into the OLD one it
-            # pushed before the rhs (VM 100, AOT 7, both rc 0). Temps in
-            # VM push order (target, index, value) make the order a
-            # sequence point, not a compiler mood.
-            if (num_store_ok of [node[3], nm, bt]) == 1:
-                # (round 176) the SEQUENCED store (a call somewhere in the
-                # operands, so the target is read owned) still stores the
-                # number in place: target, index, value in VM order, then
-                # the borrowed-target numeric store and the target's release.
-                # DMG's OAM DMA copy `mem.data[0xFE00 + i] is mem_read of
-                # [mem, src + i]` boxed 160 numbers per DMA through here.
-                return ind + "{ Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; double _sai = " + (emit_num of [node[2], nm, bt, 0]) + "; double _sav = " + (emit_num of [node[3], nm, bt, 0]) + "; aot_index_set_num_ib(_sat, _sai, _sav); if (_sat) val_decref(_sat); }\n"
-            return ind + "{ Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; double _sai = " + (emit_num of [node[2], nm, bt, 0]) + "; aot_index_set_i(_sat, _sai, " + (emit_val of [node[3], nm, bt]) + "); }\n"
-        return ind + "{ Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; Value* _sai = " + (emit_val of [node[2], nm, bt]) + "; aot_index_set(_sat, _sai, " + (emit_val of [node[3], nm, bt]) + "); }\n"
+                local plain is emit_num of [node[3], nm, bt, 0]
+                plain is before_store of ["double", plain, [target, nth, plain]]
+                if lent != "":
+                    return ind + "{ Value* _sib = " + target + "; double _sai = " + nth + "; double _sav = " + plain + "; aot_index_set_num_ib(_sib, _sai, _sav); }\n"
+                # (round 176) with a call somewhere in the operands the target
+                # is read owned, and released afterwards.
+                return ind + "{ Value* _sat = " + target + "; double _sai = " + nth + "; double _sav = " + plain + "; aot_index_set_num_ib(_sat, _sai, _sav); if (_sat) val_decref(_sat); }\n"
+            local boxed is emit_val of [node[3], nm, bt]
+            boxed is before_store of ["Value*", boxed, [target, nth, boxed]]
+            if lent != "":
+                return ind + "{ Value* _sib = " + target + "; double _sai = " + nth + "; aot_index_set_ib(_sib, _sai, " + boxed + "); }\n"
+            return ind + "{ Value* _sat = " + target + "; double _sai = " + nth + "; aot_index_set_i(_sat, _sai, " + boxed + "); }\n"
+        local operands is [(emit_val of [node[1], nm, bt]), (emit_val of [node[2], nm, bt]), (emit_val of [node[3], nm, bt])]
+        return ind + "{ Value* _sat = " + operands[0] + "; Value* _sai = " + operands[1] + "; aot_index_set(_sat, _sai, " + (before_store of ["Value*", operands[2], operands]) + "); }\n"
     if t == "destructure":
         # DESTRUCTURE_UNPACK validates the complete RHS before its first store,
         # then sends each element through the ordinary assignment opcode path.
@@ -5731,9 +5845,12 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             local scv is borrowable_cvar of [node[1], nm, bt]
             if (scv != "") and ((needs_sequence of node[3]) == 0):
                 return ind + "{ " + icn[0] + "aot_dot_set_num_tb_ic(" + scv + ", \"" + (c_escape of node[2]) + "\", " + (emit_num of [node[3], nm, bt, 0]) + ", " + icn[1] + "); }\n"
-            return ind + "{ " + icn[0] + "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; aot_dot_set_num_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (emit_num of [node[3], nm, bt, 0]) + ", " + icn[1] + ", " + (str of dae) + "); }\n"
+            local owner is emit_val of [node[1], nm, bt]
+            local digits is emit_num of [node[3], nm, bt, 0]
+            return ind + "{ " + icn[0] + "Value* _sat = " + owner + "; aot_dot_set_num_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (before_store of ["double", digits, [owner, digits]]) + ", " + icn[1] + ", " + (str of dae) + "); }\n"
         local icg is ic_new of node[2]
-        return ind + "{ " + icg[0] + "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; aot_dot_set_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (emit_val of [node[3], nm, bt]) + ", " + icg[1] + ", " + (str of dae) + "); }\n"
+        local sides is [(emit_val of [node[1], nm, bt]), (emit_val of [node[3], nm, bt])]
+        return ind + "{ " + icg[0] + "Value* _sat = " + sides[0] + "; aot_dot_set_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (before_store of ["Value*", sides[1], sides]) + ", " + icg[1] + ", " + (str of dae) + "); }\n"
     if t == "call":
         local callee is unwrap of node[1]
         # (round 186, #127) a nested literal load_file: mirror the module
@@ -7349,6 +7466,14 @@ define outvec_loop(node, nm, bt) as:
     if (nm[ACC] != 1) or (g_int[D] != 1) or (nm[D] != 1):
         return null
     local IBOUND is icond[3]
+    # emit_outvec reads this bound before it knows whether the outer loop makes a
+    # pass, so reading it must not be able to raise.
+    local most is unwrap of IBOUND
+    if most[0] != "num":
+        if (most[0] != "ident") or (nm[most[1]] != 1) or (g_cur_for_slot[most[1]] != null):
+            return null
+        if ((obs_name of most[1]) == 1) or ((module_public of most[1]) == 1):
+            return null
     local ibody is []
     for k in range of (len of s2[2]):
         ibody is (append of [ibody, unwrap of (s2[2])[k]])
@@ -11409,10 +11534,11 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # function or lambda that reads the name, since it cannot see __eigs_l; and
     # a loop, `catch` or comprehension variable of the name.
     g_boxshadow is {}
+    g_found_at is {}
     local _bsh_any is 0
     for bshn in noted_names of body:
         local bwhy is ""
-        if g_interrogated_names[bshn] == 1:
+        if (g_interrogated_names[bshn] == 1) and ((made_by_text of bshn) == 0):
             bwhy is "the function asks about it"
         elif (sh_deferred_ref of [body, bshn]) == 1:
             bwhy is "the name is referenced by a nested define/lambda"
@@ -11420,6 +11546,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
             bwhy is "the name is re-bound as a for/catch/comprehension variable"
         if bwhy == "":
             g_boxshadow[bshn] is 1
+            if g_text_fns[name] == null:
+                g_found_at[bshn] is "__at_" + (str of (len of (keys of g_found_at)))
             _bsh_any is 1
             # keep the name OFF the numeric/int emission paths: an
             # all-numeric-assign shadow (`local d is 5` over a dict global)
@@ -11660,8 +11788,6 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # borrowed, so a boxed default is held beside it (aot_default, #443).
     local pdefs is (finfo["defaults"])
     local has_defaults is fn_has_defaults of name
-    if has_defaults and (((uses_observer of pdefs) == 1) or ((has_obs_interrogate of pdefs) == 1)):
-        throw of ("AOT: a parameter default of '" + (G_CUR_FN[0]) + "' asks how a variable changed; the parameters' own histories do not exist yet when compiled code evaluates it. Ask inside the function instead.")
     # (round 154) the VM's frame cap: enter/leave bracket every compiled
     # function (cleanup attribute = every C return path). A default can call
     # the function too.
@@ -11823,6 +11949,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
     local _wkeys is keys of g_cur_interrogated
     for _wpi in range of (len of _wkeys):
         local _wpn is _wkeys[_wpi]
+        if (made_by_text of _wpn) == 1:
+            continue
         if (g_cur_params[_wpn] == 1) or (((g_module_names[_wpn] != 1) or (g_cur_localmarked[_wpn] == 1)) and (ba[_wpn] != null)):
             g_cur_ordinals[_wpn] is 1
             local _wseed is "0"
@@ -11856,6 +11984,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
         local _bdn is _bdecls[_bdi]
         if g_cur_bound_bit[_bdn] == 1:
             decls is decls + "    int " + (cn of _bdn) + "$b = 0;   /* per-call binding identity */\n"
+    for looked in keys of g_found_at:
+        decls is decls + "    Env* " + g_found_at[looked] + " = NULL;   /* where `" + (shown_name of looked) + "` is, once assigned */\n"
     # #132 whitelist: lower the frame env to C EigsSlot variables only when
     # nothing in this function needs a real Env. A boxed module shadow does
     # (aot_get_sh dispatches on binding PRESENCE in __eigs_l), so its presence
@@ -11937,6 +12067,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_envactive is 0
     g_lowerloc is 0
     g_boxshadow is {}
+    g_found_at is {}
     g_cond_env is {}
     module_kinds of null
     return _result
@@ -12068,10 +12199,19 @@ define keep_files_apart(stmts) as:
     # (nlb_scan) unless it assigns them.
     local code is interpreted_code of stmts
     local named is names_in of code.texts
-    for path in keys of code.files:
-        note_file_names of [code.files[path], named]
+    for tree in trees_of of code:
+        note_code_names of [tree, named]
     G_TEXT_BINDS is names_code_binds of code
+    # A file's names go to the module, also where a function loads it.
     G_TEXT_MAKES is names_code_binds of (interpreted_code of [s for s in stmts if (unwrap of s)[0] != "func"])
+    for path in keys of code.files:
+        note_code_names of [code.files[path], G_TEXT_MAKES]
+    G_TEXT_IN is {}
+    for s in stmts:
+        local fn is unwrap of s
+        if fn[0] == "func":
+            G_TEXT_IN[fn[1]] is names_code_binds of (interpreted_code of fn)
+            loop_names_outside of [fn[3], names_made_around of [fn[1], 1], facts_of of fn]
     G_TEXT_NAMES is {}
     for name in keys of (collect_assigns of [stmts, {}]):
         if (code.other == 1) or (named[(source_spelling of name)] == 1):
@@ -12084,15 +12224,46 @@ define keep_files_apart(stmts) as:
 G_TEXT_NAMES is {}
 # The names that it gives a value. "@any": some of it isn't known.
 G_TEXT_BINDS is {}
-G_TEXT_MAKES is {}         # the same for what runs outside functions
-G_TEXT_MADE is {}          # those that a nested function assigns
+G_TEXT_MAKES is {}         # those of them that become variables of the module
+G_TEXT_IN is {}            # function -> those in the text that it runs
+G_TEXT_MADE is {}          # nested function -> those that it assigns
 define names_code_binds(code) as:
     local out is {}
     for tree in trees_of of code:
-        note_file_names of [tree, out]
+        note_code_names of [tree, out]
     if code.other == 1:
         out["@any"] is 1
     return out
+
+# The names that such code can have made where the top-level function `fn`, or
+# a function in it, looks for them. `runs` is 0 if `fn` runs no text.
+define names_made_around(fn, runs) as:
+    if runs == 0:
+        return G_TEXT_MAKES
+    if G_TEXT_IN[fn] == null:
+        return G_TEXT_BINDS            # an imported module's function
+    local made is copy_map of G_TEXT_MAKES
+    for name in keys of G_TEXT_IN[fn]:
+        made[name] is 1
+    return made
+
+# A loop's variable is gone after the loop, and the name means what there is
+# around the function: something that text has made, or nothing. Give the loop's
+# variable a private name where `body` reads the name outside such a loop too.
+define loop_names_outside(body, made, facts) as:
+    if (len of (keys of made)) == 0:
+        return 0
+    local loops is {}
+    collect_for_binders_nofunc of [["block", body], loops]
+    local read is {}
+    nst_free_reads of [body, {}, read]
+    local assigned is collect_assigns of [body, {}]
+    for name in keys of loops:
+        if (read[name] != 1) or (assigned[name] != null) or (facts.params[name] != null):
+            continue
+        if (made[(source_spelling of name)] == 1) or (made["@any"] == 1):
+            private_binders of [body, name, facts, 0]
+    return 0
 
 # A name that can mean the function's variable or the one outside, the module's
 # or a builtin, and only the run shows which. aot_get_sh looks it up, so both
@@ -12114,7 +12285,9 @@ define look_up(body, name, fn) as:
         name is renamed[name]
     G_LOOKED_UP[name] is 1
     if fn != null:
-        if ((facts_of of fn).asked[name] != 1) and ((asks_observer_about of [body, name]) == 0):
+        local by_text is G_TEXT_MADE[fn[1]]
+        local asked is ((facts_of of fn).asked[name] == 1) or ((asks_observer_about of [body, name]) == 1)
+        if (not asked) or ((by_text != null) and (by_text[name] == 1)):
             private_binders of [body, name, facts_of of fn, 0]
     local note is any_type of [name, body[0]]
     if (declares of [body, name]) == 1:
@@ -12498,6 +12671,17 @@ define split_pattern(node, at) as:
 # look up such a variable where it is used.
 G_SAYS_LOCAL is {}     # function -> the names this was done for
 
+# Does the function being emitted, a nested one, assign a variable `name` that
+# text around it can have made? Then only the environment that has it knows how
+# often it was assigned.
+define made_by_text(name) as:
+    if G_EMIT_FN[0] == null:
+        return 0
+    local names is G_TEXT_MADE[(G_EMIT_FN[0])]
+    if (names != null) and (names[name] == 1):
+        return 1
+    return 0
+
 define refuse_shadow(name, why, body) as:
     local shown is shown_name of name
     local own is G_SAYS_LOCAL[(G_EMIT_FN[0])]
@@ -12505,8 +12689,6 @@ define refuse_shadow(name, why, body) as:
         throw of ("AOT: function '" + (module_fn_name of (G_CUR_FN[0])) + "' can read '" + shown + "' before it assigns it. In the VM the name then means the variable of another file. Compiled code cannot decide that here (" + why + "), so this is refused. Give one of the two another name.")
     if (G_RUNS_EARLY[name] == 1) and ((declares of [body, name]) == 0):
         throw of ("AOT: function '" + (module_fn_name of (G_CUR_FN[0])) + "' assigns '" + shown + "' and can run before the module does. In the VM the assignment then makes a variable of the call. Compiled code cannot decide that here (" + why + "), so this is refused. Assign '" + shown + "' in the module before the function can run, or declare it with `local` in the function.")
-    if G_TEXT_MADE[name] == 1:
-        throw of ("AOT: function '" + (module_fn_name of (G_CUR_FN[0])) + "' assigns '" + shown + "', which eval text around it can have made. In the VM that then changes the text's variable. Compiled code cannot decide that here (" + why + "), so this is refused. Declare it with `local` in the function, or give one of the two another name.")
     throw of ("AOT: function '" + (module_fn_name of (G_CUR_FN[0])) + "' declares `local " + shown + "`, but can use the name before that has run. In the VM it then means the variable outside the function. Compiled code cannot decide that here (" + why + "), so this is refused. Give one of the two another name.")
 
 define declare_own(fn, node, name) as:
@@ -12928,6 +13110,20 @@ define note_file_names(node, out) as:
             out[name] is 1
     for part in nst_parts of node:
         note_file_names of [part, out]
+    return 0
+
+# The names that such code binds when it runs: an `import` makes a variable too.
+define note_code_names(node, out) as:
+    note_file_names of [node, out]
+    note_imports of [node, out]
+    return 0
+define note_imports(node, out) as:
+    if ((nst_is_node of node) == 0) or (node[0] == "func") or (node[0] == "lambda"):
+        return 0
+    if node[0] == "import":
+        out[node[1]] is 1
+    for part in nst_parts of node:
+        note_imports of [part, out]
     return 0
 
 # Does the file that defines top-level function `fn` bind `name` at module
@@ -13978,7 +14174,7 @@ define lift_lambdas(node, enclosing, out_funcs) as:
             append of [node, ["_module_for_cell", handler]]
         return 0
     if node[0] == "listcomp":
-        if (len of node) > 6:
+        if (len of node) > 8:
             return 0
         # The iterable can read the enclosing binding. Only the filter and
         # element see this lexical name and can capture it in a lambda.
@@ -14239,6 +14435,20 @@ define closure_observed(form, name, plain) as:
     throw of ("AOT: `" + form + "` of '" + source + "' in '" + (G_CUR_FN[0]) + "': the variable belongs to the enclosing function, and a compiled closure captures its value without its history.")
 
 NESTED_OBSERVED is {"report": "make_str(\"opaque\")", "report_value": "make_str(\"opaque\")", "trajectory": "aot_trajectory(NULL, NULL, 1)", "observe": "aot_observe_of(NULL, NULL, 1)", "what": "make_float(0)", "where": "make_float(0)", "why": "make_float(0)", "how": "make_float(1)"}
+# An observer form about a parameter, in a default: nothing has observed a
+# parameter when the defaults run. "" for other names and outside of defaults.
+define default_observed(form, name, nm, bt) as:
+    if G_DEFAULT_COUNTS[name] == null:
+        return ""
+    if (_is_predicate of form) == 1:
+        return "make_bool(0)"
+    if (form == "report") or (form == "report_value"):
+        if (is_num_expr of [["ident", name], nm, bt]) == 1:
+            return "make_str(\"equilibrium\")"
+        return "aot_report_unobserved(" + (emit_val of [["ident", name], nm, bt]) + ")"
+    if (form == "what") or (NESTED_OBSERVED[form] == null):
+        return ""
+    return NESTED_OBSERVED[form]
 QUESTION_WORDS is ["what", "who", "when", "where", "why", "how", "prev"]
 
 # The source name of a captured variable (`@cap<N>_<name>`), else null.
@@ -14522,20 +14732,23 @@ define lift_nested_fn(node, later, cx, out_funcs) as:
     local lifted is ["func", fname, params, body, defaults, node[5]]
     # Text that ran in the function around it, or outside functions, can have
     # made a variable that this one assigns. The VM walks outwards and finds it.
-    local made is G_TEXT_MAKES
+    local runs is 0
     if cx.handler != null:
-        made is G_TEXT_BINDS
+        runs is 1
+    local made is names_made_around of [cx.fn, runs]
+    loop_names_outside of [body, made, facts_of of lifted]
     local declared is {}
     nst_declared of [body, declared]
-    local asked is {}
-    collect_interrogated of [body, asked]
+    G_TEXT_MADE[fname] is {}
     for name in keys of (collect_assigns of [body, {}]):
-        if (declared[name] == 1) or (isparam[name] == 1) or (g_module_names[name] == 1) or (g_func_names[name] == 1):
+        if (isparam[name] == 1) or (g_module_names[name] == 1) or (g_func_names[name] == 1):
             continue
-        if made[(source_spelling of name)] == 1:
-            G_TEXT_MADE[name] is 1
-        elif (made["@any"] != 1) or (asked[name] == 1) or ((asks_observer_about of [body, name]) == 1) or ((sh_deferred_ref of [body, name]) == 1):
-            continue                  # it can't be looked up (refuse_shadow)
+        # Its own variable for certain, if a `local` always runs first.
+        if (declared[name] == 1) and ((def_before_reads_all of [body, [name], 1])[name] == 1) and ((def_before_reads_all of [body, [name], 2])[name] == 1):
+            continue
+        if (made[(source_spelling of name)] != 1) and ((made["@any"] != 1) or ((sh_deferred_ref of [body, name]) == 1)):
+            continue
+        (G_TEXT_MADE[fname])[name] is 1
         look_up of [body, name, lifted]
     append of [out_funcs, lifted]
     g_func_names[fname] is 1
@@ -17331,7 +17544,7 @@ define nlb_scan(node, base, earliest, where, owner, loader) as:
                     append of [reads, fname]
             G_NESTED_READS[path] is reads
             local own is {}
-            note_file_names of [cast, own]
+            note_code_names of [cast, own]
             for name in keys of own:
                 local fname is name
                 if g_hidden_fns[name] != null:
@@ -17492,7 +17705,7 @@ define module_namespace_aliases(stmts) as:
                         changed is 1
     return 0
 define module_init_frame(name) as:
-    return "int __mf __attribute__((cleanup(aot_frame_leave))) = (aot_enter_scope(\"<module>\", __modenv_" + (cn of name) + "), 0); (void)__mf;"
+    return "int __mf __attribute__((cleanup(aot_file_leave))) = (aot_file_enter(__modenv_" + (cn of name) + "), 0); (void)__mf;"
 
 define module_key(name) as:
     if g_module_live[name] != null:
@@ -18183,7 +18396,7 @@ define rename_ast(node, ren, shadow) as:
         if (type of node[2]) == "str":
             lv is module_binder of node[2]
             sh6[node[2]] is lv
-        return ["listcomp", (rename_ast of [node[1], ren, sh6]), lv, (rename_ast of [node[3], ren, shadow]), (rename_ast of [node[4], ren, sh6]), node[5]]
+        return concat of [["listcomp", (rename_ast of [node[1], ren, sh6]), lv, (rename_ast of [node[3], ren, shadow]), (rename_ast of [node[4], ren, sh6])], node[5:]]
     local out is []
     for k in range of (len of node):
         append of [out, (rename_ast of [node[k], ren, shadow])]

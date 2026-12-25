@@ -695,7 +695,8 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["break"]
 #   ["continue"]
 #   ["import", name]
-#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line]
+#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line,
+#                    the lines where expr and filter_expr begin]
 #   ["unobserved", body_stmts]
 #   ["interrogate", kind, expr]
 #   ["predicate", kind]
@@ -754,11 +755,11 @@ define _p_is_noted(p, at, params) as:
     local open is before                         # the `[` of such an index
     if kind == "num":
         at is _p_beside of [toks, open, "rparen", 0 - 1]
+    elif (kind == "ident") and (_p_is_of of toks[before]) and (_p_asks_name of toks[_p_beside of [toks, before, "rparen", 0 - 1]]):
+        return ((toks[after])[0] == "dot") or ((toks[after])[0] == "lbracket")
     elif _p_asks_name of toks[at]:
         return not ((_p_is_of of toks[after]) and ((toks[after + 1])[0] == "ident"))
     elif kind == "ident":
-        if (_p_is_of of toks[before]) and (_p_asks_name of toks[_p_beside of [toks, before, "rparen", 0 - 1]]):
-            return ((toks[after])[0] == "dot") or ((toks[after])[0] == "lbracket")
         open is after
     if ((toks[open])[0] != "lbracket") or ((toks[at])[0] != "ident") or ((toks[at - 1])[0] == "dot") or (not (list_contains of [params, (toks[at])[1]])):
         return 1
@@ -823,8 +824,9 @@ define _p_sets_line(node) as:
 
 # What follows here is evaluated right after `node`. The VM notes the line of
 # each part, compiled code only that of an operator: so if `node` ends with one,
-# the line in force after it is the one where the next part begins. For `-` and
-# `~` over an operator it is a 4th element, because they run in between.
+# the line in force after it is the one where the next part begins; the line where
+# its right side ends is a 7th element then. For `-` and `~` over an operator the
+# line after them is a 4th element, because they run in between.
 define _p_followed(p, node) as:
     local next is _p_next_line of p
     loop while (next != null) and (_p_sets_line of node):
@@ -833,16 +835,20 @@ define _p_followed(p, node) as:
             return null
         if node[0] == "unary":
             node is node[2]
-        else:
+        elif (node[1] == "and") or (node[1] == "or"):
             set_at of [node, 5, next]
-            if (len of node) > 6:
-                set_at of [node, 6, next]
-                return null
+            set_at of [node, 6, next]
+            return null
+        else:
+            if (len of node) == 6:
+                append of [node, node[5]]
+            set_at of [node, 5, next]
             node is node[3]
 
-# The line where the part that starts here begins.
+# The line where the part that starts here (or at the token `first`) begins.
 define _p_next_line(p) as:
-    local first is p[1]
+    return _p_line_from of [p, p[1]]
+define _p_line_from(p, first) as:
     loop while (first < (len of p[0])) and (_p_is_prefix of p[0][first]):
         first is first + 1
     if first == (len of p[0]):
@@ -1346,8 +1352,9 @@ define _p_parse_statement(p) as:
                 cop_line is (_p_cur of p)[2]
                 _p_advance of p
                 cexpr is _p_parse_expr of p
+                local rhs_line is _p_last_line of p
                 _p_end_statement of p
-                return ["_line", _stmt_line, ["assign", cur_tok[1], ["binop", cbase, ["ident", cur_tok[1]], cexpr, cop_line, cop_line]]]
+                return ["_line", _stmt_line, ["assign", cur_tok[1], ["binop", cbase, ["ident", cur_tok[1]], cexpr, cop_line, rhs_line]]]
 
     # Keep the operator separate so the read and write share one target.
     target is _p_parse_expr of p
@@ -1364,12 +1371,8 @@ define _p_parse_statement(p) as:
                 if cbase != "":
                     _p_advance of p
                     cexpr is _p_parse_expr of p
-                    # Closing parentheses do not emit instructions. The VM
-                    # still has the last evaluated operand's line on a raise.
-                    local last_rhs is p[1] - 1
-                    loop while p[0][last_rhs][0] == "rparen":
-                        last_rhs -= 1
-                    cop_line is p[0][last_rhs][2]
+                    # The VM still has the last operand's line on a raise.
+                    cop_line is _p_last_line of p
                     _p_end_statement of p
                     return ["_line", _stmt_line, [tag, target[1], target[2], cexpr, cbase, cop_line]]
     _p_end_statement of p
@@ -1803,6 +1806,7 @@ define _p_parse_primary(p) as:
             _p_advance of p
             set_at of [p, 2, line]
             return ["list", []]
+        local first_token is p[1]
         first is _p_parse_expr of p
         # List comprehension: [expr for x in iter]
         if (_p_peek_type of p) == "kw":
@@ -1812,13 +1816,15 @@ define _p_parse_primary(p) as:
                 _p_expect_kw of [p, "in"]
                 iter_expr is _p_parse_expr of p
                 filter_expr is null
+                local filter_line is 0
                 if (_p_peek_type of p) == "kw":
                     if (_p_peek_val of p) == "if":
                         _p_advance of p
+                        filter_line is _p_next_line of p
                         filter_expr is _p_parse_expr of p
                 _p_expect of [p, "rbracket"]
                 set_at of [p, 2, line]
-                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, line]
+                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, line, (_p_line_from of [p, first_token]), filter_line]
         elems is [first]
         loop while (_p_peek_type of p) == "comma":
             _p_advance of p

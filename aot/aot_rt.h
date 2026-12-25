@@ -151,10 +151,11 @@ static inline Env *aot_code_env(void) {
 static inline int aot_code_env_waits(void) {
     return aot_error_frame_n && ((uintptr_t)aot_error_frames[aot_error_frame_n - 1].module & 1);
 }
+static void aot_depth_overflow(void);
 static void aot_enter_scope(const char *name, Env *module) {
     if (!g_has_error) aot_pending_frame_n = 0;
-    if (aot_error_frame_n < AOT_FRAMES_MAX)
-        aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
+    if (aot_error_frame_n == AOT_FRAMES_MAX) aot_depth_overflow();
+    aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, aot_current_file, g_trace_current_line, module};
 }
 static void aot_frame_enter(const char *name) { aot_enter_scope(name, NULL); }
 static void aot_frame_leave(int *unused) { (void)unused; if (aot_error_frame_n > 0) aot_error_frame_n--; }
@@ -732,6 +733,9 @@ static inline int aot_depth_enter(void) {
     return 0;
 }
 static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
+/* The code of a file has a frame, so it counts as a call, as on the VM. */
+static void aot_file_enter(Env *module) { aot_depth_enter(); aot_enter_scope("<module>", module); }
+static void aot_file_leave(int *unused) { aot_frame_leave(unused); aot_depth--; }
 
 /* The runtime reports arithmetic flags and applies the per-state IEEE trap.
  * A pending exception must immediately enter the generated catch handler. */
@@ -1730,6 +1734,16 @@ static Env *aot_home_sh(Env *l, Env *g, const char *name) {
 }
 static void aot_set_sh(Env *l, Env *g, const char *name, Value *val) {
     env_set_local_owned(aot_home_sh(l, g, name), name, val);
+}
+
+/* A call that has assigned such a variable remembers in `at` where it is: NULL
+ * before that. */
+#define AOT_FOUND(at, search) ((at) ? (at) : ((at) = (search)))
+static inline Value *aot_get_at(Env *at, Env *l, const char *name, AotNameIC *c) {
+    return at == l ? aot_get_ic(l, name, c) : aot_get_named_ic(at, name, c);
+}
+static inline Value *aot_getb_at(Env *at, Env *l, const char *name, AotNameIC *c) {
+    return at == l ? aot_getb_ic(l, name, c) : aot_getb_named_ic(at, name, c);
 }
 
 /* forward declarations: the out-of-line bodies live further down, next to the
@@ -3074,6 +3088,12 @@ static Value *aot_report(Env *e, const char *name, int band) {
         env_dump_unlock(oe);
     }
     return make_str(answer);
+}
+/* Either form about a variable that nothing has observed; releases the value. */
+static Value *aot_report_unobserved(Value *v) {
+    int opaque = v->type == VAL_FN || v->type == VAL_BUILTIN;
+    val_decref(v);
+    return make_str(opaque ? "opaque" : "equilibrium");
 }
 /* mirrors CASE(REPORT_VALUE_NAME) */
 static Value *aot_report_value(Env *e, const char *name, int band) {
