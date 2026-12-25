@@ -3158,6 +3158,7 @@ the caught value on every pass, unless something gives the loop a scope of its
 own (EigenScript#3305). At module level and in nested functions it reads the loop
 variable. Compiled code does the same (`t990`).
 
-**Fixtures.** Parity `t959`–`t961`, `t973`–`t976`, `t992` and `t996`, self-hosted `catch_line`,
+**Fixtures.** Parity `t959`–`t961`, `t973`–`t976`, `t992`, `t996` and `t1092`, self-hosted `catch_line`,
 leaks `l16`–`l18`, and the refusals named above. The compiler before this fix builds none of `t959` and
-`t960`, and stops in `t961`.
+`t960`, stops in `t961`, and passes `t1092`: a `return` at the end of the program has to leave the
+handlers and loops around it as well.

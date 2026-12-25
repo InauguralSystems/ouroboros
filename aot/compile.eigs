@@ -4739,7 +4739,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 tdv is emit_num of [node[1], nm, bt, 0]
             else:
                 tdv is emit_val of [node[1], nm, bt]
-            return ind + "{ (void)(" + tdv + "); aot_shutdown(__eigs_g); return 0; }\n"
+            return ind + "{ (void)(" + tdv + "); aot_for_owned_drain_to(NULL); aot_shutdown(__eigs_g); return 0; }\n"
         local rexpr is unwrap of node[1]
         if rexpr[0] == "ident":
             if bt[rexpr[1]] == 1:

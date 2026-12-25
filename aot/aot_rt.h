@@ -4430,15 +4430,22 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 /* The builtin's path. Its handler takes one argument, also when that is a
  * list and the handler is a compiled function of several parameters. A native
  * handler that returns its argument returns it without a reference of its own:
- * builtin_dispatch leaves that to its caller. */
+ * builtin_dispatch leaves that to its caller. An error stays pending: the
+ * caller releases its operands first and then asks aot_dispatched. */
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
     Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, lst)));
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
-    if (g_has_error) aot_error_exit();
     if (native && res == ctx) val_incref(res);
+    return res;
+}
+static inline Value *aot_dispatched(Value *res) {
+    if (g_has_error) {
+        val_decref(res);
+        aot_error_exit();
+    }
     return res ? res : make_null();
 }
 /* (round 164) the generic dispatch with a Value key: the builtin runs its
@@ -4457,7 +4464,7 @@ static Value *aot_dispatch_v(Value *table, Value *keyv, Value *ctx) {
     *list_values_storage_ref(&lst) = items; lst.data.list.count = 3; lst.data.list.capacity = 3;
     Value *res = aot_dispatch_builtin(fn, &lst, ctx);
     val_decref(table); val_decref(keyv); val_decref(ctx);
-    return res;
+    return aot_dispatched(res);
 }
 /* (round 164) shadow dispatch: a direct C call when the key is an in-range
  * integer with a compiled handler in the shadow slot (the slot is written in
@@ -4534,7 +4541,7 @@ static Value *aot_dispatch(Value *table, double key, Value *ctx) {
     Value *res = aot_dispatch_builtin(fn, &lst, ctx);
     val_decref(table);
     val_decref(ctx);
-    return res;
+    return aot_dispatched(res);
 }
 
 /* The caller owns arg and may own the callee. A builtin can return arg
