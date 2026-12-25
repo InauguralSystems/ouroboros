@@ -75,8 +75,8 @@ observer predicates over full windows).
       (front-end). The language reproduces its entire toolchain.
 - [x] interrogatives + temporal (slice 6): `<kw> is x [at <line>]`, `prev of x` —
       C-matching grammar + `INTERROGATE`/`INTERROGATE_NAMED`/`_AT` codegen,
-      `OP_LINE` emission, and the `record_history` primitive for runtime history.
-      All forms byte-for-byte with the C evaluator.
+      `OP_LINE` emission. The runtime sees the questions in the bytecode and keeps
+      the history by itself. All forms byte-for-byte with the C evaluator.
 
 ## Native (AOT) compiler
 

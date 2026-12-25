@@ -3397,12 +3397,15 @@ order was fine.
   operator, `of`, field or bracket (`t1103`). The VM has one exception, copied
   here (EigenScript#3322, `t1115_default_line_gap`): the second of two defaults
   on one line has no line of its own when the caller gives the first one. Until
-  its first call, jump or loop it belongs to the line of the call.
+  its first call, jump or loop it belongs to the line of the call (`t1129`). A
+  second default that goes on over several lines is left out: compiled code files
+  it under the line where it starts.
 - *A function has its name once its `define` has run* (#439, `defined_check`).
-  A use before that raises "undefined variable", as in the VM. If the name is
-  also a builtin's, it would mean the builtin until then: such a program is
-  refused when the use is at the top level, and stops when the use is in a
-  function (`late_define_builtin`, in `refuse/` and `rtrefuse/`).
+  A use before that raises "undefined variable", as in the VM, and so does a
+  question like `report of f` (`t1125`). It counts when the use runs, not where it
+  stands: a function further up can use the name later (`t1123`), or have a
+  variable of that name in one of its branches (`t1124`). If the name is also a
+  builtin's, it means the builtin until then (`look_up_above`, `t1126`).
 - *A builtin's name means the builtin* until the program's own variable is there,
   so a module variable of that name that can be read earlier stays in the
   environment (`read_by_early_function`), where the builtin is found. In a
@@ -3433,7 +3436,8 @@ by name (`too_many_variables_asked`).
 
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
 `t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
-`t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107` and `t1115`;
+`t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107`, `t1115`,
+`t1123`–`t1126` and `t1129`;
 `leak/l20_for_left_early`,
 `leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
@@ -3441,7 +3445,7 @@ are in `t1048`–`t1053`. Up to `t1078`, the compiler before this fix crashes in
 `t1016` and `t1074`, hands gcc code that doesn't compile in `t1017` and `t1063`,
 passes `t1077`, and refuses or gets wrong the others.
 
-## F-OURO-51 — code that the interpreter runs didn't share the compiled code's variables and history — FIXED + CONSTRAINT (#502, #471, #458, #437, #270)
+## F-OURO-51 — code that the interpreter runs didn't share the compiled code's variables and history — FIXED + CONSTRAINT (#502, #471, #458, #437, #507, #270)
 
 **BUG, silent-wrong.** `eval` text, and a file loaded while the program runs, go
 through the interpreter. It found a module variable only if that variable
@@ -3488,6 +3492,11 @@ print of (prev of x)               VM 2   AOT 1
 - *`state_at` sees every name* (#437), so a program that mentions it records all.
 - *A loaded file that assigns the program's variables* assigns the ones that
   compiled code uses.
+- *What text makes in a function belongs to that call* (#507): the function finds
+  it from then on, a closure made there keeps it, and no other call sees it
+  (`aot_text_begin`, `text_env_of`). It used to end up in the program's or the
+  imported module's environment. So every call of a function that can run text has
+  an environment of its own, as in the VM; other functions don't pay for it.
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
@@ -3499,11 +3508,11 @@ comes to the load (`rtrefuse/load_replaces_function`); one that never runs does
 no harm (`t1101`).
 
 **Still different.** Text put together at run time can't see the function's own
-variables (#484). A variable that the text makes in a function is still there
-after the call (#507).
+variables (#484). The frames of an error raised in text end at the function that
+called `eval`; the VM lists its callers too.
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
-`t1066`, `t1101`, `t1111`–`t1114` and `t1117`. Up to `t1101`, the compiler
+`t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127` and `t1128`. Up to `t1101`, the compiler
 before this fix gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`,
 `t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses
 the others.
@@ -3574,7 +3583,8 @@ them, and most are older than the change that added the first tests here.
 
 - *Such a question needs an error handler*, and a call has eight. When the program
   uses all eight, the question is asked from a function made for it
-  (`cg_ask_elsewhere`).
+  (`cg_ask_elsewhere`). That one finds a variable only by its name, so a variable
+  that is asked about there isn't kept in a slot (`cg_scan_asked`).
 - *A question about the past* (`where`, `why` or `how is x at LINE`, `when N`)
   looks the value up first: without one the answer is null (`cg_ask_past`).
 - *A closure sees names where `compiler.c` looks for them* (`cg_scan_captures`):
@@ -3587,18 +3597,27 @@ them, and most are older than the change that added the first tests here.
   assigns to.
 - *`dispatch of [table, key, x]`* is one instruction unless the file binds the
   name, so what another file makes of it changes nothing. The AOT compiler has the
-  same rule (`fix_dispatch`, `t1119`, `t1121`).
-- *A default's line* is the one described in F-OURO-50, with its exception; an
-  error in a lambda names the lambda's line.
+  same rule (`fix_dispatch`, `t1119`, `t1121`). Where the name can have a new
+  value it calls what the name holds then (`t1131`).
+- *A default's line* is the one described in F-OURO-50, with its exception, here
+  also for a default that goes on over several lines
+  (`test/programs/default_lambda_lines`); an error in a lambda names the lambda's
+  line.
 - *A loop or branch over 65535 bytes* is refused with its line.
-- *The front-end's limits* are the parser's (#469): 16 parameters, 64 cases, 63
-  nested levels, 8 nested `try`.
+- *The front-end's limits* are the parser's (#469): 16 parameters, 64 cases, 64
+  names in a pattern, 1024 arms of an `if`, 63 nested levels, 8 nested `try`.
+  Still missing are the depth of an expression and the length of a literal (#509).
 
-**Refused:** a question about `__loop_iterations__` other than its value. The VM
-counts its assignments, which this compiler makes at other places. And a closure
-or default that asks how often a variable was assigned (`when is x`), in a
-program that also asks about the past of that name: only a store that isn't
-recorded leaves that count alone.
+**Refused:**
+
+- A question about `__loop_iterations__` other than its value. The VM counts its
+  assignments, which this compiler makes at other places.
+- A closure or default that asks how often a variable of the function around it was
+  assigned (`when is x`), in a program that also asks about the past of that name,
+  if the function itself doesn't: only a store that isn't recorded would keep the
+  history right, and that one leaves the count alone.
+- A question about the variable of a `for` inside eight `try`, where the loop has no
+  environment of its own: the variable has no name there.
 
 **Not the same yet:**
 
@@ -3623,8 +3642,9 @@ recorded leaves that count alone.
 `loop_variables`, `loop_rules_upstream` (the four programs of #497),
 `listcomp_interr_boundary`, `slot_or_name`, `default_lines`,
 `parameter_questions`, `observer_questions`, `closure_questions`, `node_names`,
-`questions_in_try`, `default_counts`, `dispatch_fixed` and `parser_limits`; the
-gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
+`questions_in_try`, `questions_in_try_locals`, `counts_in_closures`,
+`default_counts`, `default_question_lines`, `default_lambda_lines`,
+`dispatch_fixed` and `parser_limits`; the gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
 for a jump" and "refused by name" in `test/run.sh`.
 
 ## F-OURO-54 — almost every number was a box on the heap — FIXED (#422)
@@ -3664,6 +3684,7 @@ keeps its state in a dict, so its K stays far above `aot/k_budget.txt` (#333).
 **Fixtures.** `t1079_number_kinds`, `t1080_number_loops`,
 `t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1104_callee_order`,
 `t1105_builtin_name_bound`, `t1108_index_kinds`, `t1109_field_kinds`,
-`t1120_no_result`, `t1083_number_prototypes` with `number_kind_emission.py`,
+`t1120_no_result`, `t1130_field_from_own_name`, `t1083_number_prototypes` with
+`number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.

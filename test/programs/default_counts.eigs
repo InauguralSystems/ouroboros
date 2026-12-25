@@ -1,5 +1,6 @@
 # `when is` in a parameter's default: 1 for a value the caller gave, and one
-# more once the parameter's own default has run.
+# more once the parameter's own default has run. (Passes before the fix as well; it
+# guards the counts of parameters in defaults.)
 define counts(g, p is (when is g), q is [(when is g), (when is p), (when is q)]) as:
     return [p, q]
 print of (counts of 1)

@@ -1,0 +1,37 @@
+# A function stores a variable of the module in a field and assigns to the variable,
+# also its own value. The field gets whatever number the variable has.
+last is num of "3"
+define keep(d, k) as:
+    d[k] is last
+    last is last
+    return 0
+e is {}
+keep of [e, "a"]
+print of (e.a + 1)
+best is 3
+low is floor of 2.5
+define shift(d, k) as:
+    d[k] is low
+    low is best
+    return 0
+shift of [e, "b"]
+shift of [e, "c"]
+print of [e.b + e.c, e]
+count is 0
+define make(d) as:
+    define put(k) as:
+        d[k] is count
+        count is count
+    return put
+put is make of e
+put of "d"
+count is count + 1.5
+put of "e"
+print of e
+total is 0.0
+define add(d, x) as:
+    d.total is total
+    total is total + x
+    d.after is total
+    return d
+print of [add of [{}, 2], add of [{}, 3], total]

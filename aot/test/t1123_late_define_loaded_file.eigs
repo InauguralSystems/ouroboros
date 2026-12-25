@@ -1,0 +1,18 @@
+# A function that runs before the `define` further down, but uses its name only
+# later. A file that the program loads while it runs finds the function.
+define user(n) as:
+    if n > 0:
+        return scale of n
+    return 0
+define load(n) as:
+    load_file of "_late_part.eigs"
+    return n
+print of (user of 0)
+define scale(x) as:
+    return x * 10
+print of (load of 2)
+print of (user of 3)
+if (user of 1) == 10:
+    load_file of "_late_part.eigs"
+for i in range of 2:
+    load_file of "_late_part.eigs"

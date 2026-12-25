@@ -1,0 +1,41 @@
+# A function defined further down, whose name is a variable of an earlier function
+# in one of its branches only: in the other one it is the function.
+define user(n) as:
+    if n > 1:
+        local scale is n * 2
+        return scale
+    return scale of n
+print of (user of 2)
+define in_loop(n) as:
+    local out is []
+    for i in range of n:
+        if i == 1:
+            local scale is i + 0.5
+        append of [out, i]
+        if i > 0:
+            append of [out, scale]
+    return out
+print of (in_loop of 3)
+define text(n) as:
+    if n == 0:
+        local scale is "none"
+    else:
+        return [n, (scale of n)]
+    return scale
+print of (text of 0)
+define scale(x) as:
+    return x + 1
+print of [user of 1, user of 5]
+print of [text of 0, text of 4]
+print of (scale of 9)
+define early(n) as:
+    try:
+        if n > 1:
+            local later is n
+        return later of n
+    catch e:
+        return e.message
+print of [early of 1, early of 2]
+define later(x) as:
+    return x * 3
+print of [early of 1, early of 2]

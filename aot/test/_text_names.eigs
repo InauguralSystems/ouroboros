@@ -1,0 +1,16 @@
+define calc(text) as:
+    return eval of text
+define biggest(xs) as:
+    return max of xs
+define size(xs) as:
+    return len of xs
+level is 3
+define change(text) as:
+    eval of text
+    return level
+define fresh(text) as:
+    eval of text
+    try:
+        return made_up
+    catch e:
+        return e.message

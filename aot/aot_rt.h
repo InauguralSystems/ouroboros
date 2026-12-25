@@ -224,7 +224,8 @@ typedef struct AotScope { AotForOwned own; Value *defs; } AotScope;
 static EigsSlot aot_scope_mark;
 static void aot_scope_end(Value *defs);
 /* The body of a `catch` whose variable lives in an environment, because the
- * observer or `eval` text looks for it by name. While the body runs, `eval`
+ * observer or `eval` text looks for it by name; or a call of a function that
+ * runs such text, which can make names of its own. Until it ends, `eval`
  * starts from there (aot_call_vm_builtin). */
 typedef struct AotHandler { AotForOwned own; Env *env, *outer; int frame; } AotHandler;
 static EigsSlot aot_handler_mark;
@@ -862,9 +863,12 @@ static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
  * makes room for 24 KB a call, 97 MB in all: Linux keeps 128 MB free for the
  * stack of a program. Only the pages that are used take memory, but all of them
  * count where the address space is limited (`ulimit -v`): there the workers
- * keep the usual size, so that as many as before can start. */
+ * keep the usual size, so that as many as before can start. A program without
+ * recursion (AOT_RECURSES) doesn't need this, and its workers start faster
+ * without: glibc doesn't keep stacks of that size for the next one. */
 #define AOT_STACK_ROOM ((size_t)AOT_FRAMES_MAX * (24 << 10) + (1 << 20))
-#define AOT_STACK_LEFT (256 << 10)      /* for the runtime, and to raise the error */
+/* What stays free of a stack: for the runtime, and to raise the error. */
+#define AOT_STACK_LEFT(size) ((size) / 4 < 256 << 10 ? (size) / 4 : 256 << 10)
 extern char **environ;
 static void aot_know_stack(int worker) {
 #ifdef __linux__
@@ -875,25 +879,30 @@ static void aot_know_stack(int worker) {
         for (char **e = environ; e && *e; e++)
             if ((uintptr_t)*e > top) top = (uintptr_t)*e + strlen(*e);
         if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < top)
-            aot_stack_floor = top - limit.rlim_cur + AOT_STACK_LEFT;
+            aot_stack_floor = top - limit.rlim_cur + AOT_STACK_LEFT(limit.rlim_cur);
         return;
     }
     pthread_attr_t attr;
     if (pthread_getattr_np(pthread_self(), &attr) != 0) return;
     void *lowest; size_t size, guard;
     if (pthread_attr_getstack(&attr, &lowest, &size) == 0 && pthread_attr_getguardsize(&attr, &guard) == 0)
-        aot_stack_floor = (uintptr_t)lowest + guard + AOT_STACK_LEFT;
+        aot_stack_floor = (uintptr_t)lowest + guard + AOT_STACK_LEFT(size);
     pthread_attr_destroy(&attr);
 #else
     (void)worker;
 #endif
 }
+/* A program that this one starts (exec_capture) gets the limit from before. */
+static struct rlimit aot_stack_before;
+static void aot_child_stack(void) { setrlimit(RLIMIT_STACK, &aot_stack_before); }
 static void aot_deep_stacks(void) {
     const rlim_t room = AOT_STACK_ROOM;
     struct rlimit limit;
     if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < room) {
+        aot_stack_before = limit;
         limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || limit.rlim_max > room ? room : limit.rlim_max;
-        setrlimit(RLIMIT_STACK, &limit);    /* Linux looks when the stack grows */
+        if (setrlimit(RLIMIT_STACK, &limit) == 0)   /* Linux looks when the stack grows */
+            pthread_atfork(NULL, NULL, aot_child_stack);
     }
 #ifdef __GLIBC__
     pthread_attr_t attr;                    /* for the threads that `spawn` makes */
@@ -907,7 +916,9 @@ static void aot_deep_stacks(void) {
 
 /* ---- lifecycle ---- */
 static Env *aot_boot(void) {
+#ifdef AOT_RECURSES
     aot_deep_stacks();
+#endif
     EigsState *st = eigs_open();           /* new + attach + init runtime + builtins */
     if (!st) { fprintf(stderr, "aot: eigs_open failed\n"); exit(1); }
     /* Pretend-caught for the whole run (#103, comment at the top): rt_error
@@ -1205,15 +1216,17 @@ static void aot_set(Env *g, const char *name, Value *val) {
     env_set_local_owned(g, name, val);     /* adopts val's birth ref */
 }
 
-/* `name` is the source spelling, and the first name in the environment. */
-static void aot_handler_begin(AotHandler *h, const char *name) {
+static void aot_text_begin(AotHandler *h) {
     AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
     h->outer = f->module;
-    h->env = env_new(h->outer ? h->outer : g_global_env);
+    f->module = h->env = env_new(aot_code_env());
+    aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
+}
+/* `name` is the source spelling, and the first name in the environment. */
+static void aot_handler_begin(AotHandler *h, const char *name) {
+    aot_text_begin(h);
     h->env->is_loop_env = 1;    /* like OP_LOOP_ENV_FRESH */
     aot_set(h->env, name, aot_take_error_value());
-    f->module = h->env;
-    aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
 }
 static inline void aot_handler_close(AotHandler *h) { aot_owned_close(&h->own); }
 static void aot_env_saved_begin(AotEnvSaved *r, Env *env, const char *name, Value *saved) {
@@ -3096,12 +3109,15 @@ static inline int aot_env_bound(Env *e, const char *name) {
     int i = -1, d = 0;
     return env_resolve_chain(e, name, env_hash_name(name), &i, &d) != NULL;
 }
-/* The environment of `name` for code in a `catch`, or in a closure made there,
- * where `eval` text can declare names of its own: `scope` is the handler's. */
-static Env *aot_text_env(Env *scope, const char *name) {
+/* The environment of `name` for code in a function or `catch` where `eval` text
+ * can make names of its own, or in a closure made there: one from `scope` (an
+ * AotHandler's) outwards that has the name, else `outside`. */
+static Env *aot_text_env(Env *scope, const char *name, Env *outside) {
     int i = -1, d = 0;
     Env *home = env_resolve_chain(scope, name, env_hash_name(name), &i, &d);
-    return home && home->is_loop_env ? home : g_global_env;
+    for (Env *e = scope; home && e && e != outside; e = e->parent)
+        if (e == home) return home;
+    return outside;
 }
 static Value *aot_observe_of(Env *e, const char *name, int band) {
     if (band != 0) return AOT_FOREIGN(builtin_observe(NULL));
@@ -3911,7 +3927,9 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     /* A worker has no `<module>` frame, so it can go one call deeper. */
     if (!cb.prev && value_owner()) {
         aot_depth = -1;
+#ifdef AOT_RECURSES
         if (!aot_stack_floor) aot_know_stack(1);
+#endif
     }
     int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
     long tensor_mark = aot_tframe_enter();
@@ -4847,6 +4865,23 @@ static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     if (native && res == ctx) val_incref(res);
     return res;
 }
+/* The same for `dispatch` called by name or as a value: `arg` is its list. An
+ * interpreted function's result has a reference of its own. builtin_dispatch
+ * doesn't say so, and aot_finish_call would add another one (EigenScript#3301). */
+static Value *aot_dispatch_named(Value *arg) {
+    Value *fn = NULL;
+    if (arg && arg->type == VAL_LIST && arg->data.list.count == 3) {
+        EIGS_VIEW(table_view); EIGS_VIEW(key_view); EIGS_VIEW(ctx_view);
+        Value *key = list_get_view(arg, 1, &key_view);
+        if (key && val_is_number(key))
+            fn = aot_dispatch_target(list_get_view(arg, 0, &table_view), aot_num_proven(key));
+        if (fn && fn->type == VAL_BUILTIN) aot_single_arg(fn, list_get_view(arg, 2, &ctx_view));
+    }
+    int interpreted = fn && fn->type == VAL_FN;
+    Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, arg)));
+    aot_single_list_target = NULL;
+    return interpreted ? aot_settle_owned(arg, res) : res;
+}
 static inline Value *aot_dispatched(Value *res) {
     if (g_has_error) {
         val_decref(res);
@@ -5324,6 +5359,7 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
         return res;
     }
     if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
+    if (fn->data.builtin == builtin_dispatch) return aot_dispatch_named(arg);
     return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
 }
 

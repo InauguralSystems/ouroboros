@@ -1,0 +1,78 @@
+# An error in an expression over several lines names the line of the operation
+# that fails, also where a line starts with the operator, a comma or a closing
+# parenthesis, and after an `and` or `or` in the middle of it.
+define one(x) as:
+    return x
+define plus(a, b) as:
+    return (a + b
+        + bad)
+define plus_call(a, b) as:
+    return (a + b
+        + (one of bad))
+define plus_field(a, b) as:
+    return (a + b
+        + a.field)
+define plus_index(a, b) as:
+    return (a + b
+        + [1, 2][a + 5])
+define both(a, b) as:
+    return ((a and b)
+        and bad)
+define either(a, b) as:
+    return (a == b
+        or bad)
+define comma(a, b) as:
+    return [a + b
+        , bad]
+define argument(a, b) as:
+    return one of (a + b
+        + b + "s")
+define closing(a, b) as:
+    return ((a and b
+        ) + bad)
+define third(a, b) as:
+    return (a + b
+        + a
+        + b
+        + bad)
+define entry(a, b) as:
+    x is {"k": a + b
+        , "j": bad}
+    return x
+define product(a, b) as:
+    x is (a * b
+        + b * a
+        - a * bad)
+    return x
+define converted(a, b) as:
+    x is (a * b
+        + b * a
+        - (num of "zz"))
+    return x
+define after_or(a, b) as:
+    return ((a or
+        b)
+        + "text")
+define after_and(a, b) as:
+    return ((a
+        and b) * "text")
+define negated(a, b) as:
+    return (- (a + b)
+        * "text")
+define not_and(a, b) as:
+    return ((not (a
+        and b))
+        + 1)
+define compared(a, b) as:
+    return (a + b
+        < "text")
+define nested(a, b) as:
+    return one of [
+        a
+        + (b
+        - "text")]
+for f in [plus, plus_call, plus_field, plus_index, both, either, comma, argument, closing, third, entry, product, converted, after_or, after_and, negated, not_and, compared, nested]:
+    try:
+        print of (f of [1, 2])
+    catch e:
+        print of [e.line, e.message]

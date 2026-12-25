@@ -1,0 +1,1 @@
+- A name that `eval` text makes in a function of a compiled program belongs to that call, as in the interpreter (#507): the function and the closures made there find it, and nobody else does. It became a variable of the program or of the imported module, where it could also hide a builtin.

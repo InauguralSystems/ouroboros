@@ -1,1 +1,2 @@
 - `dispatch of [table, key, x]` stays the builtin in a file that doesn't bind the name, also when another file of the program does. That holds in compiled programs and in programs run by the self-hosting compiler.
+- `dispatch` as a value (`d is dispatch`), or called by name in a program that uses `eval`, hands its function one argument too. A compiled function with several parameters got the elements of a list.

@@ -518,8 +518,8 @@ and run on threads since each call keeps its observed variables to itself
    Parity-verified vs the VM (`test/run.sh`).
 2. **numeric functions DONE** — a parameter, result or variable that only ever
    holds integers is an `int64_t`, one that only holds floats a `double`, with
-   forward prototypes (recursion/mutual recursion). `fib(32)`: ~@@@× over the VM.
-   See *Functions over numbers* below.
+   forward prototypes (recursion/mutual recursion). See *Functions over numbers*
+   below.
 3. **typed numeric buffers DONE** (checked path) — `buffer of N` / `zeros of N`
    become C `Value*`; element read/write via `aot_buf_get`/`aot_buf_set` (integer
    check + negative-index resolve + bounds), `len of buf` via `aot_buf_len`.
@@ -646,8 +646,8 @@ scan of a buffer and a `range` loop cost in instructions, and
 `test/call_cost.py` checks it.
 
 **Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
-receive their buffers as `Value*`. The compiler can also keep `k` boxed, even
-when the caller passes a number. For `out[i] is src[i] * k`, the row-map and
+receive their buffers as `Value*`. `k` is a C number when every call passes the
+same kind of number, and stays boxed otherwise. For `out[i] is src[i] * k`, the row-map and
 output-column SIMD emitters can broadcast `k` directly only when it has native
 numeric storage. With a boxed factor the loop uses ordinary scalar arithmetic.
 `test/t647_rowmap_offsets` and `test/_simd_emission` check both cases.

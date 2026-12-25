@@ -272,10 +272,15 @@ reject_one "f is ($ps) => p0" 1 "lambda exceeds 16 parameters"
 reject_one "match 1:
 $(for k in $(seq 65); do printf '    case %d:\n        print of 1\n' "$k"; done)" 130 "match exceeds 64 cases"
 reject_one "$(for k in $(seq 0 64); do printf "%${k}sif 1:\n" ''; done)
-$(printf '%65s' '')print of 1" 65 "indent too deep"
+$(printf '%65s' '')print of 1" 65 "Syntax error line 65: indent too deep"
 reject_one "$(for k in $(seq 0 8); do printf "%${k}stry:\n" ''; done)
 $(printf '%9s' '')print of 1
 $(for k in $(seq 8 -1 0); do printf "%${k}scatch e:\n%${k}s print of 2\n" '' ''; done)" 9 "'try' nested more than 8 deep"
+reject_one "[$(seq -s ', ' -f 'p%.0f' 0 64)] is [1]" 1 "destructuring pattern exceeds 64 names"
+reject_one "x is 1
+if x == 0:
+    print of 0
+$(for k in $(seq 1024); do printf 'elif x == %d:\n    print of 1\n' "$k"; done)" 2050 "too many elif branches"
 
 # Inverse-direction rejects (#101): reject_one's population is parse/lex-time
 # errors the FRONT-END must refuse. This tier is the complement — programs the
@@ -369,6 +374,74 @@ long_block 'for i in [1, 2, 3]:' 5000 refused
 long_block 'loop while s < 5:' 5000 refused
 long_block 'if n == 1:' 5000 refused
 
+# `dispatch` with a list of three is one instruction, except in a program that
+# binds the name itself (compiler.c, scan_dispatch_rebind). One binding would
+# hide the others, so each has a program of its own.
+echo "--- a program that binds dispatch ---"
+binds_dispatch() {   # binds_dispatch PROGRAM
+  printf '%s\n' 'define zero(x) as:
+    return ["zero", x]
+define one(x) as:
+    return ["one", x]
+table is [zero, one]
+define mine(list) as:
+    return ["mine", len of list]' "$1" > "$OURO_TMP"/ouro_binds.eigs
+  c_out="$(timeout 20 "$EIGS" "$OURO_TMP"/ouro_binds.eigs 2>&1)"; c_rc=$?
+  o_out="$(timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_binds.eigs 2>&1)"; o_rc=$?
+  if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -n "$c_out" ] && [ "$c_out" = "$o_out" ]; then
+    echo "PASS: binds dispatch [$(printf '%s' "$1" | tr '\n' ';')]"
+  else
+    echo "FAIL: binds dispatch [$(printf '%s' "$1" | tr '\n' ';')] (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+  fi
+  rm -f "$OURO_TMP"/ouro_binds.eigs
+}
+binds_dispatch 'dispatch is mine
+print of (dispatch of [table, 1, 5])'
+binds_dispatch 'define f() as:
+    return dispatch of [table, 1, 5]
+print of (f of [])
+dispatch is mine
+print of (f of [])'
+binds_dispatch 'define f(a) as:
+    if a:
+        dispatch is mine
+    return dispatch of [table, 1, 5]
+print of [f of 0, f of 1, f of 0]'
+binds_dispatch 'define f(x) as:
+    local dispatch is mine
+    return dispatch of [table, 1, x]
+print of [f of 5, dispatch of [table, 0, 6]]'
+binds_dispatch 'define f(dispatch) as:
+    return dispatch of [table, 1, 5]
+print of [f of mine, dispatch of [table, 0, 6]]'
+binds_dispatch 'define f(a, dispatch is mine) as:
+    return dispatch of [table, 1, a]
+print of [f of 1, dispatch of [table, 0, 6]]'
+binds_dispatch 'f is (dispatch) => dispatch of [table, 1, 5]
+print of [f of mine, dispatch of [table, 0, 6]]'
+binds_dispatch 'define dispatch(a, b, c) as:
+    return ["defined", b, c]
+print of (dispatch of [table, 1, 5])'
+binds_dispatch 'define f(x) as:
+    define dispatch(a) as:
+        return ["nested", a[1:]]
+    return dispatch of [table, 1, x]
+print of [f of 5, dispatch of [table, 0, 6]]'
+binds_dispatch 'for dispatch in [mine]:
+    print of (dispatch of [table, 1, 5])
+print of (dispatch of [table, 0, 6])'
+binds_dispatch 'print of [dispatch of [table, 1, 5] for dispatch in [mine]]
+print of (dispatch of [table, 0, 6])'
+binds_dispatch 'try:
+    throw of mine
+catch dispatch:
+    print of (dispatch of [table, 1, 5])
+print of (dispatch of [table, 0, 6])'
+binds_dispatch '[dispatch, b] is [mine, 2]
+print of (dispatch of [table, 1, 5])'
+binds_dispatch 'eval of ("dispatch is " + "mine")
+print of (dispatch of [table, 1, 5])'
+
 # Programs that the C evaluator runs and that a descriptor can't express
 # (F-OURO-53). A refusal by name is right here, a wrong answer isn't.
 echo "--- refused by name (the C evaluator runs them) ---"
@@ -397,10 +470,26 @@ refused_by_name 'define f(n, p is 3, q is (when is p)) as:
 define h(p) as:
     return prev of p
 print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
+refused_by_name 'define f(p) as:
+    p is p + 1
+    define g(a, b is (when is p)) as:
+        return b
+    return g of 5
+define h(p) as:
+    return prev of p
+print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
 refused_by_name 'n is 3
 loop while n > 0:
     n is n - 1
 print of (when is __loop_iterations__)' "only its value can be asked of __loop_iterations__"
+# Eight handlers are open, and the variable of the loop has no name in the
+# environment for the function that would have to ask.
+refused_by_name "define f(xs) as:
+    for x in xs:
+$(for k in $(seq 8 15); do printf "%${k}stry:\n" ''; done)
+                print of (report of x)
+$(for k in $(seq 15 -1 8); do printf "%${k}scatch e:\n%${k}s print of e\n" '' ''; done)
+f of ([1, 2])" "a question to the observer about 'x' inside 8 'try' is not supported here (line 11)"
 # Where a variable was at a line, asked while this one has no record, but another
 # one of its name (here the module's) has one there.
 refused_by_name 'p is 5

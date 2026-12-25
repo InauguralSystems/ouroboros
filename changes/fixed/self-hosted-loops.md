@@ -5,5 +5,6 @@
 - In programs run by the self-hosting compiler, `report of`, `stable of` and the like count only the assignments of a parameter, not the argument; they answer for the variable of a loop, where the program stopped; and `observe of x` answers about the variable instead of always the same. A question inside a list comprehension sees the function's history.
 - In programs run by the self-hosting compiler, a `for` over a parameter puts back the value that the parameter has once the list has been evaluated, and assigning a name in a function leaves an import of that name alone.
 - In programs run by the self-hosting compiler, `where is`, `why is` and `how is` answer for a variable without a record, where the program stopped, and with `at LINE` or `when N` also for a parameter.
+- Programs run by the self-hosting compiler can ask an observer question about a function's variable inside eight `try`.
 - In programs run by the self-hosting compiler, an error in a lambda names the lambda's line, and a loop or branch that is too long for the interpreter's jumps is refused with its line.
 - Programs run by the self-hosting compiler no longer see its variables `argv` and `source`.

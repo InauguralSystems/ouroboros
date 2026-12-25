@@ -1,0 +1,90 @@
+# Names that `eval` text makes in a function belong to that call: the function
+# finds them, closures made in it do too, and nobody else.
+define message(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+define run(text) as:
+    eval of text
+    return zork + 1
+print of [message of [run, "zork is 5"], message of [run, "1"]]
+define repeat(n) as:
+    local out is []
+    eval of "seen is 0"
+    for i in range of n:
+        eval of "seen is seen + 10"
+        append of [out, seen]
+    loop while seen > 10:
+        eval of "seen is seen - 15"
+        append of [out, seen]
+    return out
+print of (repeat of 3)
+print of (message of [(x) => seen, 0])
+define maker(text) as:
+    define show(t) as:
+        return eval of t
+    eval of text
+    return [show, (t) => hidden + t]
+first is maker of "hidden is 41"
+second is maker of "hidden is 10"
+print of [first[0] of "hidden + 1", first[1] of 1]
+second[0] of "hidden is hidden + 1"
+print of [second[1] of 1, first[1] of 1]
+define with_default(a, b is eval of "dd is 4\ndd + 1") as:
+    return [a, b, dd]
+print of [message of [with_default, 1], (with_default of 1)[1]]
+total is 0
+define bump(text) as:
+    eval of "total is total + 1"
+    eval of text
+    total is total + 10
+    return total
+print of [bump of "1", total]
+print of [bump of "local total is 1000", total]
+label is "outside"
+define shadow(text) as:
+    eval of text
+    return label
+print of [shadow of "1", shadow of "local label is \"inside\"", label]
+define fails(text) as:
+    eval of "tmp is 3"
+    eval of text
+    return tmp
+define caught(text) as:
+    try:
+        return fails of text
+    catch e:
+        return [e, message of [(x) => tmp, 0]]
+for i in range of 3:
+    print of [caught of "throw of \"stop\"", caught of "tmp is tmp + 1"]
+define deep(n) as:
+    eval of "lev is 7"
+    if n == 0:
+        throw of "bottom"
+    return deep of (n - 1)
+print of [message of [(x) => (caught_deep of x), 20]]
+define caught_deep(n) as:
+    try:
+        return deep of n
+    catch e:
+        return [e, message of [(x) => lev, 0]]
+print of (caught_deep of 20)
+define leaves(n) as:
+    for i in range of 5:
+        eval of "k is i_from + 1"
+        if i == n:
+            return k
+    return 0 - 1
+i_from is 4
+print of [leaves of 0, leaves of 3, leaves of 9]
+v is 1
+v is 2
+define questions(text) as:
+    eval of text
+    return [what is v, when is v, prev of v]
+print of [questions of "v is 3", questions of "local v is 50", what is v]
+define helper_text(text) as:
+    eval of "define sq(x) as:\n    return x * x"
+    return [sq of 5, eval of text]
+print of [helper_text of "sq of 6", message of [(x) => sq of x, 2]]

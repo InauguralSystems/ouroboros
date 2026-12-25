@@ -1,20 +1,34 @@
 #!/bin/bash
 # When the C stack runs out before the VM's limit of 4096 calls, a compiled program
 # ends with the VM's error, not with a crash (#466). That takes a stack that can't
-# grow: 4 MB, for frames of more than 20 KB.
+# grow: 4 MB, for frames of more than 20 KB. A much smaller one still has to do for
+# a program that needs little, and what the program starts gets the same limit.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d /tmp/aot_small_stack.XXXXXX)
 trap 'rm -rf "$T"' EXIT
-if ! bash build.sh test/t1118_deep_big_frames.eigs "$T/bin" > "$T/build.log" 2>&1; then
-    echo 'FAIL: small_stack (BUILD FAIL)'
-    tail -3 "$T/build.log"
-    exit 1
-fi
+fail() { echo "FAIL: small_stack ($1)"; exit 1; }
+build() {
+    bash build.sh "$1" "$2" > "$T/build.log" 2>&1 || { tail -3 "$T/build.log"; fail 'BUILD FAIL'; }
+}
+build test/t1118_deep_big_frames.eigs "$T/bin"
 ( ulimit -s 4096 && timeout 60 "$T/bin" ) > "$T/out" 2> "$T/err"
 rc=$?
 if [ "$rc" -ne 1 ] || [ -s "$T/out" ] || ! head -1 "$T/err" | grep -q '^Error .*: call stack overflow$'; then
-    echo "FAIL: small_stack (rc=$rc, got '$(head -c 160 "$T/out" "$T/err" | tr '\n' '|')')"
-    exit 1
+    fail "rc=$rc, got '$(head -c 160 "$T/out" "$T/err" | tr '\n' '|')'"
 fi
+cat > "$T/small.eigs" <<'EIGS'
+define down(n) as:
+    if n == 0:
+        return 0
+    return 1 + (down of (n - 1))
+print of (down of 500)
+print of (exec_capture of ["sh", "-c", "ulimit -s"])
+EIGS
+build "$T/small.eigs" "$T/small"
+for kb in 256 2048; do
+    got=$( (ulimit -s $kb && timeout 60 "$T/small") 2>&1 | head -c 160)
+    [ "$got" = "500
+[0, \"$kb\\n\"]" ] || fail "with $kb KB, got '$(echo "$got" | tr '\n' '|')'"
+done
 echo 'PASS: small_stack (a stack that runs out is an error, not a crash)'

@@ -270,7 +270,8 @@ define _tokenize_at(source, original, offset, nesting) as:
                     # Emit indent/dedent
                     current_indent is indent_stack[(len of indent_stack) - 1]
                     if spaces > current_indent:
-                        _p_limit of [(len of indent_stack), 64, line, "indent too deep (max 64 levels)"]
+                        if (len of indent_stack) >= 64:
+                            throw of ("ouroboros: Syntax error line " + (str of line) + ": indent too deep (max 64 levels)")
                         append of [indent_stack, spaces]
                         append of [tokens, ["indent", null, line]]
                     else:
@@ -701,10 +702,10 @@ define _tokenize_at(source, original, offset, nesting) as:
 
 # The tokens, the position, and the line of the expression that was parsed last:
 # as in parser.c, the line of its outermost operator, `of`, `[`, field name or
-# bracket, or else of its first token. Parentheses don't count. Last, how many
-# `try` bodies of the same function are open.
+# bracket, or else of its first token. Parentheses don't count. Then how many
+# `try` bodies of the same function are open, and how many `if` and `elif` arms.
 define _parser_new(tokens) as:
-    return [tokens, 0, 0, 0]
+    return [tokens, 0, 0, 0, 0]
 
 define _p_pos(p) as:
     return p[1]
@@ -725,32 +726,63 @@ define _p_peek_val(p) as:
     tok is _p_cur of p
     return tok[1]
 
-define _p_op_line(p) as:
-    local tok is _p_cur of p
-    if len of tok > 3:
-        return 0
-    return tok[2]
-
 # Does a token from `first` up to here give an expression a line other than `line`?
+# A lambda is one part of it, on the line where it begins: see _p_parse_primary.
 define _p_spans(p, first, line) as:
     loop while first < p[1]:
         local tok is p[0][first]
-        if (tok[2] != line) and (not (has_key of [_no_line, tok[0]])):
+        local is_lambda is (tok[0] == "lparen") and ((len of tok) > 3)
+        if (tok[2] != line) and (is_lambda or (not (has_key of [_no_line, tok[0]]))):
             return 1
         first is first + 1
+        if is_lambda:
+            first is tok[3]
     return 0
 _no_line is {"lparen": 1, "rparen": 1, "rbracket": 1, "rbrace": 1, "comma": 1, "colon": 1}
 
-# The VM restores the line left by the evaluated RHS after a successful
-# operator. That is the line of its last token, a bracket that closes aside.
-define _p_finish_binop(node, p) as:
+# `left`, the operator that comes next, and the right side, which `parse` reads.
+# The 5th element is the operator's line (0 between the pieces of an f-string),
+# the 6th the line that is in force after it. The VM goes back to the line that
+# the right side left: that of its last token, a bracket that closes aside.
+define _p_operator(p, left, parse) as:
+    local op is _p_cur of p
+    local line is op[2]
+    if (len of op) > 3:
+        line is 0
+    _p_advance of p
+    _p_followed of [p, left]
+    local node is ["binop", op[1], left, (parse of p), line]
     local last is p[1] - 1
     loop while has_key of [_no_line, (p[0][last])[0]]:
         last is last - 1
     append of [node, (p[0][last])[2]]
-    if node[4] > 0:
-        set_at of [p, 2, node[4]]
+    if line > 0:
+        set_at of [p, 2, line]
     return node
+
+# What follows here is evaluated right after `node`. The VM notes the line of
+# each part, compiled code only that of an operator: so if `node` ends with one,
+# the line in force after it is the one where the next part begins.
+define _p_followed(p, node) as:
+    local first is p[1]
+    loop while (first < (len of p[0])) and (_p_is_prefix of p[0][first]):
+        first is first + 1
+    if first == (len of p[0]):
+        return null
+    loop while (node[0] == "binop") or (node[0] == "unary"):
+        if node[0] == "binop":
+            set_at of [node, 5, (p[0][first])[2]]
+            node is node[3]
+        else:
+            node is node[2]
+_opens is {"lparen": 1, "lbracket": 1, "lbrace": 1, "op": 1}
+define _p_is_prefix(tok) as:
+    return (has_key of [_opens, tok[0]]) or ((tok[0] == "kw") and (tok[1] == "not"))
+
+# Is the next token one of these operators?
+define _p_at_op(p, ops) as:
+    local tok is _p_cur of p
+    return (tok[0] == "op") and (has_key of [ops, tok[1]])
 
 define _p_peek_at(p, offset) as:
     idx is p[1] + offset
@@ -777,8 +809,7 @@ define _is_reserved_dunder(name) as:
         return 0
     return ((char_at of [name, 0]) == "_") and ((char_at of [name, 1]) == "_") and ((char_at of [name, n - 2]) == "_") and ((char_at of [name, n - 1]) == "_")
 
-# The C parser's limits: MAX_INDENT, MAX_PARAMS, MAX_MATCH_CASES. Is there room
-# for one more?
+# The C parser's limits, such as MAX_PARAMS. Is there room for one more?
 define _p_limit(count, most, line, what) as:
     if count >= most:
         throw of ("ouroboros: Parse error line " + (str of line) + ": " + what)
@@ -1015,6 +1046,9 @@ define _p_parse_statement(p) as:
 
         # if
         if (_p_peek_val of p) == "if":
+            local arms is p[4]
+            _p_limit of [arms, 1024, (_p_cur of p)[2], "too many elif branches"]
+            set_at of [p, 4, arms + 1]
             _p_advance of p
             cond is _p_parse_expr of p
             _p_expect of [p, "colon"]
@@ -1033,6 +1067,7 @@ define _p_parse_statement(p) as:
                     _p_expect of [p, "colon"]
                     _p_skip_newlines of p
                     else_body is _p_parse_block of p
+            set_at of [p, 4, arms]
             return ["_line", _stmt_line, ["if", cond, if_body, else_body]]
 
         # return
@@ -1196,6 +1231,7 @@ define _p_parse_statement(p) as:
                     if (_p_peek_type of p) == "report":
                         _p_report_error of [(_p_cur of p), 0]
                     throw of f"parse error: destructuring pattern requires identifiers at line {_stmt_line}"
+                _p_limit of [(len of d_names), 64, (_p_cur of p)[2], "destructuring pattern exceeds 64 names"]
                 _p_dunder_error of (_p_cur of p)
                 append of [d_names, (_p_cur of p)[1]]
                 _p_advance of p
@@ -1234,7 +1270,7 @@ define _p_parse_statement(p) as:
             if cbase != "":
                 _p_dunder_error of cur_tok
                 _p_advance of p
-                cop_line is _p_op_line of p
+                cop_line is (_p_cur of p)[2]
                 _p_advance of p
                 cexpr is _p_parse_expr of p
                 _p_end_statement of p
@@ -1279,6 +1315,8 @@ define _p_parse_bracket(p, target) as:
         _p_advance of p
         last is null
         if (_p_peek_type of p) != "rbracket":
+            if start != null:
+                _p_followed of [p, start]
             last is _p_parse_expr of p
         _p_expect of [p, "rbracket"]
         set_at of [p, 2, line]
@@ -1305,26 +1343,14 @@ define _p_parse_pipe(p) as:
 
 define _p_parse_or(p) as:
     left is _p_parse_and of p
-    loop while (_p_peek_type of p) == "kw":
-        if (_p_peek_val of p) == "or":
-            op_line is _p_op_line of p
-            _p_advance of p
-            right is _p_parse_and of p
-            left is _p_finish_binop of [["binop", "or", left, right, op_line], p]
-        else:
-            return left
+    loop while ((_p_peek_type of p) == "kw") and ((_p_peek_val of p) == "or"):
+        left is _p_operator of [p, left, _p_parse_and]
     return left
 
 define _p_parse_and(p) as:
     left is _p_parse_not of p
-    loop while (_p_peek_type of p) == "kw":
-        if (_p_peek_val of p) == "and":
-            op_line is _p_op_line of p
-            _p_advance of p
-            right is _p_parse_not of p
-            left is _p_finish_binop of [["binop", "and", left, right, op_line], p]
-        else:
-            return left
+    loop while ((_p_peek_type of p) == "kw") and ((_p_peek_val of p) == "and"):
+        left is _p_operator of [p, left, _p_parse_not]
     return left
 
 # Word-form `not` binds below every comparison and above `and`/`or`, matching
@@ -1336,34 +1362,11 @@ define _p_parse_not(p) as:
             return _p_prefix of [p, "not", _p_parse_not]
     return _p_parse_comparison of p
 
+_comparisons is {"==": 1, "!=": 1, "<": 1, ">": 1, "<=": 1, ">=": 1}
 define _p_parse_comparison(p) as:
     left is _p_parse_bitor of p
-    if (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "==":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "==", left, _p_parse_bitor of p, op_line], p]
-        if op == "!=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "!=", left, _p_parse_bitor of p, op_line], p]
-        if op == "<":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "<", left, _p_parse_bitor of p, op_line], p]
-        if op == ">":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", ">", left, _p_parse_bitor of p, op_line], p]
-        if op == "<=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "<=", left, _p_parse_bitor of p, op_line], p]
-        if op == ">=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", ">=", left, _p_parse_bitor of p, op_line], p]
+    if _p_at_op of [p, _comparisons]:
+        return _p_operator of [p, left, _p_parse_bitor]
     return left
 
 # Compound-assignment operator -> its base binary operator. "" for a
@@ -1396,92 +1399,46 @@ define _compound_base_op(op) as:
 # Bitwise precedence (looser -> tighter): bitor | bitxor ^ bitand & shift << >>
 # Mirrors the C parser chain comparison -> bitor -> bitxor -> bitand -> shift ->
 # addition (src/parser.c). Each level is left-associative like add/mul.
+_bitor_ops is {"|": 1}
 define _p_parse_bitor(p) as:
     left is _p_parse_bitxor of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "|":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "|", left, _p_parse_bitxor of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitor_ops]:
+        left is _p_operator of [p, left, _p_parse_bitxor]
     return left
 
+_bitxor_ops is {"^": 1}
 define _p_parse_bitxor(p) as:
     left is _p_parse_bitand of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "^":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "^", left, _p_parse_bitand of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitxor_ops]:
+        left is _p_operator of [p, left, _p_parse_bitand]
     return left
 
+_bitand_ops is {"&": 1}
 define _p_parse_bitand(p) as:
     left is _p_parse_shift of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "&":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "&", left, _p_parse_shift of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitand_ops]:
+        left is _p_operator of [p, left, _p_parse_shift]
     return left
 
+_shift_ops is {"<<": 1, ">>": 1}
 define _p_parse_shift(p) as:
     left is _p_parse_add of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "<<":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "<<", left, _p_parse_add of p, op_line], p]
-        elif op == ">>":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", ">>", left, _p_parse_add of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _shift_ops]:
+        left is _p_operator of [p, left, _p_parse_add]
     return left
 
+_add_ops is {"+": 1, "-": 1}
 define _p_parse_add(p) as:
     left is _p_parse_mul of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "+":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "+", left, _p_parse_mul of p, op_line], p]
-        elif op == "-":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "-", left, _p_parse_mul of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _add_ops]:
+        left is _p_operator of [p, left, _p_parse_mul]
     return left
 
+_mul_ops is {"*": 1, "/": 1, "//": 1, "%": 1}
 define _p_parse_mul(p) as:
     left is _p_parse_unary of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "*":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "*", left, _p_parse_unary of p, op_line], p]
-        elif (op == "/") or (op == "//"):
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", op, left, _p_parse_unary of p, op_line], p]
-        elif op == "%":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "%", left, _p_parse_unary of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _mul_ops]:
+        left is _p_operator of [p, left, _p_parse_unary]
     return left
 
 # Prefix arithmetic/bitwise unary operators mirror parse_unary_body. Word-form
@@ -1745,6 +1702,7 @@ define _p_parse_primary(p) as:
             _p_expect of [p, "rparen"]
             _p_expect of [p, "arrow"]
             body is _p_parse_expr of p
+            append of [p[0][saved_pos], p[1]]             # where the lambda ends
             set_at of [p, 2, line]
             return ["lambda", params, body]
         # Not a lambda — restore and parse as grouping. Parenthesized
@@ -1791,6 +1749,7 @@ define _p_parse_primary(p) as:
             _p_advance of p
             if (_p_peek_type of p) == "rbracket":
                 break
+            _p_followed of [p, elems[-1]]
             append of [elems, _p_parse_expr of p]
         _p_expect of [p, "rbracket"]
         # C: list literals take [idx] postfix only (listcomps take none —
@@ -1802,19 +1761,17 @@ define _p_parse_primary(p) as:
     if tt == "lbrace":
         _p_advance of p
         pairs is []
-        if (_p_peek_type of p) != "rbrace":
+        loop while (_p_peek_type of p) != "rbrace":
+            if (len of pairs) > 0:
+                _p_followed of [p, val]
             key is _p_parse_expr of p
             _p_expect of [p, "colon"]
+            _p_followed of [p, key]
             val is _p_parse_expr of p
             append of [pairs, [key, val]]
-            loop while (_p_peek_type of p) == "comma":
-                _p_advance of p
-                if (_p_peek_type of p) == "rbrace":
-                    break
-                key is _p_parse_expr of p
-                _p_expect of [p, "colon"]
-                val is _p_parse_expr of p
-                append of [pairs, [key, val]]
+            if (_p_peek_type of p) != "comma":
+                break
+            _p_advance of p
         _p_expect of [p, "rbrace"]
         set_at of [p, 2, line]
         return _p_postfix_full of [p, ["dict", pairs]]

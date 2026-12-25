@@ -1,0 +1,52 @@
+# Two defaults on one line, and the caller gives the first. The second one is filed
+# under the caller's line up to its first call or jump (EigenScript#3322). These
+# call what another call, an index or a field gives, or go on after `and` and `or`.
+define same(x) as:
+    return x
+define two(x, y is "none") as:
+    return [x, y]
+define pick(k) as:
+    return two
+define tools(k) as:
+    return {"get": two, "all": [same, two]}
+define calls(a is 1, b is (pick of a) of [a, 3], c is (pick of a) of [a], d is (pick of a) of ([a, 3])) as:
+    return [b, c, d]
+print of [calls of 5, calls of []]
+define field(a is 1, b is (tools of a).get of [a, 3]) as:
+    return b
+print of [field of 5, field of []]
+define at_index(a is 1, b is 2 * (((tools of a)["all"])[0] of [a])) as:
+    return b
+print of [at_index of 5, at_index of []]
+define empty(a is 1, b is (pick of a) of [[]]) as:
+    return b
+print of (empty of 5)
+define not_fn(a is 1, b is (a and same) of [a]) as:
+    return b
+define minus(a is 1, b is -((2 >= 2) or a)) as:
+    return b
+define minus2(a is 1, b is -((2 >= 2) or (a or a))) as:
+    return b
+define minus3(a is 1, b is -((a == 1) or ((1 < a) and a))) as:
+    return b
+define times(a is 1, b is 3 * ((a == 5) or a)) as:
+    return b
+define times2(a is 1, b is 3 * ((a == 1) and a)) as:
+    return b
+define plus(a is 1, b is ((a == 5) or a) + "s") as:
+    return b
+define index(a is 1, b is [1, 2][(a == 5) or a]) as:
+    return b
+define wrong_call(a is 1, b is ((a == 5) or a) of 1) as:
+    return b
+define key(a is 1, b is {"k": 1}[(a == 5) or a]) as:
+    return b
+define member(a is 1, b is ((a == 5) or a).x) as:
+    return b
+define walk(a is 1, b is [i for i in ((a == 5) or a)]) as:
+    return b
+for f in [not_fn, minus, minus2, minus3, times, times2, plus, index, wrong_call, key, member, walk]:
+    try:
+        print of (f of 5)
+    catch e:
+        print of [e.line, e.message]

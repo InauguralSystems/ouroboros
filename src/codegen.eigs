@@ -146,7 +146,7 @@ DISPATCH_FIXED is [false]
 # of name_in_enclosing) so a write to an enclosing function's name routes to
 # SET_NAME (outward mutation) instead of allocating a fresh local.
 define cg_new(is_function) as:
-    return {"code": [], "consts": [], "const_idx": {}, "functions": [], "loops": [], "is_function": is_function, "locals": {}, "local_names": [], "next_slot": 0, "binders": {}, "param_count": 0, "enclosing": null, "lexical": {}, "lexical_depth": 0, "captured": {}, "asked": {}, "try_depth": 0, "loop_names": {}, "line": 0, "due": 0, "line_lost": 0, "body": []}
+    return {"code": [], "consts": [], "const_idx": {}, "functions": [], "loops": [], "is_function": is_function, "locals": {}, "local_names": [], "next_slot": 0, "binders": {}, "param_count": 0, "enclosing": null, "lexical": {}, "lexical_depth": 0, "captured": {}, "asked": {}, "try_depth": 0, "loop_names": {}, "line": 0, "due": 0, "line_lost": 0, "body": [], "counted": null}
 
 # A `break` or `continue` leaves the handlers and `catch` bodies that it jumps
 # out of, and the pass itself if that has an environment (`own_env`).
@@ -403,13 +403,15 @@ define cg_parts_but_patterns(node) as:
     for arm in node[2]:
         append of [parts, arm[1]]
     return parts
-# scan_for_interrogated: the names that the function itself asks about.
+# scan_for_interrogated: the names that the function itself asks about. `deep`
+# is ours: those whose question another function has to ask (cg_ask_elsewhere),
+# because `tries` handlers are open.
 define cg_asked_name(node, acc) as:
     local ie is node[2]
     if (type of ie) == "list":
         if ie[0] == "ident":
             acc[ie[1]] is 1
-define cg_scan_asked(node, acc) as:
+define cg_scan_asked(node, acc, tries, deep) as:
     if (type of node) != "list":
         return null
     if (len of node) == 0:
@@ -419,8 +421,15 @@ define cg_scan_asked(node, acc) as:
         return null
     if t == "interrogate":
         cg_asked_name of [node, acc]
+    if t == "try":
+        cg_scan_asked of [node[1], acc, tries + 1, deep]
+        return cg_scan_asked of [node[3], acc, tries, deep]
+    if (tries >= HANDLERS_MAX) and (t == "call"):
+        local name is cg_observed of node
+        if name != null:
+            deep[name] is 1
     for part in cg_parts_but_patterns of node:
-        cg_scan_asked of [part, acc]
+        cg_scan_asked of [part, acc, tries, deep]
     return null
 # scan_for_captures: the names from outside that closures in `node` mention. It
 # doesn't look at conditions, at what a `for` goes over, at the subject and the
@@ -549,22 +558,63 @@ define cg_load_name(c, name) as:
         cg_emit of [c, OP_GET_NAME]
         cg_emit_u16 of [c, cg_const of [c, name]]
 
-# Does a closure (or default, see cg_func) in `node` ask how often `name` has
-# been assigned?
-define cg_closure_counts(node, name, inside) as:
+# The variables of others that closures (and defaults, see cg_func) in `node` ask
+# `when is x` about: how often they have been assigned. `own`: the names that the
+# closures around `node` have bound themselves, null outside of any.
+define cg_closure_counts(node, own, acc) as:
     if (type of node) != "list":
-        return 0
+        return null
     if (len of node) == 0:
-        return 0
-    if (node[0] == "func") or (node[0] == "lambda"):
-        inside is 1
-    if (inside == 1) and (node[0] == "interrogate"):
-        if (node[1] == 2) and (((node[2])[0]) == "ident") and (((node[2])[1]) == name):
-            return 1
+        return null
+    local t is node[0]
+    if (t == "func") or (t == "lambda"):
+        local params is node[1]
+        if t == "func":
+            params is node[2]
+        own is cg_and_names of [own, params]
+    if own != null:
+        if t == "interrogate":
+            local asked is node[2]
+            if (node[1] == 2) and (asked[0] == "ident") and (node[3] == null) and (node[4] == null):
+                if not (has_key of [own, asked[1]]):
+                    acc[asked[1]] is 1
+        if t == "for":
+            cg_closure_counts of [node[2], own, acc]
+            return cg_closure_counts of [node[3], cg_and_names of [own, [node[1]]], acc]
+        if t == "try":
+            cg_closure_counts of [node[1], own, acc]
+            return cg_closure_counts of [node[3], cg_and_names of [own, [node[2]]], acc]
+        if t == "listcomp":
+            cg_closure_counts of [node[3], own, acc]
+            own is cg_and_names of [own, [node[2]]]
+            cg_closure_counts of [node[1], own, acc]
+            return cg_closure_counts of [node[4], own, acc]
+        if t == "func":
+            if (len of node) >= 5:
+                cg_closure_counts of [node[4], own, acc]
+            for st in node[3]:
+                cg_closure_counts of [st, own, acc]
+                local target is cg_unline of st
+                if ((target[0] == "assign") and ((len of target) >= 4)) or (target[0] == "func"):
+                    own[target[1]] is 1                # from here on
+            return null
     for part in cg_parts of node:
-        if (cg_closure_counts of [part, name, inside]) == 1:
-            return 1
-    return 0
+        cg_closure_counts of [part, own, acc]
+    return null
+define cg_and_names(names, more) as:
+    local all is {}
+    if names != null:
+        for name in keys of names:
+            all[name] is 1
+    for name in more:
+        all[name] is 1
+    return all
+
+# Does the program ask about the past of `name`, but not this function?
+define cg_hides_past(c, name) as:
+    if has_key of [c.asked, name]:
+        return false
+    return (PAST_ALL[0] == 1) or (has_key of [PAST_NAMES, name])
 
 # A store into a slot counts as an assignment, but goes into the history only
 # if its own function asks about the name (#1063). The VM's compiler notes that
@@ -572,10 +622,13 @@ define cg_closure_counts(node, name, inside) as:
 # the name in another place, this is a store that is nobody's assignment. That
 # one isn't counted: refuse if a closure or a default asks for the count.
 define cg_set_slot(c, name, slot) as:
-    if (has_key of [c.asked, name]) or ((PAST_ALL[0] == 0) and (not (has_key of [PAST_NAMES, name]))):
+    if not (cg_hides_past of [c, name]):
         cg_emit of [c, OP_SET_LOCAL]
     else:
-        if (cg_closure_counts of [c.body, name, 0]) == 1:
+        if c.counted == null:
+            c.counted is {}
+            cg_closure_counts of [c.body, null, c.counted]
+        if has_key of [c.counted, name]:
             throw of ("ouroboros: a closure or a default asks how often '" + name + "' has been assigned, in a program that also asks about the past of that name: not supported (line " + (str of c.line) + ")")
         cg_emit of [c, OP_SET_LOCAL_INTERNAL]
     cg_emit_u16 of [c, slot]
@@ -666,6 +719,20 @@ define cg_store_name(c, name, local_only) as:
 # variable x (compile_ast's AST_RELATION arms, #106, #294, #421): by its slot,
 # or by its name.
 OBSERVER_FORMS is {"report": [OP_REPORT_SLOT, OP_REPORT_NAME], "report_value": [OP_REPORT_VALUE_SLOT, OP_REPORT_VALUE_NAME], "trajectory": [OP_TRAJECTORY_SLOT, OP_TRAJECTORY_NAME], "observe": [OP_OBSERVE_VALUE_SLOT, OP_OBSERVE_VALUE_NAME]}
+define cg_unline(node) as:
+    if node[0] == "_line":
+        return node[2]
+    return node
+# The variable that such a call asks about, or null.
+define cg_observed(call) as:
+    local arg is cg_unline of call[2]
+    local callee is cg_unline of call[1]
+    if arg[0] != "ident":
+        return null
+    if callee[0] != "predicate":
+        if (callee[0] != "ident") or (not (has_key of [OBSERVER_FORMS, callee[1]])):
+            return null
+    return arg[1]
 # What they answer when the observer has no record: about a parameter that has
 # not been assigned, for example. The compiler asks that itself.
 define cg_no_record(never_assigned) as:
@@ -691,17 +758,24 @@ define cg_literal(value) as:
 # raises "observer state of x is unrecorded" here. So the question is asked in a
 # handler (`none`: its OP_TRY_BEGIN) that gives the answer.
 define cg_or_answer(c, none, answer) as:
+    local lost is c.line_lost                          # the VM's code has no jump here
     cg_emit of [c, OP_TRY_END]
     local done is cg_emit_jump of [c, OP_JUMP]
     cg_patch_jump of [c, none]
+    c.line_lost is lost
     cg_emit of [c, OP_POP]                             # the error
     cg_node of [c, answer]
     cg_patch_jump of [c, done]
-# A call can have eight handlers open (MAX_TRY_HANDLERS). Inside as many `try`,
-# a function of its own asks the question.
+    c.line_lost is lost
+# A call can have this many handlers open (MAX_TRY_HANDLERS). Inside as many
+# `try`, a function of its own asks the question. That one finds the variable
+# only by its name, so cg_func gives it no slot; a parameter has both.
+HANDLERS_MAX is 8
 define cg_no_handler_left(c) as:
-    return c.try_depth >= 8
-define cg_ask_elsewhere(c, question) as:
+    return c.try_depth >= HANDLERS_MAX
+define cg_ask_elsewhere(c, name, question) as:
+    if (cg_slot_of of [c, name]) >= c.param_count:
+        throw of ("ouroboros: a question to the observer about '" + name + "' inside " + (str of HANDLERS_MAX) + " 'try' is not supported here (line " + (str of c.line) + ")")
     return cg_node of [c, ["call", ["lambda", [], question], ["list", []]]]
 # `word` null: the predicate `kind`. That also raises when it runs inside a
 # caller's `unobserved:`, where the question about `report` raises too: that is a
@@ -748,6 +822,7 @@ define cg_ask_past(c, op, kind, name) as:
         cg_emit_u16 of [c, kind]
         cg_emit_u16 of [c, asked]
         return null
+    local lost is c.line_lost                          # nor here
     cg_ask_again of [c, op, 0, asked]
     cg_emit of [c, OP_POP]
     local failed is cg_emit_jump of [c, OP_TRY_BEGIN]
@@ -766,6 +841,7 @@ define cg_ask_past(c, op, kind, name) as:
     cg_ask_again of [c, op, kind, asked]               # raises
     cg_patch_jump of [c, none]
     cg_patch_jump of [c, answered]
+    c.line_lost is lost
     cg_emit of [c, OP_LIST]                            # [line, answer][1]
     cg_emit_u16 of [c, 2]
     cg_emit of [c, OP_CONST]
@@ -850,22 +926,16 @@ define cg_node(c, node) as:
             cg_emit of [c, OP_NOT]
         return null
     if t == "call":
-        local arg is node[2]
-        if arg[0] == "_line":
-            arg is arg[2]
-        local callee is node[1]
-        if callee[0] == "_line":
-            callee is callee[2]
-        if arg[0] == "ident":
+        local arg is cg_unline of node[2]
+        local callee is cg_unline of node[1]
+        local observed is cg_observed of node
+        if observed != null:
             local word is null
-            local asks is callee[0] == "predicate"
             if callee[0] == "ident":
                 word is callee[1]
-                asks is has_key of [OBSERVER_FORMS, word]
-            if asks and (cg_no_handler_left of c):
-                return cg_ask_elsewhere of [c, node]
-            if asks:
-                return cg_ask of [c, word, callee[1], arg[1]]
+            if cg_no_handler_left of c:
+                return cg_ask_elsewhere of [c, observed, node]
+            return cg_ask of [c, word, callee[1], observed]
         # As in the VM's compiler, `dispatch of [table, key, x]` is an instruction,
         # which looks no name up. Other code can't replace it then.
         if (callee[0] == "ident") and (arg[0] == "list") and DISPATCH_FIXED[0]:
@@ -1027,7 +1097,7 @@ define cg_node(c, node) as:
                 throw of "ouroboros: only its value can be asked of __loop_iterations__"
         local observed is is_ident and (kind >= 3) and (kind <= 5)
         if observed and (cg_no_handler_left of c):
-            return cg_ask_elsewhere of [c, node]
+            return cg_ask_elsewhere of [c, iexpr[1], node]
         if when_expr != null:
             # #868: `when <n>` addresses an occurrence, which only a named
             # binding has. C makes the non-name operand a loud compile error
@@ -1074,7 +1144,7 @@ define cg_node(c, node) as:
         # ["lambda", [params], body_expr] — anonymous closure left on TOS.
         # Same descriptor shape as cg_func, body = one expression + RETURN.
         # It finds what it captures by name in the environment of the call,
-        # where slots have their names too.
+        # where parameters have their names too.
         local lparams is node[1]
         local lc is cg_new of 1
         for i in range of (len of lparams):
@@ -1310,15 +1380,21 @@ define cg_func(c, node) as:
     local fc is cg_new of 1
     # Before any slot is given out. A parameter gets its slot below regardless.
     local before is {}
+    local deep is {}
     for i in range of (len of body):
         cg_scan_captures of [body[i], fc.captured]
-        cg_scan_asked of [body[i], fc.asked]
+        cg_scan_asked of [body[i], fc.asked, 0, deep]
         cg_scan_binders of [body[i], fc.binders, 0, before]
         local st is body[i]
         if st[0] == "_line":
             st is st[2]
         for name in cg_targets of st:
             before[name] is 1
+    # Stored by name, a variable has a past, and a loop's another scope: those
+    # keep their slot, and cg_ask_elsewhere refuses.
+    for name in keys of deep:
+        if not ((has_key of [fc.binders, name]) or (cg_hides_past of [fc, name])):
+            fc.captured[name] is 1
     for param in params:                               # a parameter has its slot all the same
         if has_key of [fc.captured, param]:
             dict_remove of [fc.captured, param]

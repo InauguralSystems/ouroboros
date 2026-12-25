@@ -4,7 +4,9 @@
 # its own, unlike a builtin's, which may be the argument itself: `append`,
 # `coalesce` and `dict_set` are here to show that theirs stays valid. A
 # worker's own allocation is its stack of temporaries, which nothing frees
-# yet.
+# yet. `dispatch` is called by its name here, because the program uses `eval`.
+# When the runtime counts the result of an interpreted function itself
+# (EigenScript#3301), `x` is freed too early and aot_dispatch_named has to change.
 define same(xs) as:
     return xs
 define first(xs) as:
@@ -37,7 +39,9 @@ define run(n) as:
         local g is dispatch of [table, 1, [[i, 6], 0]]
         local h is dispatch of [table, 2, [i, 7]]
         local u is dispatch of [table, 3, [[i, 21], null]]
-        total is total + e[1] + g[1] + h[1] + u[1]
+        local x is [i, 22]
+        local y is dispatch of [table, 2, x]
+        total is total + e[1] + g[1] + h[1] + u[1] + x[1] + y[1]
         local j is interpreted of ([i, 8])
         local k is by_interpreted of ([i, 9])
         local l is interpreted_head of ([[i, 10], 0])
