@@ -40,16 +40,14 @@ static void __attribute__((noinline, cold, noreturn)) aot_unproven_number(const 
 }
 /* The compiler has worked out that this value is an integer (a float). */
 static inline int64_t aot_unbox_i64_owned(Value *v) {
-    if (!v || v->type != VAL_INT || v->handle_kind) aot_unproven_number("an integer", v ? (int)v->type : -1);
-    int64_t value = VAL_I64_RAW(v);
-    val_decref(v);
-    return value;
+    int64_t n;
+    if (v && v->type == VAL_INT && !v->handle_kind) { n = VAL_I64_RAW(v); val_decref(v); return n; }
+    aot_unproven_number("an integer", v ? (int)v->type : -1);
 }
 static inline double aot_unbox_f64_owned(Value *v) {
-    if (!v || v->type != VAL_FLOAT) aot_unproven_number("a float", v ? (int)v->type : -1);
-    double value = VAL_F64_RAW(v);
-    val_decref(v);
-    return value;
+    double d;
+    if (v && v->type == VAL_FLOAT) { d = VAL_F64_RAW(v); val_decref(v); return d; }
+    aot_unproven_number("a float", v ? (int)v->type : -1);
 }
 static inline int aot_num_if(const Value *v, double *out) {
     if (v && v->type == VAL_FLOAT) { *out = VAL_F64_RAW(v); return 1; }
@@ -67,21 +65,16 @@ static inline void aot_num_put(Value *v, double d) {
 }
 
 static inline int aot_int_pair(const Value *a, const Value *b, int64_t *x, int64_t *y) {
-    if (!a || !b || a->type != VAL_INT || b->type != VAL_INT) return 0;
-    *x = VAL_I64_RAW(a);
-    *y = VAL_I64_RAW(b);
-    return 1;
+    if (a && a->type == VAL_INT && b && b->type == VAL_INT) { *x = VAL_I64_RAW(a); *y = VAL_I64_RAW(b); return 1; }
+    return 0;
 }
 /* An integer for the result of an operator on `a`, an owned integer. Its box
  * will do if nobody else has it. A handle's box is marked as one: the result
  * is a plain number. */
 static inline Value *aot_int_reuse(Value *a, int64_t n) {
-    if (__atomic_load_n(&a->refcount, __ATOMIC_ACQUIRE) != 1 || a->handle_kind) {
-        val_decref(a);
-        return make_int(n);
-    }
-    VAL_I64_RAW(a) = n;
-    return a;
+    if (a->type == VAL_INT && !a->handle_kind && __atomic_load_n(&a->refcount, __ATOMIC_ACQUIRE) == 1) { VAL_I64_RAW(a) = n; return a; }
+    val_decref(a);
+    return make_int(n);
 }
 
 static inline void aot_num_init(Value *v, double d) { v->type = VAL_FLOAT; VAL_F64_RAW(v) = d; }

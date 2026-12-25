@@ -15,7 +15,8 @@
 # and a grep per fixture, no gcc.
 #
 # WHAT IT CHECKS (per `D <scope> <role> <name> <kind> <line>` record):
-#   kind `double` / `long`  -> gen.c must contain NO observer storage call
+#   kind `double` / `long` / `int64_t`
+#                           -> gen.c must contain NO observer storage call
 #                              naming it, and MUST declare `<ctype> eig_<name>`
 #                              (so a dump that says double while the emitter
 #                              writes long is red too);
@@ -43,9 +44,10 @@
 #     of the main tier in run.sh, which builds and diffs them against the VM.
 #
 # VACUITY: the fixture list is explicit (a missing file is a FAIL, never a
-# skip), and every fixture must yield at least one checked `double`/`long`
-# record AND at least one `observed-env` record -- a fixture that lost its
-# observed name would otherwise pass by having nothing to disagree about.
+# skip), and the first two fixtures must yield at least one checked C number
+# AND at least one `observed-env` record -- a fixture that lost its observed
+# name would otherwise pass by having nothing to disagree about. The third one
+# must yield a parameter, a local and a loop's variable that are C numbers.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 EIG="${EIGS:-../../EigenScript/src/eigenscript}"
@@ -57,10 +59,14 @@ EIG="${EIGS:-../../EigenScript/src/eigenscript}"
 # global. Either one alone discriminates all three converted sites; the vacuity
 # check below is what stops an edit to either from quietly emptying this gate.
 FIXTURES="test/t297_obs_per_name_module.eigs test/t298_obs_per_name_function.eigs"
+# A program that asks nothing: what the kinds of numbers (#422) decide.
+NUMBERS="test/t1083_number_prototypes.eigs"
 
 fail=0
 n=0
-for prog in $FIXTURES; do
+for prog in $FIXTURES $NUMBERS; do
+  want=observed
+  [ "$prog" = "$NUMBERS" ] && want=numbers
   name=$(basename "$prog")
   if [ ! -f "$prog" ]; then
     echo "FAIL: dump-inference $name (fixture missing — the gate cannot be satisfied by absence)"
@@ -75,14 +81,14 @@ for prog in $FIXTURES; do
     echo "FAIL: dump-inference $name (plain transpile failed)"
     tail -3 /tmp/aot_dump_gate.log; fail=1; continue
   fi
-  if PROG="$name" DUMP="$dump" GEN="$gen" python3 - <<'PY'
+  if PROG="$name" WANT="$want" DUMP="$dump" GEN="$gen" python3 - <<'PY'
 import os, re, sys
 
 prog, dump, gen = os.environ['PROG'], os.environ['DUMP'], os.environ['GEN']
 # The observer STORAGE helpers, each taking the env then the name as a string
 # literal: `aot_observe_num(__eigs_g, "acc", ...)`.
 OBS = r'(?:aot_observe_num|aot_observe_val|aot_get_[A-Za-z0-9_]*named[A-Za-z0-9_]*)'
-CTYPE = {'double': 'double', 'long': 'long'}
+CTYPE = {'double': 'double', 'long': 'long', 'int64_t': 'int64_t'}
 
 rows, bad = [], []
 for line in dump.splitlines():
@@ -118,7 +124,8 @@ for scope, role, nm, kind in rows:
         if hits:
             bad.append("%s %s '%s' is reported %s but gen.c observes it by name: %s"
                        % (scope, role, nm, kind, sorted(set(hits))[0]))
-        if not re.search(r'\b' + CTYPE[kind] + r'\s+eig_' + re.escape(nm) + r'(?![\w$])', gen):
+        # A variable that shares its name with one outside has a C name of its own.
+        if not re.search(r'\b' + CTYPE[kind] + r'\s+(?:eig_|__aot_gensym_own\d+_)' + re.escape(nm) + r'(?![\w$])', gen):
             bad.append("%s %s '%s' is reported %s but gen.c declares no `%s eig_%s`"
                        % (scope, role, nm, kind, CTYPE[kind], nm))
     elif kind in ('observed-env', 'boxed-env'):
@@ -137,12 +144,17 @@ for scope, role, nm, kind in rows:
     else:
         n_skip += 1
 
-if n_plain == 0:
-    bad.append('no double/long record — the fixture no longer exercises the un-observed half')
-if n_boxed == 0:
-    bad.append('no boxed-env record — expected a tagged, unobserved binding')
-if n_obs == 0:
-    bad.append('no observed-env record — the fixture no longer exercises the observed half')
+if os.environ['WANT'] == 'numbers':
+    for wanted in ('param', 'local', 'for'):
+        if not any(role == wanted and kind in CTYPE for _, role, _, kind in rows):
+            bad.append("no '%s' record of a C number — the fixture no longer exercises those" % wanted)
+else:
+    if n_plain == 0:
+        bad.append('no C number — the fixture no longer exercises the un-observed half')
+    if n_boxed == 0:
+        bad.append('no boxed-env record — expected a tagged, unobserved binding')
+    if n_obs == 0:
+        bad.append('no observed-env record — the fixture no longer exercises the observed half')
 
 for b in bad:
     print('  ' + b)

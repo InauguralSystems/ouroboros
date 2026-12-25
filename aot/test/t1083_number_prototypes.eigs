@@ -1,0 +1,40 @@
+# test/number_kind_emission.py reads the C of this program: a parameter that gets
+# one kind of number in every call has that C type, and so does a result.
+define fib(n) as:
+    if n < 2:
+        return n
+    return (fib of (n - 1)) + (fib of (n - 2))
+define ffib(x) as:
+    if x < 2.0:
+        return x
+    return (ffib of (x - 1.0)) + (ffib of (x - 2.0))
+define scan(xs, n, g) as:
+    local found is 0
+    local i is 0
+    loop while i < n:
+        if xs[i] > g:
+            found is found + i
+        i is i + 1
+    return found
+define total(n) as:
+    local sum is 0
+    for i in range of n:
+        sum is sum + i % 7
+    return sum
+# Every other one gets something else as well.
+define both(a) as:
+    return a + 1
+define any(a) as:
+    return a
+define maybe(n) as:
+    if n > 1:
+        return n
+define late(f, n) as:
+    return f of n
+print of [fib of 15, num_type of (fib of 15), ffib of 12.0, num_type of (ffib of 12.0)]
+xs is buffer of 100
+for i in range of 100:
+    xs[i] is (i * 37) % 11 * 0.25
+print of [scan of [xs, 100, 1.5], total of 100]
+print of [both of 1, both of 0.5, any of 1, any of "text", maybe of 1, maybe of 2]
+print of (late of [any, 10])

@@ -1,0 +1,19 @@
+# DECLARED COST OF CALLS AND LOOPS OVER NUMBERS, in instructions.
+#
+# test/call_cost.py compiles each program in test/cost/, counts the instructions
+# that it runs between its two marks and compares the count with the row of the
+# same name, in both directions. A row says what the code should cost. When a
+# change moves it, change the row in the same commit and say in its basis what
+# earned it. Don't copy a measurement here only to make the check pass.
+#
+# Compilers and CPUs differ a little: gcc 12, 13 and 14 for x86-64, x86-64-v3
+# and -march=native stay within 7% of the numbers below.
+#
+# The same four programs before #422 was fixed (d9a8a8d): 240458, 150116, 507562,
+# 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335.
+#
+# name       count  tol%  basis
+fib_int      17500  12    177 calls at 97, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping (frame, depth, line).
+fib_float    19100  12    The same calls with double.
+buffer_scan  17500  12    200 elements at 85: an index check, a load, `-`, two or three comparisons and the line stamps, no box.
+range_sum     6950  12    200 passes at 30: the loop counts in C and doesn't build the list; `%` checks its divisor.

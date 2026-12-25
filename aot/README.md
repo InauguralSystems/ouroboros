@@ -252,6 +252,9 @@ through `aot_buf_get_i`/`aot_buf_set_i` (skip the float integer-check). The
 VM's `num_guard(double)` clamps at 1e308. Only counters (small, loop-bounded) and
 index dimensions (bounded by buffer length) stay where `long == num_guard(double)`
 exactly, so only those are typed `long`; accumulators stay `double`.
+(This is about module-level code. In functions the kinds of *Functions over
+numbers* below decide, and an accumulator of integers is an `int64_t` whose `+`
+raises on overflow, as on the VM.)
 
 ### Output-axis SIMD matmul
 
@@ -520,10 +523,10 @@ and run on threads since each call keeps its observed variables to itself
 1. **DONE** — literals, arithmetic + comparison, module-level `x is expr`,
    single-arg named calls (`print of ...`), `if/else`, `loop while`.
    Parity-verified vs the VM (`test/run.sh`).
-2. **numeric functions DONE** — `define f(p…) as: … return e` compiles to native
-   `double f(double…)` with forward prototypes (recursion/mutual recursion),
-   params + locals as C doubles, calls `f(args)` in numeric context. `fib(32)`:
-   ~37× over the VM. (Boxed/buffer params landed later — see *Buffer params* below.)
+2. **numeric functions DONE** — a parameter, result or variable that only ever
+   holds integers is an `int64_t`, one that only holds floats a `double`, with
+   forward prototypes (recursion/mutual recursion). `fib(32)`: ~@@@× over the VM.
+   See *Functions over numbers* below.
 3. **typed numeric buffers DONE** (checked path) — `buffer of N` / `zeros of N`
    become C `Value*`; element read/write via `aot_buf_get`/`aot_buf_set` (integer
    check + negative-index resolve + bounds), `len of buf` via `aot_buf_len`.
@@ -617,15 +620,36 @@ in a buffer. `test/t369_vec_div_zero_lane_strict` exercises divisors at
 different lane positions. `test/t362_vec_chunk_prefix_strict` checks the
 writes preceding a nonfinite read or an overflowing product.
 
-## Numeric functions (slice 2)
+## Functions over numbers
 
-`define f(p1, …) as: … return e` compiles to a native `static double f(double …)`.
-All params + body-assigned locals are C doubles; the body reuses the scalar
-specialization (arithmetic, `if`/`else`, `loop while`, `return`). Forward
-prototypes are emitted for all functions first, so recursion and mutual recursion
-work. A call `f of (x)` / `f of [a, b]` in numeric context emits `f(x)` / `f(a, b)`
-(use `f of (x)`, not `f of [x]`, for one arg — the 1-element list doesn't spread).
-`test/t12_func`; `fib(32)` runs **~37× over the VM** (native recursion).
+`find_kinds` works out from the whole program what each parameter, result and
+variable can hold: integers, floats, a buffer, a byte_buffer or anything
+(F-OURO-54). Only integers make an `int64_t`, only floats a `double`, and the
+rest is a `Value*`. In `test/t1083_number_prototypes`:
+
+| function | its C |
+|---|---|
+| `fib`, called with integers | `static int64_t (eig_fib)(int64_t eig_n);` |
+| `ffib`, called with floats | `static double (eig_ffib)(double eig_x);` |
+| `scan`, called with a buffer, an integer and a float | `static int64_t (eig_scan)(Value* eig_xs, int64_t eig_n, double eig_g);` |
+| `both`, called with `1` and with `0.5` | `static Value* (eig_both)(Value* eig_a);` |
+
+An operator on two of them is C arithmetic with the VM's rules: an integer that
+doesn't fit raises, `//` and `%` round down, and an integer is compared with a
+float exactly. A `for` over a `range`, over a list of numbers written in the
+program or over a buffer counts in C and doesn't build the list. What comes out
+of a box is checked on the way into a C variable, so a wrong kind would stop the
+program with an internal error and never give a wrong number.
+
+These stay boxed: the parameters of a function that is also used as a value, of
+a nested function and of a lambda; variables that a nested function shares, that
+interpreted code or another file can reach, or that the program observes; and
+everything read from a list or a dict. `--dump-inference` prints what each
+variable became.
+
+`fib(32)` runs **~@@@× over the VM**. `call_budget.txt` declares what a call, a
+scan of a buffer and a `range` loop cost in instructions, and
+`test/call_cost.py` checks it.
 
 **Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
 receive their buffers as `Value*`. The compiler can also keep `k` boxed, even

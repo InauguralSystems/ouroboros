@@ -2659,6 +2659,17 @@ define buffer_index(node, nm, bt) as:
         return ["double", as_float of [node, nm, bt], "_at(", place]
     return []
 
+# A buffer of the module that may not exist yet, looked at before its index and
+# value: a C variable for it, or "" where one of those makes a call, which could
+# replace the buffer meanwhile.
+define early_buffer(node, siblings, own) as:
+    local n is unwrap of node
+    if (n[0] != "ident") or ((expr_has_call of siblings) == 1):
+        return ""
+    if ((unset_buffer of n[1]) == 0) or ((module_public of n[1]) == 1):
+        return ""
+    return "Value* " + own + " = " + (read_cvar of n[1]) + "; "
+
 # `b[i]` as a double, for a buffer b.
 define buffer_element(n, nm, bt) as:
     local target is emit_val_borrow of [n[1], nm, bt, n[2]]
@@ -2670,6 +2681,9 @@ define buffer_element(n, nm, bt) as:
         return ""
     if target != "":
         return "aot_buf_get" + at[2] + target + ", " + at[1] + at[3]
+    local early is early_buffer of [n[1], n[2], "_t"]
+    if early != "":
+        return "({ " + early + at[0] + " _i = " + at[1] + "; aot_buf_get" + at[2] + "_t, _i" + at[3] + "; })"
     return "({ Value* _t = " + owned + "; AotForOwned _own; aot_for_owned_begin(&_own, NULL, _t); " + at[0] + " _i = " + at[1] + "; double _r = aot_buf_get" + at[2] + "_t, _i" + at[3] + "; aot_for_owned_end(&_own); _r; })"
 
 # `b[i] is x` for a buffer b and a number x, or "". The order is the VM's:
@@ -2683,9 +2697,11 @@ define buffer_store(node, ind, nm, bt) as:
     local before is ""
     local after is ""
     if target == "":
-        before is "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; "
-        after is " val_decref(_sat);"
         target is "_sat"
+        before is early_buffer of [node[1], [node[2], node[3]], "_sat"]
+        if before == "":
+            before is "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; "
+            after is " val_decref(_sat);"
     local at is buffer_index of [node[2], nm, bt]
     return ind + "{ " + before + at[0] + " _sai = " + at[1] + "; double _sav = " + (as_double of [node[3], kind, nm, bt]) + "; aot_buf_set" + at[2] + target + ", _sai, _sav" + at[3] + ";" + after + " }\n"
 
@@ -2985,7 +3001,8 @@ define kinds_of_arguments(name, arg) as:
 g_kind_units is {}
 g_kinds_known is 1     # 0: the program has a function that the analysis can't place
 # One more pass over the stores, returns and calls of one function (or of the
-# module, "<module>"). Returns the names of what changed.
+# module, "<module>", which has no returns). Returns the names of what changed
+# and can be read elsewhere: variables of the module, and results.
 define kind_pass(unit) as:
     G_KIND_OWN[0] is unit.own
     G_KIND_OWN[1] is unit.module
@@ -3000,9 +3017,13 @@ define kind_pass(unit) as:
                 kind is kind_in of [store[1], {}]
             if (kind_raise of [unit.own, store[0], kind]) == 1:
                 again is 1
+                if unit.returns == null:
+                    changed[store[0]] is 1
         for looped in unit.loops:
             if (kind_raise of [unit.own, looped[0], kind_of_each of [looped[1], {}]]) == 1:
                 again is 1
+                if unit.returns == null:
+                    changed[looped[0]] is 1
         for store in unit.outward:
             local kind is "any"
             if store[1] != null:
@@ -4343,7 +4364,11 @@ define emit_own_scope(name, value, line, body, ind, nm, bt, minits, gf) as:
     local out is ""
     if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
         out is ind + "aot_set_location(aot_current_file, " + (str of line) + "); { Value* _ev = " + value + "; aot_trace_own_val(\"" + (history_key of name) + "\", _ev); val_decref(_ev); }\n"
-    if g_traced == 1:
+    if g_cur_params[name] == 1:
+        # A loop that uses a parameter: its counter goes on (#362).
+        if g_cur_ordinals[name] == 1:
+            out is out + ind + (cn of name) + "$when += 1;\n"
+    elif g_traced == 1:
         out is out + (new_counter of [name, body, ind])
     if g_cur_bound_bit[name] == 1:
         out is out + ind + "int " + (cn of name) + "$b = 1;\n"
@@ -4417,23 +4442,33 @@ define emit_observed_loop(node, ind, nm, bt, minits, gf) as:
     restore_name of [name, outside]
     return out + ind + "  } }\n"
 
-# A loop whose variable is its own (owns_variable) and only ever holds integers,
-# or only floats: a C variable (#422). `range` is counted instead of making its
-# list, which nothing else could see. "": the loop is of another kind.
+# A loop whose variable only ever holds integers, or only floats: a C variable
+# (#422), the one outside if the loop has none of its own (owns_variable).
+# `range` is counted instead of making its list, which nothing else could see.
+# "": the loop is of another kind.
 define emit_number_loop(node, ind, nm, bt, minits, gf) as:
     local name is node[1]
-    if ((owns_variable of node) == 0) or ((cell_of of node) != null) or ((obs_name of name) == 1) or ((module_public of name) == 1):
+    if ((cell_of of node) != null) or ((obs_name of name) == 1) or ((module_public of name) == 1):
         return ""
     local kind is (G_KIND_OWN[0])[name]
     if (G_CUR_FN[0]) == "<module>":
         kind is g_module_kinds[name]
+    local shared is 1 - (owns_variable of node)
     if (KIND_CTYPE[kind] == null) or ((kind_of_each of [node[2], nm]) != kind):
+        if (shared == 1) and (g_native_int[name] == 1):
+            throw of ("AOT internal error: the integer '" + (shown_name of name) + "' gets another kind of value from a loop")
         return ""
+    if shared == 1:
+        # Is that C variable one for this kind?
+        if (nm[name] != 1) or (g_cur_for_slot[name] != null) or ((g_int[name] == 1) != (kind == "int")) or ((g_native_int[name] == 1) != (kind == "int")):
+            return ""
     local own is "_" + (cn of name)
     local walked is number_loop_source of [node[2], own, nm, bt]
     if (G_CUR_FN[0]) != "<module>":
         if (g_cur_params[name] != 1) and (g_module_names[name] != 1) and ((G_BOUND_SO_FAR[0])[name] != 1) and (g_cur_active_for[name] != 1):
             g_cur_fresh_for[name] is 1
+    local param is g_cur_params[name]
+    local ordinal is g_cur_ordinals[name]
     local outside is forget_name of [name, nm, bt]
     local raw is gf[name]
     gf[name] is 0
@@ -4449,14 +4484,23 @@ define emit_number_loop(node, ind, nm, bt, minits, gf) as:
     g_cur_binder_traced[name] is scoped
     g_cur_slot_for[name] is 1 - scoped
     local out is ind + "{ " + walked[0] + "\n"
+    local declared is KIND_CTYPE[kind] + " " + (cn of name)
+    local back is ""
+    if shared == 1:
+        g_cur_params[name] is param
+        g_cur_ordinals[name] is ordinal
+        out is out + ind + "  " + KIND_CTYPE[kind] + " _was" + own + " = " + (cn of name) + ";\n"
+        declared is cn of name
+        back is "  " + (cn of name) + " = _was" + own + ";"
     out is out + ind + "  for (int64_t _k" + own + " = 0; _k" + own + " < _n" + own + "; _k" + own + "++) {\n"
-    out is out + ind + "    " + KIND_CTYPE[kind] + " " + (cn of name) + " = " + walked[1] + ";\n"
-    if (g_bound_bit[name] == 1) and (g_cur_bound_bit[name] != 1):
+    out is out + ind + "    " + declared + " = " + walked[1] + ";\n"
+    if (shared == 0) and (g_bound_bit[name] == 1) and (g_cur_bound_bit[name] != 1):
         out is out + ind + "    int " + (cn of name) + "$b = 1;\n"
     out is out + (emit_own_scope of [name, boxed, g_emit_stmt_line[0], node[3], ind + "    ", nm, bt, minits, gf])
     gf[name] is raw
     restore_name of [name, outside]
-    return out + ind + "  } }\n"
+    note_loop_type of [name, KIND_CTYPE[kind]]
+    return out + ind + "  }" + back + " }\n"
 
 # The C code before such a loop, which declares `_n` + own, the number of its
 # passes, and what `_k` + own, the number of the pass, gives the variable.
@@ -5666,6 +5710,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local counted is emit_number_loop of [node, ind, nm, bt, minits, gf]
         if counted != "":
             return counted
+        note_loop_type of [node[1], ""]
         # `for var in iter` — materialize the iterable (a list/buffer; `range of`
         # produces a list) and walk it by index, binding `var` boxed each step.
         # The loop var lives in the env (aot_set/aot_get), so numeric uses in the
@@ -10428,7 +10473,31 @@ define dump_rec(scope, role, name, kind, ln) as:
     local l is ln
     if l == null:
         l is 0 - 1
+    if starts_with of [name, "@"]:                     # the compiler's own; the tape has the source's
+        name is shown_name of name
     g_dump_out is g_dump_out + "D " + scope + " " + role + " " + name + " " + kind + " " + (str of l) + "\n"
+
+# The records of the loops' variables that nothing else in `body` assigns
+# (`assigned`: what it assigns). Written after the loops' code: only then is it
+# known which of them walk C numbers (emit_number_loop).
+G_LOOP_TYPES is {}
+define note_loop_type(name, ctype) as:
+    if (G_LOOP_TYPES[name] != null) and (G_LOOP_TYPES[name] != ctype):
+        ctype is ""                                    # two loops, two answers
+    G_LOOP_TYPES[name] is ctype
+define dump_loops(scope, body, assigned) as:
+    local lines is {}
+    local looped is {}
+    dump_scan of [body, 0 - 1, lines, looped]
+    for name in keys of looped:
+        if assigned[name] == null:
+            local kind is "boxed-env-for"
+            if (G_LOOP_TYPES[name] != null) and (G_LOOP_TYPES[name] != ""):
+                kind is G_LOOP_TYPES[name]
+            elif g_forunbox[name] != null:
+                kind is "double"
+            dump_rec of [scope, "for", name, kind, lines[name]]
+    G_LOOP_TYPES is {}
 
 # Collect names targeted by a PLAIN (unmarked) assign anywhere in a subtree —
 # the round-6 companion of nst_declared, feeding the builtin-name
@@ -11256,7 +11325,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
             if dpk == "buf":
                 dkind is "buffer"
             elif dpk == "int":
-                dkind is "long"
+                dkind is "int64_t"
             elif dpk == "num":
                 dkind is "double"
                 # (#126 follow-up) storage is decided PER NAME, so the dump
@@ -11267,6 +11336,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 # un-named ones a plain C double.
                 if (obs_name of (params[k])) == 1:
                     dkind is "observed-env"
+                elif g_native_int[params[k]] == 1:
+                    dkind is "int64_t"
                 elif g_int[params[k]] == 1:
                     dkind is "long"
             if (dpk == "gen") and ((obs_name of (params[k])) == 1):
@@ -11296,18 +11367,13 @@ define emit_function(fn, finfo, gnm, gbt) as:
                     # declared by the decls loop, not an env slot.
                     if (obs_name of dv) == 1:
                         lkind is "observed-env"
+                    elif g_native_int[dv] == 1:
+                        lkind is "int64_t"
                     elif g_int[dv] == 1:
                         lkind is "long"
                 if (lkind == "boxed-env") and (((obs_name of dv) == 1) or (g_outward_obs[dv] == 1)):
                     lkind is "observed-env"
                 dump_rec of [(module_fn_name of name), "local", dv, lkind, dl[dv]]
-        local dfvn is keys of dfv
-        for k in range of (len of dfvn):
-            if ba[dfvn[k]] == null:
-                local fvk is "boxed-env-for"
-                if g_forunbox[dfvn[k]] != null:
-                    fvk is "double"
-                dump_rec of [(module_fn_name of name), "for", dfvn[k], fvk, dl[dfvn[k]]]
     g_cur_has_try is has_try of body
     g_cur_try_depth is 0
     local sig is "static " + finfo["ret"] + " (" + (cn of name) + ")("
@@ -11617,6 +11683,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
             decls is decls + "    aot_call_env_keep(&__eigs_o, __eigs_l);\n"
     local fminits is module_inits of body
     local bodyc is emit_stmts of [body, "    ", fnm, fbt, fminits, {}]
+    if g_dump == 1:
+        dump_loops of [(module_fn_name of name), body, ba]
     local tailret is ""
     if g_cur_for_owned == 1:
         decls is decls + "    AotForOwned* _forb = aot_for_owned_top;\n"
@@ -16532,18 +16600,13 @@ define emit_program(ast) as:
                 # copy.
                 if (obs_name of mv) == 1:
                     mkind is "observed-env"
+                elif g_native_int[mv] == 1:
+                    mkind is "int64_t"
                 elif g_int[mv] == 1:
                     mkind is "long"
             if (mkind == "boxed-env") and ((obs_name of mv) == 1):
                 mkind is "observed-env"
             dump_rec of ["module", "global", mv, mkind, mdl[mv]]
-        local mdfvn is keys of mdfv
-        for k in range of (len of mdfvn):
-            if mba[mdfvn[k]] == null:
-                local mfvk is "boxed-env-for"
-                if g_forunbox[mdfvn[k]] != null:
-                    mfvk is "double"
-                dump_rec of ["module", "for", mdfvn[k], mfvk, mdl[mdfvn[k]]]
     # (round 117) which module names carry a boundness bit: every module
     # name with NO plain top-level bind. Populated here, before the decl
     # loop; function bodies were emitted earlier against g_bound_bit filled
@@ -16629,6 +16692,8 @@ define emit_program(ast) as:
     g_cur_quiet is g_counts_quiet
     g_cur_try_depth is 0
     local body is emit_stmts of [rest, "    ", nm, bt, minits, {}]
+    if g_dump == 1:
+        dump_loops of ["module", rest, collect_assigns of [rest, {}]]
     local obshdr is arm_questions of [G_ASKED_AT_START[0], "    "]
     # (#86) boxed wrappers for user functions used as VALUES (sort_by keys
     # etc.): Value* -> Value*, arg borrowed per the builtin convention.

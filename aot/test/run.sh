@@ -37,6 +37,26 @@ if ! EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/slot_scalar_emission.py;
   echo 'FAIL: slot scalar emission coverage' >&2
   exit 1
 fi
+if ! PYTHONDONTWRITEBYTECODE=1 python3 test/number_kind_emission.py --selftest; then
+  echo 'FAIL: number kind emission selftests' >&2
+  exit 1
+fi
+if ! EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/number_kind_emission.py; then
+  echo 'FAIL: number kind emission coverage' >&2
+  exit 1
+fi
+if ! PYTHONDONTWRITEBYTECODE=1 python3 test/call_cost.py --selftest; then
+  echo 'FAIL: call cost selftests' >&2
+  exit 1
+fi
+EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/call_cost.py
+cost_rc=$?
+if [ "$cost_rc" -eq 2 ] && [ "$(uname -sm)" != 'Linux x86_64' ]; then
+  echo 'NOT CHECKED: call cost (it counts instructions on Linux for x86-64 only)'
+elif [ "$cost_rc" -ne 0 ]; then
+  echo 'FAIL: call cost' >&2
+  exit 1
+fi
 if ! python3 test/strict_emission.py --selftest; then
   echo 'FAIL: strict operation emission selftests' >&2
   exit 1

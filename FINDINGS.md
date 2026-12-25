@@ -3557,3 +3557,38 @@ the statement's (the VM has the operator's), and the file of an error is
 `loop_variables`, `loop_rules_upstream` (the four programs of #497),
 `slot_or_name`, `default_lines`, `parameter_questions` and
 `observer_questions`.
+
+## F-OURO-54 — almost every number was a box on the heap — FIXED (#422)
+
+**BUG.** While every number was a double, a parameter that got numbers was a C
+`double`. Since the runtime tells integers from floats (#393), that is wrong
+above 2^53, and such parameters went back to `Value*`: each argument, local and
+`n - 1` was allocated. `fib of 27` took 921 million instructions, before that
+149 million. The suites compare output, so nothing went red.
+
+**Now.** `find_kinds` works out for each parameter, result, local and module
+variable what it can hold: "int", "float", "buf", "bytes" or "any". It goes over
+all stores, returns, loops and calls of the program until nothing changes and
+starts from "nothing arrives here", so that a recursive function doesn't stand
+in its own way. A name that something else can reach is "any": a function used
+as a value, a captured variable, a module's public name, a name in interpreted
+text. "int" becomes `int64_t`, "float" `double`; `emit_native_int` and
+`emit_native_float` emit the operators with the VM's rules (`aot_i64_add` and
+its siblings raise). `fib of 27` takes 53 million instructions.
+
+**A wrong kind stays loud.** Everything stored in such a C variable is native
+code of the same kind or goes through `aot_unbox_i64_owned` or
+`aot_unbox_f64_owned`, which check the box. The loops are the exception to watch,
+since they read what they walk without a box: `number_loop_source` decides by
+what is walked, not by the kind of the element. (An early version took every
+other integer source for a byte_buffer; DMG ran into it, 400 random programs
+hadn't.)
+
+**What it doesn't reach.** Elements of lists and fields of dicts have no kind:
+one would have to prove it for every store in the program. DMG keeps its state
+in a dict, so its K stays far above `aot/k_budget.txt` (#333).
+
+**Fixtures.** `t1079_number_kinds`, `t1080_number_loops`,
+`t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1083_number_prototypes`
+with `number_kind_emission.py`, which reads the emitted C, and `call_cost.py` with
+`aot/call_budget.txt`, which counts instructions.
