@@ -1,0 +1,50 @@
+# (#1361, #422) The strict checks of the general operators. Every function
+# gets numbers of both kinds or both a list and a buffer, so the compiler
+# can't make its operands C numbers. t356 to t369 test the checks on those.
+define difference(xs, i) as:
+    return xs[i] - xs[i]  # strict-site: aot_index_get aot_sub
+define product(xs, ys, i) as:
+    return xs[i] * ys[i]  # strict-site: aot_index_get aot_mul
+define quotient(xs, ys, i) as:
+    return xs[i] / ys[i]  # strict-site: aot_index_get aot_div
+define total(xs, ys, i) as:
+    return xs[i] + ys[i]  # strict-site: aot_index_get aot_add
+define spread(xs, ys, out) as:
+    local i is 0
+    loop while i < (len of xs):
+        out[i] is xs[i] * ys[i]  # strict-site: aot_index_get aot_mul
+        i is i + 1
+    return i
+define attempt(name, action) as:
+    try:
+        print of f"{name}: {(action of 0)}"
+    catch e:
+        print of f"{name}: {e.kind}, {e.message}, line {e.line}"
+    return 0
+load_file of "data/strict_nan_seed.eigs"
+odd is buffer of 4
+odd[0] is 1e300
+odd[1] is 2
+odd[3] is 4
+buf_copy of [seed_nan, 0, odd, 2, 1]
+big is buffer of 4
+big[0] is 1e300
+whole is [6, 3, 2, 0]
+print of "preparation-complete"
+attempt of ["difference of integers", (n) => difference of [whole, 1]]
+attempt of ["difference", (n) => difference of [odd, 1]]
+attempt of ["difference, nan", (n) => difference of [odd, 2]]
+attempt of ["product of integers", (n) => product of [whole, whole, 1]]
+attempt of ["product, too large", (n) => product of [odd, big, 0]]
+attempt of ["product, nan", (n) => product of [odd, whole, 2]]
+attempt of ["quotient of integers", (n) => quotient of [whole, whole, 1]]
+attempt of ["quotient, zero below", (n) => quotient of [whole, big, 1]]
+attempt of ["quotient, zero twice", (n) => quotient of [big, whole, 3]]
+attempt of ["total of integers", (n) => total of [whole, whole, 1]]
+attempt of ["total, nan", (n) => total of [whole, odd, 2]]
+out is buffer of 4
+attempt of ["spread of integers", (n) => spread of [whole, whole, out]]
+print of out
+out is buffer of 4
+attempt of ["spread, nan", (n) => spread of [whole, odd, out]]
+print of f"{out[0]} {out[1]} {out[3]}"

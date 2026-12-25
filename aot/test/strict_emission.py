@@ -4,9 +4,12 @@ import re
 import sys
 from pathlib import Path
 
-# Numeric and indexed reads can go through the shared VM operators. Tensor
-# operations can also be lowered directly; sqrt and dot use named dispatch.
+# Numeric and indexed reads can go through the shared VM operators, or through
+# the checks on C doubles when the kinds are known (num_guard is the one for +
+# and -). Tensor operations can also be lowered directly; sqrt and dot use
+# named dispatch.
 HELPERS = {"aot_add", "aot_sub", "aot_mul", "aot_div", "aot_index_get",
+           "num_guard", "aot_mul_uf", "aot_ddiv_uf", "aot_buf_get_i_at",
            "aot_tensor_add", "aot_tensor_matmul", "aot_vprobe", "aot_vstore"}
 BUILTINS = {"sqrt", "dot"}
 TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\w+|[^\s]''', re.S)

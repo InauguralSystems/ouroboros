@@ -2001,6 +2001,29 @@ define has_call_node(node) as:
 define needs_sequence(node) as:
     return evaluation_hazard of [node, 1]
 
+# What the order of an operand and its neighbours depends on. 2: it runs code
+# or checks a variable, 1: it can raise an error, 0: neither.
+define order_weight(node) as:
+    if (needs_sequence of node) == 1:
+        return 2
+    return can_raise of node
+
+define can_raise(node) as:
+    local n is unwrap of node
+    local t is n[0]
+    if (t == "num") or (t == "str") or (t == "bool") or (t == "null") or (t == "lambda"):
+        return 0
+    if t == "ident":
+        if (g_cur_params[n[1]] == 1) or (g_cur_localmarked[n[1]] == 1):
+            return 0
+        return 1       # a variable of the module may not have been assigned yet
+    if t == "list":
+        for part in n[1]:
+            if (can_raise of part) == 1:
+                return 1
+        return 0
+    return 1
+
 define evaluation_hazard(node, check_reads) as:
     # Does this subtree contain any call? Used by the first-use SLIDE: a
     # top-level statement can invoke a function -- directly or through any
@@ -2390,15 +2413,15 @@ define loop_gf(loopnode, minits) as:
 
 # ---- emission ----
 # (round 91) Sequence a multi-operand C call in SOURCE order when any
-# operand can CALL: C argument order is unspecified and the VM evaluates
-# left-to-right (the round-88/89/90 family, five sites further). Each
-# operand is hoisted into a typed temp inside a statement expression.
+# operand can CALL, or when two of them can raise: C argument order is
+# unspecified and the VM evaluates left-to-right (the round-88/89/90 family,
+# five sites further). Each operand, given as [C code, order_weight], is
+# hoisted into a typed temp inside a statement expression.
 define seq_call3(fn, ops, types) as:
     local haz is 0
     for k in range of (len of ops):
-        if ((ops[k])[1]) == 1:
-            haz is 1
-    if haz == 0:
+        haz is haz + (ops[k])[1]
+    if haz < 2:
         local plain is ""
         for k in range of (len of ops):
             if k > 0:
@@ -3307,8 +3330,8 @@ define emit_num(node, nm, bt, raw) as:
                 local nib is emit_val_borrow of [node[1], nm, bt, node[2]]
                 if nib != "":
                     return "aot_index_num_ib(" + nib + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
-                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_num of [node[2], nm, bt, 0]), (needs_sequence of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
-            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_val of [node[2], nm, bt]), (needs_sequence of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+                return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (order_weight of node[1])], [(emit_num of [node[2], nm, bt, 0]), (order_weight of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
+            return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (order_weight of node[1])], [(emit_val of [node[2], nm, bt]), (order_weight of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
         if (is_int_expr of node[2]) == 1:
             if (buffer_first of [tgt[1], node[2], nm, bt]) == 1:
                 return seq_buftgt_i of ["aot_buf_get_i", (read_cvar of tgt[1]), (emit_int of node[2]), ""]
@@ -3478,7 +3501,7 @@ define emit_val(node, nm, bt) as:
                 if (_vc[0] == "ident") and (_va[0] == "list") and ((len of _va) == 2) and ((len of (_va[1])) == 3) and (_vc[1] == "@dispatch"):
                     local _vt is unwrap of (_va[1])[0]
                     if (_vt[0] == "ident") and (g_shadow_tbl[(_vt[1])] == 1):
-                        return seq_call3 of ["aot_dispatch_sh_" + (cn of _vt[1]), [[(emit_val of [(_va[1])[0], nm, bt]), (needs_sequence of (_va[1])[0])], [(emit_val of [(_va[1])[1], nm, bt]), (needs_sequence of (_va[1])[1])], [(emit_val of [(_va[1])[2], nm, bt]), (needs_sequence of (_va[1])[2])]], ["Value*", "Value*", "Value*"]]
+                        return seq_call3 of ["aot_dispatch_sh_" + (cn of _vt[1]), [[(emit_val of [(_va[1])[0], nm, bt]), (order_weight of (_va[1])[0])], [(emit_val of [(_va[1])[1], nm, bt]), (order_weight of (_va[1])[1])], [(emit_val of [(_va[1])[2], nm, bt]), (order_weight of (_va[1])[2])]], ["Value*", "Value*", "Value*"]]
     # #1637: a bool VALUE is one of the two immortal singletons; the C int
     # comes from the condition emitter wherever it has a native form (the
     # literal, a comparison of two doubles, `not`, a predicate verdict).
@@ -3644,8 +3667,8 @@ define emit_val(node, nm, bt) as:
             local bib is emit_val_borrow of [node[1], nm, bt, node[2]]
             if bib != "":
                 return "aot_index_get_ib(" + bib + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
-            return seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_num of [node[2], nm, bt, 0]), (needs_sequence of node[2])]], ["Value*", "double"]]
-        return seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_val of [node[2], nm, bt]), (needs_sequence of node[2])]], ["Value*", "Value*"]]
+            return seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (order_weight of node[1])], [(emit_num of [node[2], nm, bt, 0]), (order_weight of node[2])]], ["Value*", "double"]]
+        return seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (order_weight of node[1])], [(emit_val of [node[2], nm, bt]), (order_weight of node[2])]], ["Value*", "Value*"]]
     if t == "dot":
         # general dict field read (#86) -> owned Value. aot_dot_get consumes
         # the owned target and mirrors the VM's field-read semantics (null
@@ -3905,10 +3928,10 @@ define emit_val(node, nm, bt) as:
             local dtb is unwrap of (barg[1])[0]
             if (dtb[0] == "ident") and (g_shadow_tbl[(dtb[1])] == 1):
                 # (round 164) direct C call through the shadow table
-                return seq_call3 of ["aot_dispatch_sh_" + (cn of dtb[1]), [[(emit_val of [(barg[1])[0], nm, bt]), (needs_sequence of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (needs_sequence of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (needs_sequence of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
+                return seq_call3 of ["aot_dispatch_sh_" + (cn of dtb[1]), [[(emit_val of [(barg[1])[0], nm, bt]), (order_weight of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (order_weight of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (order_weight of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
             if (is_num_expr of [(barg[1])[1], nm, bt]) == 1:
-                return seq_call3 of ["aot_dispatch", [[(emit_val of [(barg[1])[0], nm, bt]), (needs_sequence of (barg[1])[0])], [(emit_num of [(barg[1])[1], nm, bt, 0]), (needs_sequence of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (needs_sequence of (barg[1])[2])]], ["Value*", "double", "Value*"]]
-            return seq_call3 of ["aot_dispatch_v", [[(emit_val of [(barg[1])[0], nm, bt]), (needs_sequence of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (needs_sequence of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (needs_sequence of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
+                return seq_call3 of ["aot_dispatch", [[(emit_val of [(barg[1])[0], nm, bt]), (order_weight of (barg[1])[0])], [(emit_num of [(barg[1])[1], nm, bt, 0]), (order_weight of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (order_weight of (barg[1])[2])]], ["Value*", "double", "Value*"]]
+            return seq_call3 of ["aot_dispatch_v", [[(emit_val of [(barg[1])[0], nm, bt]), (order_weight of (barg[1])[0])], [(emit_val of [(barg[1])[1], nm, bt]), (order_weight of (barg[1])[1])], [(emit_val of [(barg[1])[2], nm, bt]), (order_weight of (barg[1])[2])]], ["Value*", "Value*", "Value*"]]
         # (round 71) calling a name that is an UNBOXED C numeric: the env has
         # no binding (the value lives in a C double/long), so the helper's
         # env miss claimed "undefined function 'x'" -- a FALSE reason for a
@@ -10464,15 +10487,14 @@ define emit_source_args(node, fname, nm, bt) as:
     local hazard is 0
     if argc >= 2:
         for hk in range of argc:
-            if (needs_sequence of [elems[hk]]) == 1:
-                hazard is 1
-            elif ((ptypes[hk] == "int") or (ptypes[hk] == "num")) and ((unwrap of elems[hk])[0] != "ident") and ((unwrap of elems[hk])[0] != "num"):
-                hazard is 1
+            hazard is hazard + (order_weight of elems[hk])
+            if ((ptypes[hk] == "int") or (ptypes[hk] == "num")) and ((unwrap of elems[hk])[0] != "ident") and ((unwrap of elems[hk])[0] != "num"):
+                hazard is 2
     # (round 193) a callee with defaults takes the static argument count last.
     local argc_sfx is ""
     if required < pc:
         argc_sfx is ", " + (str of argc)
-    if hazard == 0:
+    if hazard < 2:
         local plain is ""
         for pk in range of (len of argl):
             if pk > 0:
@@ -16663,11 +16685,10 @@ define emit_program(ast) as:
             if (nm[_bbn] == 1) or (bt[_bbn] == 1):
                 g_bound_bit[_bbn] is read_by_early_function of [_bbn, funcs]
     find_kinds of [funcs, rest]
-    # (#1637, round 4) the field census ran on the early module seed too;
-    # a write it would demote on the FINAL maps is refused loudly rather
-    # than read through a checked unbox.
-    if (field_write_pass of [(field_write_scopes of [funcs, rest]), [nm, bt]]) > 0:
-        throw of "AOT internal: a dict field is a number on the early module maps, but a write to it is not proven numeric on the final ones (EigenScript#1637); its reads would die where the VM keeps the value"
+    # (#1637, round 4) the field census ran on the early module seed too.
+    # What the final maps don't prove loses its class here. A field is read
+    # as a Value whatever its class is, so nothing before this was wrong.
+    field_write_pass of [(field_write_scopes of [funcs, rest]), [nm, bt]]
     type_by_kind of funcs
     for k in range of (len of funcs):
         fdefs is fdefs + "\n" + (emit_function of [funcs[k], g_funcs[(funcs[k])[1]], nm, bt])

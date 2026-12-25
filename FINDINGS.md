@@ -3681,10 +3681,18 @@ known: a hot loop belongs in a function. Elements of lists and fields of dicts
 have no kind: one would have to prove it for every store in the program. DMG
 keeps its state in a dict, so its K stays far above `aot/k_budget.txt` (#333).
 
+**Order.** Native operators and checked unboxings can raise, and C leaves the
+order of a call's arguments open. `order_weight` says for each operand whether
+it runs code or can raise; two such operands are put in temporaries, in the
+order of the source. One difference is left on purpose: in a function the VM
+looks up the element of `xs[0].a is value` after it has evaluated the value
+(EigenScript#3325), and only when the index is a constant.
+
 **Fixtures.** `t1079_number_kinds`, `t1080_number_loops`,
 `t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1104_callee_order`,
 `t1105_builtin_name_bound`, `t1108_index_kinds`, `t1109_field_kinds`,
-`t1120_no_result`, `t1130_field_from_own_name`, `t1083_number_prototypes` with
+`t1120_no_result`, `t1130_field_from_own_name`, `t1133_operand_order`,
+`t1134_field_kinds_unknown`, `t1083_number_prototypes` with
 `number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.

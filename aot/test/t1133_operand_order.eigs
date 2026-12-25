@@ -1,0 +1,85 @@
+# When two operands of a call or an element access would raise, the first one
+# does (#483). C leaves the order of a call's arguments open.
+define pair(a, b) as:
+    return [a, b]
+define quotient(a, b) as:
+    return a // b
+define scaled(a, b, c) as:
+    return a * 0.5 + b - c
+define shown(e) as:
+    print of (e.message + ", line " + (str of e.line))
+    return 0
+one is 1
+zero is 0
+half is 1.5
+none is null
+numbers is [1, 2, 3]
+define early() as:
+    try:
+        print of (table[row])
+    catch e:
+        shown of e
+    try:
+        print of (pair of [row, table])
+    catch e:
+        shown of e
+    return 0
+early of []
+table is [5, 6]
+row is 1
+early of []
+define in_function(i, z, h, nothing, xs) as:
+    try:
+        print of (pair of [(nothing / 100), (i >> h)])
+    catch e:
+        shown of e
+    try:
+        print of (pair of [(i >> h), (nothing / 100)])
+    catch e:
+        shown of e
+    try:
+        print of (quotient of [(i // z), (i % z)])
+    catch e:
+        shown of e
+    try:
+        print of (quotient of [(i % z), (i // z)])
+    catch e:
+        shown of e
+    try:
+        print of (scaled of [(i * 0.5), xs[7], (i // z)])
+    catch e:
+        shown of e
+    try:
+        print of ((nothing + 1)[(i // z)])
+    catch e:
+        shown of e
+    try:
+        print of (xs[(i // z)] + xs[9])
+    catch e:
+        shown of e
+    try:
+        print of (dispatch of [[quotient], (i % z), (nothing + 1)])
+    catch e:
+        shown of e
+    try:
+        print of (dispatch of [(nothing + 1), (i % z), 0])
+    catch e:
+        shown of e
+    return 0
+in_function of [1, 0, 1.5, null, [1, 2, 3]]
+try:
+    print of (pair of [(one // zero), (one % zero)])
+catch e:
+    shown of e
+try:
+    print of (pair of [(one % zero), (one // zero)])
+catch e:
+    shown of e
+try:
+    print of (numbers[5][(one // zero)])
+catch e:
+    shown of e
+try:
+    print of (pair of [(pair of [numbers[8], (none + 1)]), (one // zero)])
+catch e:
+    shown of e

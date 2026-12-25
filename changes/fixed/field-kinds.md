@@ -1,0 +1,1 @@
+- A program that stores a module variable in a dict field is no longer refused because the variable's kind is unknown ("a dict field is a number on the early module maps").

@@ -1,0 +1,1 @@
+- When two arguments of a call, or a value and its index, would raise, a compiled program raises the first one's error, as the interpreter does (part of #483). C had left the order open.
