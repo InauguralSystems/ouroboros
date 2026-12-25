@@ -1,6 +1,7 @@
-# EXPECT: function 'f' assigns 'total' in a pattern and can read it before that has run
+# EXPECT: function 'f' can read 'total' before it assigns it. In the VM the name then means the variable of another file. Compiled code cannot decide that here (the name is referenced by a nested define/lambda)
 # VM: [6, 101, 100]
-# other_file_name_read_early with a pattern and a nested function.
+# `total` is a variable of `f` once the pattern has assigned it, and the loaded
+# file's until then. A nested function reads it.
 load_file of "_nested_other_file.eigs"
 define f(n) as:
     if n > 2:

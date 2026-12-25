@@ -1,0 +1,5 @@
+shared is [1]
+define grow(q) as:
+    append of [shared, q]
+    size is len of shared
+    return size

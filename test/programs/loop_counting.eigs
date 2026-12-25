@@ -1,0 +1,46 @@
+# A loop on a bare predicate stops after 100 quiet passes, whether a pass ends
+# at its last line or with `continue`. __loop_iterations__ and __loop_exit__
+# say how a loop ended.
+c is 5
+k is 0
+loop while not diverging:
+    k is k + 1
+    c is 5
+    if k <= 300:
+        continue
+    break
+print of [k, __loop_exit__]
+
+k is 0
+loop while k < 4:
+    k is k + 1
+    if k == 2:
+        continue
+print of [k, __loop_iterations__, __loop_exit__]
+
+define run(n) as:
+    local x is 5
+    local k is 0
+    loop while (not diverging) and k < n:
+        k is k + 1
+        x is 5
+        if k > 3:
+            continue
+        x is 5
+    return [k, __loop_exit__]
+print of (run of 50)
+print of (run of 500)
+
+k is 0
+loop while k < 10:
+    k is k + 1
+    if k == 3:
+        break
+print of [k, __loop_exit__]
+total is 0
+for i in range of 3:
+    k is 0
+    loop while k < i:
+        k is k + 1
+        total is total + 1
+print of [total, __loop_exit__]

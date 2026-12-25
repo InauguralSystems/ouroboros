@@ -1,0 +1,5 @@
+define seen() as:
+    return c + 1
+define put(v) as:
+    c is v
+    return c

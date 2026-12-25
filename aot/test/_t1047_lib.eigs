@@ -1,0 +1,7 @@
+cache is null
+best is 0.5
+seen is buffer of 2
+define count(xs) as:
+    k is len of xs
+    local len is k + 1
+    return [k, len]

@@ -1,0 +1,41 @@
+define a(n) as:
+    tmp is n
+    return tmp
+define b(n) as:
+    return tmp
+define c(n) as:
+    if n > 1:
+        tmp is n
+    return tmp
+define f(n) as:
+    for i in range of n:
+        if i > 0:
+            [p, tmp] is [tmp, p]
+        else:
+            [p, tmp] is [i, "t"]
+    return [p, tmp]
+define g(n) as:
+    print of n
+    print is n
+    return print
+define h(n) as:
+    out is []
+    for k in range of n:
+        append of [out, k]
+        append is k
+    return out
+# Reads of names that only the importing program binds.
+define outside(n) as:
+    return zzz + n
+define in_loop(n) as:
+    for i in range of n:
+        if i > 0:
+            print of last
+        last is i
+    return last
+define pattern(n) as:
+    [p2, q2] is [1, q2]
+    return p2
+define itself(n) as:
+    r2 is r2
+    return r2

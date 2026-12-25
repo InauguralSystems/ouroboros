@@ -1,0 +1,83 @@
+# Above its assignment, a function's variable is not that variable yet: the name
+# means the one outside, on every pass of a loop, and if there is none it is
+# undefined (#503).
+define show(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+
+define in_for(n) as:
+    for i in range of n:
+        if i == 1:
+            print of nowhere
+        nowhere is i * 10
+    return nowhere
+show of [in_for, 1]
+show of [in_for, 3]
+define in_while(n) as:
+    k is 0
+    loop while k < n:
+        k is k + 1
+        if k > 1:
+            print of nowhere2
+        nowhere2 is "w" + (str of k)
+    return nowhere2
+show of [in_while, 1]
+show of [in_while, 3]
+define with_local(n) as:
+    for i in range of n:
+        if i == 1:
+            print of nowhere3
+        local nowhere3 is [i]
+    return nowhere3
+show of [with_local, 1]
+show of [with_local, 3]
+define conditional(n) as:
+    local out is []
+    for i in range of n:
+        if i == 0:
+            first is 7
+        append of [out, first]
+    return out
+show of [conditional, 3]
+define straight(n) as:
+    print of nowhere4
+    nowhere4 is 5
+    return nowhere4
+show of [straight, 1]
+define plus(n) as:
+    k is 0
+    loop while k < n:
+        k is k + 1
+        if k > 1:
+            nowhere5 += 1
+        nowhere5 is k
+    return nowhere5
+show of [plus, 1]
+show of [plus, 2]
+
+# The variable that is found can come from another file.
+load_file of "_t1013_read_above_lib.eigs"
+define other_file(n) as:
+    for i in range of n:
+        if i > 0:
+            print of last
+        last is i * 10
+    return last
+show of [other_file, 3]
+show of [other_file, 0]
+define destructured(n) as:
+    for i in range of n:
+        if i > 0:
+            print of word
+        [word, k] is [i * 10, 1]
+    return [word, k]
+show of [destructured, 2]
+define twice(n) as:
+    print of last
+    last is [last, n]
+    print of last
+    return last
+show of [twice, 2]
+print of [last, word]

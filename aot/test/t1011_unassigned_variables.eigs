@@ -1,0 +1,89 @@
+# A function's variable is null while its assignment has not run: a loop
+# without a pass, a `case` that did not match, a `try` that left early.
+# What a function assigns in an `if` is looked up by name instead, so it is
+# undefined there (EigenScript#3312).
+define show(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of e.message
+
+define from_for(xs) as:
+    for x in xs:
+        cache is x
+    return cache
+show of [from_for, ["a", "b"]]
+show of [from_for, []]
+define number(n) as:
+    for i in range of n:
+        total is i + 1
+    return total
+show of [number, 3]
+show of [number, 0]
+define from_while(n) as:
+    k is 0
+    loop while k < n:
+        k is k + 1
+        word is "w" + (str of k)
+    return word
+show of [from_while, 2]
+show of [from_while, 0]
+define from_case(n) as:
+    match n:
+        case 1:
+            word is "one"
+        case 2:
+            word is "two"
+    if word == null:
+        return "none"
+    return word
+show of [from_case, 2]
+show of [from_case, 5]
+define from_try(n) as:
+    try:
+        a is 1 / n
+        throw of "out"
+        b is 5
+    catch e:
+        c is 1
+    return [a, b, c]
+show of [from_try, 1]
+define from_if(n) as:
+    if n == 1:
+        word is "one"
+    return word
+show of [from_if, 1]
+show of [from_if, 5]
+define both(n) as:
+    for i in range of n:
+        [p, q] is [i, i + 1]
+        t is "a"
+    r is t == null
+    unobserved:
+        s is p
+    return [p, q, r, s, s == p]
+show of [both, 0]
+show of [both, 3]
+define container(n) as:
+    for i in range of n:
+        b is buffer of 3
+        b[0] is i
+    if n > 0:
+        return b[0]
+    return b
+show of [container, 3]
+show of [container, 0]
+define with_local(n) as:
+    for i in range of n:
+        local x is i
+    x is [x]
+    return x
+show of [with_local, 0]
+show of [with_local, 3]
+define added(n) as:
+    for i in range of n:
+        x is i
+    x += 1
+    return x
+show of [added, 2]
+show of [added, 0]

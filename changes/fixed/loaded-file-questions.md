@@ -1,0 +1,1 @@
+- `prev of x` and `what is x at N` in a file that a compiled program loads or imports answer null about what was assigned before the file was loaded, as in the interpreter. They knew it.

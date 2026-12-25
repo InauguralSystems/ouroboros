@@ -1,0 +1,4 @@
+# Three quiet passes of a loop of its own.
+k is 0
+loop while (not diverging) and k < 3:
+    k is k + 1

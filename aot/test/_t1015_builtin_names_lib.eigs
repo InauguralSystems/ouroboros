@@ -1,0 +1,21 @@
+define behind_if(n) as:
+    if n > 2:
+        max is 7
+    return type of max
+define after_assignment(n) as:
+    k is len of [1, 2, 3]
+    if n > 2:
+        len is n * 2
+        len is len + 1
+        k is len
+    return [k, type of len]
+define loop_local(n) as:
+    k is [len of "abc"]
+    for i in range of n:
+        local len is i
+    append of [k, type of len]
+    return k
+define straight(n) as:
+    k is len of "abc"
+    len is n
+    return k + len

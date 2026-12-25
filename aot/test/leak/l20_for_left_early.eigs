@@ -1,0 +1,85 @@
+# A `for` that is left before its end gives back what it walks and what its
+# passes hold: by return, break and continue, in loops, handlers and branches.
+# (An error that leaves the function leaks what its variables hold, #444.)
+define a_return(xs) as:
+    for x in xs:
+        return x
+    return 0
+define b_break(xs) as:
+    for x in xs:
+        if (type of x) == "list":
+            break
+        continue
+    return 0
+define c_local(n) as:
+    local xs is [n, [n]]
+    for x in xs:
+        return x
+    return 0
+define d_direct(n) as:
+    for x in (buffer of 8):
+        return x
+    return 0
+define e_field(d) as:
+    for x in d.xs:
+        return x
+    return 0
+define f_bytes(n) as:
+    for x in (byte_buffer of 8):
+        return x
+    return 0
+define g_nested(xs) as:
+    for x in [[1], [2]]:
+        for y in xs:
+            return [x, y]
+    return 0
+define h_replaced(xs) as:
+    for x in xs:
+        xs is [x, [x]]
+        x is [x]
+    return xs
+define i_try(xs) as:
+    for x in xs:
+        try:
+            return [x]
+        catch e:
+            return 1
+    return 0
+define j_match(xs) as:
+    for x in xs:
+        match x:
+            case 0:
+                return [5]
+            case _:
+                return [6]
+    return 0
+define k_comp(xs) as:
+    return ([[q] for q in xs])[0]
+define m_handler(xs) as:
+    try:
+        throw of xs
+    catch e:
+        for x in xs:
+            return [x, e]
+    return 0
+define n_closure(xs) as:
+    for x in xs:
+        define keeps(q) as:
+            return [q, x]
+        return keeps of 1
+    return 0
+hits is 0
+for i in range of 300:
+    for f in [a_return, b_break, g_nested, h_replaced, i_try, j_match, k_comp, m_handler, n_closure]:
+        f of ([1, [2], 3])
+        hits is hits + 1
+    for f in [c_local, d_direct, f_bytes]:
+        f of i
+    e_field of ({"xs": [[i], 2]})
+print of hits
+for i in range of 300:
+    for x in [[i], [i + 1]]:
+        if i > 1:
+            break
+        print of x
+print of "done"

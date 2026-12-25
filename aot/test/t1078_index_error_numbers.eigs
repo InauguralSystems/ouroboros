@@ -1,0 +1,70 @@
+# An index or a slice bound that is no integer: the message writes the number the
+# way `print` does.
+v is 0.1 + 1.8
+w is v * 1000000000
+xs is [1, 2, 3]
+b is buffer of 3
+t is "abc"
+define say(f) as:
+    try:
+        print of (f of null)
+    catch e:
+        print of [e.kind, e.message]
+say of ((q) => xs[v])
+say of ((q) => b[v])
+say of ((q) => t[v])
+say of ((q) => xs[w])
+say of ((q) => xs[v:2])
+say of ((q) => b[0:v])
+say of ((q) => t[v:w])
+define put(q) as:
+    xs[v] is 1
+define put2(q) as:
+    b[v] is 1
+define put3(q) as:
+    xs[v] += 1
+define put4(q) as:
+    b[v] += 1
+say of put
+say of put2
+say of put3
+say of put4
+define ask(q) as:
+    local z is 1
+    return what is z at v
+say of ask
+define ask2(q) as:
+    local z is 1
+    return what is z when v
+say of ask2
+say of ((q) => xs[1e300])
+say of ((q) => xs[0 - v])
+say of ((q) => ~v)
+say of ((q) => 1 & v)
+nan is 0 / 0
+inf is 1 / 0
+say of ((q) => xs[nan])
+say of ((q) => b[0 - nan])
+say of ((q) => xs[inf])
+say of ((q) => t[0 - inf])
+say of ((q) => xs[nan:2])
+say of ((q) => b[0:inf])
+by is byte_buffer of 3
+say of ((q) => by[v])
+say of ((q) => by[v:2])
+define put5(q) as:
+    by[v] is 1
+say of put5
+m is buffer of [2, 2]
+say of ((q) => m[v])
+say of ((q) => m[0][v])
+d is {"xs": [1, 2]}
+say of ((q) => d.xs[v])
+define put6(q) as:
+    d.xs[v] is 1
+say of put6
+for i in [0.1 + 0.2, 2.5]:
+    try:
+        print of xs[i]
+    catch e:
+        print of e.message

@@ -1,3 +1,5 @@
+# (Since F-OURO-48 every call keeps the variables that it observes to itself.
+# What follows describes the compiler before that, and the bug.)
 # (round 196, #217) An OBSERVED function's locals start each call with a FRESH
 # observer slot on the VM (the frame env is reset at teardown). The AOT routes
 # an observed function's locals by name into the global env (Part 2a), so the

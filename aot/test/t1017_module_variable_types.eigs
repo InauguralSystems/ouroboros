@@ -1,0 +1,136 @@
+# A module variable has one type for the whole program, but the module and its
+# functions can assign it different ones.
+
+# The module makes a buffer, a function puts something else there (#436).
+data is buffer of 3
+define swap(b) as:
+    data is b
+    return 0
+define size(n) as:
+    return len of data
+define elem(n) as:
+    return data[n]
+swap of (buffer of 5)
+print of [size of 0, len of data]
+swap of ([1, 2])
+print of [size of 0, len of data, elem of 1, data[0]]
+swap of "text"
+print of [size of 0, len of data, elem of 1, data[0]]
+swap of 7
+print of data
+define fill(n) as:
+    data is buffer of n
+    data[0] is 5
+fill of 6
+print of [size of 0, len of data, elem of 0, data[0]]
+
+# The module starts with null, 0 or [], a function makes the buffer (#498).
+buf is null
+define setup(q) as:
+    buf is buffer of 2
+define first(q) as:
+    return buf[0]
+setup of 0
+print of (len of buf)
+print of (first of 0)
+b2 is 0
+b3 is []
+define setup2(q) as:
+    b2 is buffer of 3
+    b3 is buffer of 4
+    b3[1] is 7
+    return [len of b2, b3[1]]
+print of [b2, b3]
+print of (setup2 of 0)
+print of [len of b2, len of b3, b3[1], first of 0]
+define mk2(n) as:
+    b is buffer of n
+    b[0] is n
+    return b
+buf2 is null
+define setup3(q) as:
+    buf2 is mk2 of (q + 2)
+define show2(q) as:
+    if (type of buf2) == "null":
+        return "none"
+    s is 0
+    for x in buf2:
+        s is s + x
+    return [len of buf2, buf2[0], s]
+print of (show2 of 0)
+setup3 of 0
+print of (show2 of 0)
+buf2 is null
+print of (show2 of 0)
+setup3 of 3
+print of (show2 of 0)
+buf2[1] is 2.5
+print of (show2 of 0)
+print of [buf2[1], sum of buf2]
+
+# The same with matrices (#500, #257).
+np is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+define f1(q) as:
+    return np
+define g1(m) as:
+    return matmul of [m, np]
+define k1(m) as:
+    np is add of [np, m]
+    return np
+print of (f1 of 0)
+print of (g1 of np)
+print of (k1 of np)
+print of np
+print of (shape of np)
+for row in np:
+    print of row
+print of np[1]
+print of np[1][0]
+m2 is 5
+define f2(z) as:
+    m2 is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+    return 0
+f2 of 1
+print of m2
+m3 is null
+define f3(z) as:
+    m3 is add of [z, z]
+    return m3
+print of (f3 of ([[1, 2], [3, 4]]))
+print of m3
+m4 is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+define f4(z) as:
+    m4 is 5
+    return 0
+print of m4
+f4 of 0
+print of m4
+m5 is null
+w5 is relu of ([[1, 0 - 2], [3, 4]])
+define g5(z) as:
+    m5 is relu of ([[z, 0 - 2], [3, 4]])
+    return 0
+define h5(z) as:
+    define inner(y) as:
+        return matmul of [m5, w5]
+    return inner of z
+define r5(z) as:
+    return [m5, w5]
+try:
+    print of (h5 of 1)
+catch e:
+    print of e.message
+g5 of 9
+print of (h5 of 1)
+print of (r5 of 0)
+w5 is add of [w5, m5]
+print of (r5 of 0)
+print of (h5 of 1)
+m6 is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+define nested_writer(n) as:
+    define inner(k) as:
+        m6 is add of [m6, m6]
+        return m6
+    return inner of n
+print of (nested_writer of 1)
+print of m6

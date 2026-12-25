@@ -1,0 +1,19 @@
+# `size` belongs to another file, `none` to none.
+define own_size(n, z is size) as:
+    size is n + 1
+    return [z, size]
+define loop_size(n, z is size) as:
+    local seen is []
+    for size in [1, 2]:
+        append of [seen, size]
+    size is seen
+    return [z, size]
+define maybe_size(n, z is size, w is [z, size]) as:
+    if n > 1:
+        size is [n]
+    return [z, w, size]
+define passes_size(n, z is size) as:
+    loop while n > 1:
+        size is n
+        n is n - 1
+    return [z, size]

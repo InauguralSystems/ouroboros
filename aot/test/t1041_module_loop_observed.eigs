@@ -1,0 +1,60 @@
+# At module level each pass of a `for` has a loop variable of its own. The
+# observer starts anew with it, and it is gone after the pass, also when an
+# error ends the loop.
+for i in [8]:
+    i is 4
+    i is 2
+print of improving
+for i in [8, 4]:
+    i is i + 0
+    print of improving
+
+for i in [8, 4]:
+    i is i / 2
+    print of [i, report of i, observe of i, improving]
+    i is i / 2
+    print of [i, report of i, observe of i, improving]
+print of improving
+for i in [8, 8]:
+    k is 0
+    loop while k < 3:
+        i is i / 2
+        k is k + 1
+        print of [i, report of i, stable, trajectory of i]
+print of [improving, stable]
+for v in [1, 2]:
+    for w in [16, 32]:
+        w is w / 2
+        v is v + 1
+        w is w / 2
+        print of [v, w, report of w, report of v, improving]
+    print of [report of v, improving]
+
+define f2(n) as:
+    for w in [n]:
+        print of (how is w)
+        w is w / 2
+        w is w / 2
+        throw of "x"
+try:
+    f2 of 8
+catch e:
+    print of improving
+for w in [8]:
+    try:
+        for v in [8]:
+            v is v / 2
+            v is v / 2
+            throw of "x"
+    catch e:
+        print of improving
+
+x is 5
+k is 0
+loop while not diverging:
+    k is k + 1
+    for i in [1]:
+        i is 5
+    if k > 200:
+        break
+print of k

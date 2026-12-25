@@ -1,0 +1,47 @@
+# Variables of the main file that only an `unobserved:` block at module level
+# uses aren't recorded, whatever else asks about variables of that name.
+load_file of "_t1045_quiet_lib.eigs"
+unobserved:
+    v is 10
+    w is 5
+    w is w + v
+print of (getv of 0)
+print of (asks of 3)
+total is 0
+unobserved:
+    i is 0
+    loop while i < 5:
+        i is i + 1
+        t is i * 2
+        total is total + t
+print of total
+unobserved:
+    k is 0
+    loop while k < 3:
+        a is b
+        b is k
+        k is k + 1
+    r is [a, b, k]
+    total is r
+print of total
+for z in range of 3:
+    unobserved:
+        c is z
+        c is c + 1
+        total is c
+    print of total
+x is 7
+unobserved:
+    x is x + 1
+    y is "text"
+    y is y + "more"
+    l is [1, 2, 3]
+    l[0] is y
+    total is l
+print of [x, total]
+
+import _t1045_quiet_mod
+unobserved:
+    v2 is 10
+    v2 is 20
+print of (_t1045_quiet_mod.asks of 1)

@@ -1,0 +1,1 @@
+- An error in the pattern of a `case`, or in comparing the value with it, names the line of that `case` in compiled programs and in programs run by the self-hosting compiler. It named the line of the `match`, or one in a function that ran in between.

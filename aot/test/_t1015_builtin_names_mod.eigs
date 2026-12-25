@@ -1,0 +1,10 @@
+define in_loop(n) as:
+    k is [len of "abc"]
+    for i in range of n:
+        local len is i
+    append of [k, type of len]
+    return k
+define straight(n) as:
+    k is len of "abc"
+    len is n
+    return k + len

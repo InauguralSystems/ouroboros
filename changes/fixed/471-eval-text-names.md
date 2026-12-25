@@ -1,0 +1,3 @@
+- `eval` text sees and assigns the module's variables in compiled programs, whatever their type. Reading a number raised `undefined variable`, and an assignment to one was lost (#471).
+- Observer questions in `eval` text, and in a file that a function or block loads, get the interpreter's answer, also when nothing else in the program asks any. They raised `undefined variable` or answered as if nothing had been observed.
+- A file that a function loads can assign the program's variables. The program was refused. It is refused now only if the file gives a new value to one of the program's functions and the program uses that function afterwards; compiled code went on with the old function.

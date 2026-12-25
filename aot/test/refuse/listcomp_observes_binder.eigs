@@ -1,0 +1,5 @@
+# EXPECT: observing the comprehension binder 'q' requires a lexical observer environment
+# VM: ["equilibrium", "equilibrium", "equilibrium"]
+# The VM keeps one environment for the comprehension; the compiled one has none.
+xs is [report of q for q in [1.0, 2.0, 2.0]]
+print of xs

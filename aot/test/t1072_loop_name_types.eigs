@@ -1,0 +1,53 @@
+# A loop whose variable has the name of a module variable that holds a float.
+# What is copied from it inside the loop has the kind of the loop's values.
+v is 0.5
+total is 1.5
+other is 2.5
+for v in [1, "a"]:
+    q is v
+    print of q
+define copies(n) as:
+    local seen is []
+    for v in [1, [2]]:
+        x is v
+        append of [seen, x]
+    return [seen, x, v]
+define writes(n) as:
+    for v in [1, 2]:
+        total is v
+    return total
+define asks(n) as:
+    for v in [3, null]:
+        n is v
+        w is v
+    return [n, w, v]
+define nested(n) as:
+    define inner(m) as:
+        for v in [4, "b"]:
+            m is v
+            y is v
+        return [m, y, v]
+    return inner of n
+define branches(n) as:
+    for v in [n, 6]:
+        match v:
+            case 6:
+                z is v
+            case _:
+                if v == 5:
+                    z is v
+        unobserved:
+            k is z
+        loop while k == 5:
+            k is v
+            break
+    return [z, k]
+print of (copies of 1)
+print of (writes of 1)
+print of (asks of 7.5)
+print of (nested of 8.5)
+print of (branches of 5)
+for i in [1]:
+    for v in [9, 10]:
+        other is v
+print of [v, total, other, q]

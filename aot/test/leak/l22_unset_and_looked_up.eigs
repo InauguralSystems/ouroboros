@@ -1,0 +1,37 @@
+# Variables that are null while their assignment has not run, and names that are
+# looked up while the program runs.
+define unset(xs) as:
+    for x in xs:
+        last is [x]
+    return last
+define looked_up(n) as:
+    shared is [n]
+    if n > 100:
+        local shared is [n, n]
+        shared is [shared]
+    return shared
+define history(n) as:
+    local v is [n]
+    v is [v]
+    return [prev of v, when is v]
+define text(n) as:
+    eval of "made is [made]"
+    made is [n]
+    return made
+define callee(max, n) as:
+    return max of n
+for i in range of 300:
+    unset of ([])
+    unset of ([[1], [2]])
+    looked_up of i
+    history of i
+early is looked_up of 5
+shared is ["module"]
+made is []
+for i in range of 300:
+    looked_up of i
+    text of i
+    callee of [unset, [[i]]]
+    b is buffer of 4
+    b is [i]
+print of [shared, early, len of made]

@@ -1,0 +1,98 @@
+# Loops and handlers whose variable is called `max`, in functions that ask about
+# it or call the builtin. The file is loaded and imported.
+define asks_words(n) as:
+    out is []
+    try:
+        throw of "caught"
+    catch max:
+        for max in [1, 2]:
+            append of [out, [max, prev of max, when is max]]
+        append of [out, [max, prev of max]]
+    append of [out, type of max]
+    return out
+define asks_report(n) as:
+    out is []
+    try:
+        throw of "caught"
+    catch max:
+        for max in [1, 2]:
+            append of [out, [max, report of max, stable of max]]
+        append of [out, [max, report of max]]
+    append of [out, [type of max, report of max]]
+    return out
+define loop_assigns(n) as:
+    out is []
+    try:
+        throw of "caught"
+    catch max:
+        for max in [1, 2]:
+            max is [max, n]
+            append of [out, [max, report_value of max]]
+        append of [out, max]
+    append of [out, type of max]
+    return out
+define caught_in_loop(n) as:
+    out is []
+    for max in [1, 2]:
+        try:
+            throw of [max]
+        catch max:
+            append of [out, [max, when is max, report of max]]
+            local max is 5
+            append of [out, [max, when is max, report of max]]
+        append of [out, [max, when is max, report of max]]
+    append of [out, [type of max, when is max]]
+    return out
+define loop_in_loop(n) as:
+    out is []
+    for max in [1, 2]:
+        for max in [max, 7]:
+            append of [out, max]
+            max is max + 1
+            append of [out, [max, prev of max]]
+        append of [out, max]
+    append of [out, type of max]
+    return out
+define in_nested(n) as:
+    out is []
+    define g(k) as:
+        try:
+            throw of "caught"
+        catch max:
+            for max in [1, 2]:
+                append of [out, [max, report of max, when is max]]
+            append of [out, [max, report of max]]
+        append of [out, type of max]
+        return k
+    g of 1
+    return out
+define quiet_loop(n) as:
+    out is []
+    for max in [1, 2]:
+        loop while max < 5:
+            max is max + 2
+            append of [out, [max, stable, when is max]]
+    append of [out, type of max]
+    return out
+define matches(n) as:
+    out is []
+    for max in [3, 4]:
+        match max:
+            case 3:
+                append of [out, "three"]
+            case otherwise:
+                append of [out, max]
+        append of [out, [max for max in [max, 9]]]
+    append of [out, max of [1, 2]]
+    return out
+define calls_it(n) as:
+    out is [max of [n, 2]]
+    for max in [3, 4]:
+        out is concat of [out, [max]]
+    if n > 0:
+        for max in [5]:
+            if n > 1:
+                break
+            append of [out, max]
+        append of [out, max of [n, 0]]
+    return out

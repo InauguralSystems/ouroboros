@@ -1,0 +1,6 @@
+define reads_low(n) as:
+    return [type of min, n]
+print of (reads_low of 1)
+min is 3
+print of (reads_low of 1)
+min is min + 1.5

@@ -1,0 +1,20 @@
+# A function of an imported module assigns the name of a builtin on some paths
+# only. On the others the name is the builtin.
+import _t1070_module
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.kind, e.line]
+for f in [_t1070_module.nested_after_own, _t1070_module.nested_after_module, _t1070_module.nested_maybe]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1070_module.branch, _t1070_module.loop_passes, _t1070_module.nowhere_else]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1070_module.asks, _t1070_module.handler, _t1070_module.pattern]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1070_module.removes]:
+    run of [f, 1]
+    run of [f, 2]

@@ -1,0 +1,10 @@
+# Variables of an imported module that start with an underscore are private, but
+# in the module they work like the others: a function can run before one is
+# bound, or have a `local` of that name that may not run. The error names the
+# variable as the module writes it.
+import _t1020_private_names_mod
+mod is _t1020_private_names_mod
+print of (mod.peek of [])
+print of (mod.set_it of 12)
+print of (mod.peek of [])
+print of (mod.elsewhere_peek of [])

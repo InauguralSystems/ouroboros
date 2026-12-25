@@ -1,0 +1,19 @@
+# EXPECT: assigns 'x' and can run before the module does. In the VM the assignment then makes a variable of the call. Compiled code cannot decide that here (the name is re-bound as a for/catch/comprehension variable)
+# VM: 7
+# VM: 8
+# VM: [1, "equilibrium"]
+# VM: 7
+# VM: 8
+# VM: [5, "moving"]
+# VM: 5
+# As early_function_asks, with a loop variable of the name that the function asks
+# the observer about.
+define f(n) as:
+    x is n
+    for x in [7, 8]:
+        print of x
+    return [x, report of x]
+print of (f of 1)
+x is 0
+print of (f of 5)
+print of x

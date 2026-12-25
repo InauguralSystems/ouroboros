@@ -1,0 +1,29 @@
+# A parameter's default reads a variable of the module. It is evaluated when the
+# function is called, which can be before the variable exists.
+define plain(n, z is v) as:
+    return z
+define element(n, z is b[0]) as:
+    return z
+define sum(n, z is v + 1) as:
+    return z
+define calls(n, z is plain of n) as:
+    return z
+define nested(n) as:
+    define inner(m, z is v) as:
+        return [m, z]
+    return inner of n
+define builtin_name(n, z is max) as:
+    return type of z
+fs is [plain, element, sum, calls, nested, builtin_name]
+define run(f) as:
+    try:
+        print of (f of 1)
+    catch e:
+        print of [e.message, e.line]
+for f in fs:
+    run of f
+v is 4.5
+b is buffer of 2
+max is 7.5
+for f in fs:
+    run of f

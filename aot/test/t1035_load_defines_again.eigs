@@ -1,0 +1,20 @@
+# A file that is loaded while the program runs defines one of the program's
+# functions. That compiles if it is the file the function comes from, or if the
+# program doesn't use the function by name any more after the load.
+load_file of "_t1035_total.eigs"
+print of (add of 5)
+define again(n) as:
+    load_file of "_t1035_total.eigs"
+    return add of n
+print of (again of 1)
+print of (add of 1)
+print of total
+print of (again of 1)
+
+define once(n) as:
+    return n + 1
+define replace(n) as:
+    load_file of "_t1035_replaces.eigs"
+    return n
+print of [once of 1, once of 2]
+print of (replace of 1)

@@ -47,7 +47,8 @@ emit those shapes again (a lane that should be red while the issue is open).
 Remove a gate when its issue closes.
 
 Reproducible: every run prints its master seed; re-run with --seed N. Each
-finding's program text is saved under --findings-dir for a minimal repro.
+finding's program text is saved under --findings-dir for a minimal repro. A
+line `#@ file NAME` in it starts another file of the same program.
 
 IMPORTANT -- point the oracle at the PINNED VM. EIGS must be the SAME
 EigenScript the AOT is built and tested against: ouroboros's
@@ -765,13 +766,13 @@ def gen_buffer_reduce(r):
 
 def gen_spawn_join(r):
     # OS-thread concurrency inside the AOT envelope: `spawn of [fn, args...]`
-    # over UNOBSERVED compiled workers whose results vary in kind, joined in
-    # spawn order, and channels. Output is deterministic by construction:
-    # joined values print in join order, and values that two producers
-    # interleave on one channel are reduced to a CONSERVED total, never
-    # printed in arrival order. (`task_spawn` is refused by name by
-    # compile.eigs -- no native scheduler, ouroboros#188 -- and an observed
-    # function anywhere refuses `spawn`, so neither is generated.)
+    # over compiled workers whose results vary in kind, some of them asking
+    # the observer or the history about their own variables, joined in spawn
+    # order, and channels. Output is deterministic by construction: joined
+    # values print in join order, and values that two producers interleave on
+    # one channel are reduced to a CONSERVED total, never printed in arrival
+    # order. (`task_spawn` is refused by name by compile.eigs -- no native
+    # scheduler, ouroboros#188 -- so it isn't generated.)
     ws = {
         "w_n": ["define w_n(k) as:", "    local acc is 0", "    for i in range of 50:",
                 "        acc is acc + (i + k)", "    return acc"],
@@ -779,6 +780,14 @@ def gen_spawn_join(r):
         "w_l": ["define w_l(k) as:", "    return [k, k * 2]"],
         "w_d": ["define w_d(k) as:", '    return {"k": k}'],
         "w_z": ["define w_z(k) as:", "    return null"],
+        "w_o": ["define w_o(k) as:", "    local v is k", "    for i in range of 40:",
+                f"        v is v {r.choice(['+ 1', '- i', '* 1', '+ (i % 3)'])}",
+                "    return [v, report of v, stable of v]"],
+        "w_p": ["define w_p(k) as:", "    local v is k", "    for i in range of 9:",
+                "        v is v + i", "    return [prev of v, when is v]"],
+        "w_q": ["define w_q(k) as:", "    local v is k * 100.0", "    local left is 0",
+                f"    loop while {r.choice(['not converged', 'not (stable of v)'])} and left < 60:",
+                "        v is v / 2", "        left is left + 1", "    return [left, v]"],
     }
     names = list(ws)
     r.shuffle(names)
@@ -844,6 +853,82 @@ def gen_byte_buffer(r):
     return "\n".join(lines) + "\n"
 
 
+def gen_several_files(r):
+    # Three files, one loaded and one imported, whose module variables and
+    # functions use the same few names. A function assigns a name, with or
+    # without `local`, where the assignment may not run or another file has the
+    # variable, and reads it before and after, or in a parameter's default. Some
+    # functions run before the module has assigned anything (#453, #503;
+    # F-OURO-49, F-OURO-50).
+    names = ["a", "b", "c"]
+    value = lambda: r.choice([str(_int(r)), str(_int(r)), _flit(r), '"s"', "[1, 2]", "null", "buffer of 2"])
+    question = lambda v: r.choice([f"when is {v}", f"prev of {v}", f"report of {v}", f"stable of {v}"])
+
+    def block(ind, depth, asks):
+        lines = []
+        for _ in range(r.randint(1, 3)):
+            v, w, k = r.choice(names), r.choice(names), r.random()
+            if k < 0.34:
+                lines += [f"append of [seen, {question(v) if asks and r.random() < 0.4 else v}]"]
+            elif k < 0.60 or depth == 2:
+                mark = "local " if r.random() < 0.3 else ""
+                lines += [f"{mark}{v} is {r.choice([value(), value(), 'n', f'[n, {w}]'])}"]
+            elif k < 0.74:
+                lines += [f"if n > {r.randint(0, 2)}:"] + block(1, depth + 1, asks)
+                if r.random() < 0.4:
+                    lines += ["else:"] + block(1, depth + 1, asks)
+            elif k < 0.84:
+                over = r.choice(["range of n", "[7, 8]", '["p", 2.5]'])
+                lines += [f"for {r.choice(['i', 'i', v])} in {over}:"] + block(1, depth + 1, asks)
+            elif k < 0.90:
+                lines += r.choice([
+                    lambda: [f"{v} is {v} + 1"],
+                    lambda: [f"{v} += 1"],
+                    lambda: [f"[{v}, {w}] is {r.choice(['[n, 1]', f'[{w}, {v}]', '[[1, 2], 2.5]'])}"],
+                    lambda: [f"append of [seen, [{r.choice([v, 'i', w])} for {r.choice(['i', v])} in [1, 2]]]"],
+                    lambda: ["match n:", f"    case {r.choice(['0', '1'])}:"] + block(2, depth + 1, asks)
+                            + ["    case _:"] + block(2, depth + 1, asks),
+                    lambda: ["unobserved:"] + block(1, depth + 1, asks),
+                    lambda: [f"local t{depth} is 0", f"loop while t{depth} < {r.randint(1, 2)}:",
+                             f"    t{depth} is t{depth} + 1"] + block(1, depth + 1, asks),
+                ])()
+            else:
+                lines += ["try:"] + block(1, depth + 1, asks)
+                if r.random() < 0.7:
+                    lines += ['    throw of "bad"']
+                lines += [f"catch {r.choice(['e', v])}:"] + block(1, depth + 1, asks)
+        return ["    " * ind + ln for ln in lines]
+
+    def functions(prefix, count):
+        lines = []
+        for k in range(count):
+            params = "n" if r.random() < 0.75 else f"n, z is {r.choice(names)}"
+            lines += [f"define {prefix}{k}({params}) as:", "    local seen is []"]
+            lines += block(1, 0, r.random() < 0.2) + block(1, 0, False)
+            lines += [f"    return [seen, {r.choice(names)}]"]
+        return lines
+
+    def bindings(most):
+        return [f"{v} is {value()}" for v in r.sample(names, r.randint(0, most))]
+
+    runs = lambda fns: [f"run of [{fn}, {r.choice([0, 1, 3])}]" for fn in fns for _ in range(2)]
+    own, part, mod = ["m0", "m1"], ["p0", "p1"], ["mod.q0", "mod.q1"]
+    lines = ["define run(f, n) as:", "    try:", "        print of (f of n)", "    catch e:",
+             "        print of [e.message, e.line]"]
+    lines += bindings(2) if r.random() < 0.5 else []
+    lines += ['load_file of "part.eigs"', "import mod"] + functions("m", 2)
+    lines += runs(own + part) if r.random() < 0.5 else []
+    lines += bindings(3) + runs(own + part + mod) + bindings(1) + runs([r.choice(own), r.choice(part)])
+    for v in names:
+        lines += ["try:", f"    print of {v}", "catch e:", "    print of e.message"]
+    for name, prefix in (("part.eigs", "p"), ("mod.eigs", "q")):
+        lines += ["#@ file " + name]
+        # Outside the main file a function may assign to a builtin's name.
+        builtin = r.random() < 0.15
+        for ln in bindings(3) + functions(prefix, 2):
+            lines += [re.sub(r"\bc\b", "max", ln) if builtin else ln]
+    return "\n".join(lines) + "\n"
+
 GENERATORS = [gen_precedence, gen_sci_literals, gen_arith, gen_function_returns,
               gen_loop_accum, gen_fstring, gen_soft_keyword_idents, gen_list_ops,
               gen_str_compare, gen_dict_ops, gen_loop_while, gen_recursion_str,
@@ -852,7 +937,7 @@ GENERATORS = [gen_precedence, gen_sci_literals, gen_arith, gen_function_returns,
               # appended LAST so `--only <the 17 above>` replays every old seed
               gen_container_borrow_args, gen_closures_values, gen_bool_values,
               gen_try_messages, gen_buffer_elementwise, gen_buffer_reduce,
-              gen_spawn_join, gen_byte_buffer]
+              gen_spawn_join, gen_byte_buffer, gen_several_files]
 
 
 # ---- harness ---------------------------------------------------------------
@@ -866,6 +951,14 @@ def _run(cmd, **kw):
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         return out, "<TIMEOUT after 20s>", TIMEOUT_RC
+
+def write_program(prog, path):
+    """Writes `prog` to `path`. In a program of several files, a line
+    `#@ file NAME` starts each one after the main file."""
+    parts = re.split(r"^#@ file (\S+)\n", prog, flags=re.M)
+    for name, text in zip([path] + parts[1::2], parts[0::2]):
+        with open(os.path.join(os.path.dirname(path), name), "w") as f:
+            f.write(text)
 
 def run_vm(path):
     return _run([EIGS, path])
@@ -1011,7 +1104,7 @@ def main():
     for i in range(args.count):
         gen = rng.choice(gens)
         prog = gen(rng)
-        open(prog_path, "w").write(prog)
+        write_program(prog, prog_path)
         if os.path.exists(out_path):
             os.remove(out_path)
         vm_out, vm_err, vm_rc = run_vm(prog_path)

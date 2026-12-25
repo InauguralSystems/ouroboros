@@ -1,0 +1,31 @@
+# A function that assigns a module variable and copies it. What the function
+# assigns doesn't tell what the variable holds: the module's statements do.
+word is "ab"
+row is [1]
+count is 1
+define doubles(n) as:
+    word is word + word
+    local copy is word
+    copy is copy
+    return copy
+define keeps(n) as:
+    row is row
+    copy is row
+    return [copy, len of copy]
+define counts(n) as:
+    count is count + n
+    copy is count
+    return copy * 2
+define own(n) as:
+    last is last
+    local last is last
+    return last
+for x in [1, 2]:
+    last is [x]
+print of (doubles of 1)
+print of (doubles of 1)
+print of (keeps of 1)
+print of (counts of 1)
+print of (counts of 1.5)
+print of (own of 1)
+print of [word, row, count, last]

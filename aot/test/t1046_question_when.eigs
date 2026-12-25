@@ -1,0 +1,10 @@
+# `what is v when 1` in a function of another module is about its own `v`, also
+# if this program binds `v` later.
+import _t1046_question_mod
+print of (_t1046_question_mod.asks of 1)
+v is 10
+define own(n) as:
+    local v is n
+    v is n + 1
+    return [what is v when 1, who is v when 1, what is v when 2, prev of v]
+print of (own of 5)

@@ -1,0 +1,140 @@
+# A function that runs before the module has bound a name makes a variable of
+# its own when it assigns that name. Later the same line assigns the module's.
+define set(v) as:
+    x is v
+    return x
+define get(q) as:
+    return x
+define maybe(v) as:
+    if v > 2:
+        x is v
+    return x
+define twice(v) as:
+    x is v
+    x is x + 1
+    return [x, get of 0]
+define run(f, v) as:
+    try:
+        print of (f of v)
+    catch e:
+        print of [e.message, e.line]
+run of [set, 1]
+run of [get, 1]
+run of [maybe, 1]
+run of [maybe, 3]
+run of [get, 1]
+run of [twice, 5]
+try:
+    print of x
+catch e:
+    print of [e.message, e.line]
+x is 10
+run of [get, 1]
+run of [maybe, 1]
+run of [maybe, 3]
+run of [get, 1]
+run of [twice, 5]
+print of x
+run of [set, "text"]
+print of x
+run of [set, [1, 2]]
+print of [x, x[1]]
+
+# With buffers, matrices, texts, lists and dicts.
+define setb(n) as:
+    b is buffer of n
+    b[0] is n
+    return b
+define getb(n) as:
+    return [len of b, b[0], sum of b]
+define setm(n) as:
+    m is matmul of [[[n, 2], [3, 4]], [[1, 0], [0, 1]]]
+    return m
+define getm(n) as:
+    return [m, matmul of [m, m]]
+define sett(n) as:
+    t is "a" + (str of n)
+    return t + t
+define gett(n) as:
+    return [t, len of t]
+define setl(n) as:
+    l is [n, n]
+    append of [l, 5]
+    l[0] is 7
+    return l
+define getl(n) as:
+    return [l, len of l, l[0]]
+define setd(n) as:
+    d is {"k": n}
+    d.k is d.k + 1
+    return d
+define getd(n) as:
+    return [d, d.k, d["k"]]
+fs is [setb, getb, setm, getm, sett, gett, setl, getl, setd, getd]
+define try_all(n) as:
+    for f in fs:
+        try:
+            print of (f of n)
+        catch e:
+            print of [e.message, e.line]
+try_all of 2
+b is buffer of 4
+m is matmul of [[[1, 1], [1, 1]], [[1, 0], [0, 1]]]
+t is "module"
+l is ["m"]
+d is {"k": 100}
+print of [b, m, t, l, d]
+try_all of 3
+print of [b, m, t, l, d]
+print of [len of b, sum of b, m[0], t + "x", l[0], d.k]
+
+# In nested functions, loops, `catch` and `match`.
+define outer(n) as:
+    define inner(k) as:
+        y is k
+        y is y * 2
+        return y
+    r is inner of n
+    try:
+        r is [r, y]
+    catch e:
+        r is [r, e.message, e.line]
+    return r
+define loops(n) as:
+    for i in range of n:
+        z is i
+        for z2 in range of 2:
+            z is z + z2
+    return z
+define caught(n) as:
+    try:
+        w is n
+        throw of "x"
+    catch e:
+        w is w + 1
+    return w
+define matched(n) as:
+    match n:
+        case 1:
+            v is "one"
+        case 2:
+            v is 2
+        case _:
+            v is [n]
+    return v
+define try_more(n) as:
+    for f in [outer, loops, caught, matched]:
+        try:
+            print of (f of n)
+        catch e:
+            print of [e.message, e.line]
+for q in range of 4:
+    try_more of q
+y is "y"
+z is "z"
+w is 0
+v is null
+print of [y, z, w, v]
+for q in range of 4:
+    try_more of q
+    print of [y, z, w, v]

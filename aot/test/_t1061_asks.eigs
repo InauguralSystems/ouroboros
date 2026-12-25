@@ -1,0 +1,7 @@
+# The program compiles these questions when it loads the file.
+define before() as:
+    return [prev of score, what is score at 7, what is score when 1]
+define others() as:
+    return [prev of other, what is other at 9, when is other]
+define changes(l) as:
+    return [why is level at l, how is level at l]

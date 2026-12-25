@@ -1,0 +1,103 @@
+# Each function here uses `a`, `b` or `c` in its own way: a variable, a loop's
+# variable, a caught value. The module binds none of them, but it binds `kept`.
+kept is [1, 2]
+define caught_then_own(n) as:
+    local seen is []
+    try:
+        c is 3.5
+        throw of "one"
+    catch a:
+        append of [seen, a]
+        local a is n
+        try:
+            append of [seen, a]
+            throw of "two"
+        catch a:
+            append of [seen, a]
+        append of [seen, a]
+    return [seen, c]
+define assigns_all(n) as:
+    a is [n, 1]
+    b is [n, 2]
+    c is [n, 3]
+    return [a, b, c]
+define read_then_loop(n) as:
+    local seen is []
+    try:
+        append of [seen, c]
+    catch e:
+        append of [seen, e.message]
+    for c in ["p", 2.5]:
+        c is [n, c]
+        append of [seen, c]
+    return seen
+define read_then_assign(n) as:
+    local seen is []
+    try:
+        append of [seen, b]
+        b is n
+    catch b:
+        append of [seen, b.message]
+        try:
+            c is n
+        catch e:
+            c is [n, b]
+    append of [seen, c]
+    append of [seen, b]
+    return seen
+define asks_before_loop(n) as:
+    local seen is []
+    local b is 100.0
+    b is n
+    for b in ["p", 2.5]:
+        c is [b]
+    append of [seen, prev of b]
+    append of [seen, when is b]
+    return [seen, b, c]
+define asks_unbound(n) as:
+    local seen is []
+    if n == 1:
+        append of [seen, report of a]
+    if n == 2:
+        append of [seen, stable of b]
+    if n == 3:
+        append of [seen, prev of c]
+    if n == 4:
+        append of [seen, what is c]
+    if n > 5:
+        a is n
+        b is n
+        c is n
+    return seen
+define asks_after_comprehension(n) as:
+    local seen is [prev of kept]
+    append of [seen, [n for kept in [4, 5]]]
+    append of [seen, prev of kept]
+    return [seen, kept]
+
+# A builtin's name: the function's own variable once it is assigned, whatever
+# else in the function uses the name.
+define builtin_and_handler(n) as:
+    max is [type of max, n]
+    try:
+        throw of "x"
+    catch max:
+        max is 3
+    return max
+define builtin_and_loops(n) as:
+    local seen is []
+    max is [type of max, type of min, n]
+    for max in [1, 2]:
+        for min in [max]:
+            append of [seen, [max, min]]
+    return [max, seen, type of min]
+define builtin_and_closure(n) as:
+    max is [type of max, n]
+    define again(k) as:
+        return [k, max]
+    return [again of 1, [max for max in [4]]]
+define unknown_and_loop(n) as:
+    other is [other, n]
+    for other in [1, 2]:
+        other is 3
+    return other

@@ -1,0 +1,6 @@
+# EXPECT: nested define 'inner' uses 'max' at a point where its own `local max` may not have run. Until it runs the name means the one in 'pick'
+# VM: ["num", "list"]
+# In an imported module too, the name means the parameter of the function around
+# it, not the builtin.
+import _nested_local_late
+print of (_nested_local_late.pick of 3)

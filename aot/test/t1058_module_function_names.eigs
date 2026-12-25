@@ -1,0 +1,22 @@
+# One name in the functions of an imported module: assigned in one, a loop's
+# variable or a caught value in another, both in a third. In each function it is
+# one variable, whatever the other functions do with the name, and an error
+# message calls it what the source does.
+import _t1058_names
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.kind, e.message, e.line]
+for f in [_t1058_names.caught_then_own, _t1058_names.assigns_all, _t1058_names.read_then_loop]:
+    run of [f, 3]
+    run of [f, 0]
+for f in [_t1058_names.read_then_assign, _t1058_names.asks_before_loop]:
+    run of [f, 3]
+    run of [f, 0]
+for k in range of 7:
+    run of [_t1058_names.asks_unbound, k]
+run of [_t1058_names.asks_after_comprehension, 1]
+run of [_t1058_names.asks_after_comprehension, 2]
+for f in [_t1058_names.builtin_and_handler, _t1058_names.builtin_and_loops, _t1058_names.builtin_and_closure, _t1058_names.unknown_and_loop]:
+    run of [f, 1]

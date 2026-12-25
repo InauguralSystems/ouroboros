@@ -1,0 +1,8 @@
+# One function writes the free name, another only reads it.
+define setit() as:
+    gx is 5
+    return 0
+define getit(initial) as:
+    if initial != null:
+        return initial
+    return gx

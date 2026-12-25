@@ -1,0 +1,13 @@
+for b in [1, 2]:
+    print of b
+define k(n) as:
+    [a, b] is [1, b]
+    return a
+define q(n) as:
+    print of (type of b)
+    b is n
+    return b
+define r(n) as:
+    [b, c] is [n, 2]
+    b is b + c
+    return b

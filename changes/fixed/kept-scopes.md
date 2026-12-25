@@ -1,0 +1,3 @@
+- After a call or a loop pass that made a function or lambda, a bare predicate such as `improving` can still ask about the last variable assigned there, because the function keeps it. Compiled programs answered false.
+- Assigning a buffer or matrix, and calling a function through a variable, count for bare predicates in compiled programs.
+- A variable that only an `unobserved:` block at module level uses stays out of the history, as in the interpreter.

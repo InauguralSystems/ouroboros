@@ -1,0 +1,4 @@
+- A module variable that holds a buffer or a matrix can also hold another kind of value, and a function can assign it. Such programs did not get through the C compiler, kept the old buffer or matrix, or stopped with `undefined variable` in a function that read it (#498, #436, #500, #257).
+- Reading a buffer variable before the program has assigned it raises `undefined variable` instead of crashing.
+- A function that assigns a module variable from itself (`x is x + x`) and copies it no longer stops with `non-numeric value in a numeric context` when the variable holds a string or a list.
+- In a loop whose variable has the name of a module variable that holds a float, `x is v` gives `x` the loop's value. It became a float (`1.0` for `1`), or the program stopped with `non-numeric value in a numeric context`.

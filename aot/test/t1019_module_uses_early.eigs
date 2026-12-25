@@ -1,0 +1,35 @@
+# The module's own statements can come to a name before its first assignment.
+for how in range of 3:
+    try:
+        if how == 0:
+            print of a
+        elif how == 1:
+            print of [b[0], len of b]
+        else:
+            print of (matmul of [c, c])
+    catch e:
+        print of [e.message, e.line]
+define early(q) as:
+    return [a, b, c, n]
+try:
+    n is n + 1
+catch e:
+    print of [e.message, e.line]
+try:
+    print of (early of 0)
+catch e:
+    print of [e.message, e.line]
+if 1 == 2:
+    print of a
+a is 5
+b is buffer of 2
+c is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+n is 1
+n is n + a
+print of (early of 0)
+print of [a, b, c, n]
+for i in range of 3:
+    if i > 0:
+        print of late
+    late is i * 2
+print of late

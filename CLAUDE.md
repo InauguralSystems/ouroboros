@@ -107,17 +107,19 @@ stub checks; the same command runs those checks alone from the repository root.
   nodes`); mixed-type returns are generic `Value*`. When declared type
   and emission can't share one inference, coerce at the boundary
   (`g_ret_type`) — value-preserving keeps byte-exactness.
-- **The AOT envelope is deliberately partial** — defaulted params,
-  under-arity calls, and whole-list args to user fns all **throw loudly**
-  at build time (F-OURO-23) rather than guessing. Also loud at build
-  time: the `when` qualifier; a `local` that may not have run when its
-  name is used, if the module's variable of that name is a buffer or a
-  number in a C variable (`DT is 0.5`), or if a nested function, a loop
-  or a question uses the name (F-OURO-49; everything else is looked up
-  at run time, F-OURO-35); and plain fn-body writes to builtin names (F-OURO-31/32);
-  tensor-add broadcast/mixed-shape refuses at *runtime*. Full semantics
-  parity is proven at the self-host tier; the AOT proves the subset it
-  claims.
+- **The AOT envelope is deliberately partial** — what it cannot compile
+  exactly, it refuses at build time and says why, rather than guessing.
+  Each refusal has a program in `aot/test/refuse/`. The ones you meet
+  most: `task_spawn` (F-OURO-41); a lambda that captures a function's own
+  variable, and a nested function that assigns one (F-OURO-45); a name
+  whose variable only the program's order decides (the function's own or
+  the one outside), if the function also asks about it, loops over it or
+  has a nested function that reads it (F-OURO-49/50; everything else is
+  looked up at run time, F-OURO-35); `load_file` of a computed path, and
+  code in `eval` text or a file loaded at run time that would replace a
+  compiled function (F-OURO-51); and plain fn-body writes to builtin names
+  (F-OURO-31/32). Full semantics parity is proven at the self-host tier;
+  the AOT proves the subset it claims.
 - **Opcode numbers are an ABI** — new opcodes append at the enum end
   (hand-built bytecode in upstream tests hardcodes them). **So is every
   operand's WIDTH**, and that half has no upstream number-guard. v0.33.0

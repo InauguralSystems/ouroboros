@@ -1,0 +1,5 @@
+# EXPECT: evaluating code inside a comprehension requires its lexical environment
+# VM: [2, 4]
+# `eval` text in a comprehension can read its variable.
+xs is [eval of "q * 2" for q in [1, 2]]
+print of xs

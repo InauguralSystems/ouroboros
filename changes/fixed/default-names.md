@@ -1,0 +1,2 @@
+- A parameter's default can use a name that the function's body assigns. It means the variable outside the function, as in the interpreter; some programs with such a default didn't compile.
+- A default that reads a module variable before the program has assigned it raises `undefined variable`, as in the interpreter. It read 0, and an element of a buffer in a default crashed the program.

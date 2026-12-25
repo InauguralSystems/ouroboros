@@ -1,0 +1,9 @@
+# EXPECT: function 'f' can read 'total' before it assigns it. In the VM the name then means the variable of another file. Compiled code cannot decide that here (the function asks about it)
+# VM: [[5, 5], [100, 100], 100]
+# As local_maybe_asked, but another file has the variable.
+load_file of "_nested_other_file.eigs"
+define f(n) as:
+    if n > 2:
+        total is n
+    return [total, what is total]
+print of [f of 5, f of 1, total]

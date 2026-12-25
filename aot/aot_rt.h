@@ -209,12 +209,9 @@ static EigsSlot aot_handler_mark;
 typedef struct AotEnvSaved { AotForOwned own; Env *env; const char *name; } AotEnvSaved;
 static EigsSlot aot_env_mark;
 static void aot_env_owner_drop(AotForOwned *r);
-/* The variables of one call that are kept by name (aot_call_env), in the same
- * chain and for the same reason. With them goes the caller's count of loop
- * passes in which nothing changed: every call has its own (vm.c,
- * vm_callframe_init), and only `dispatch` hands its own on. */
-typedef struct AotCallEnv { AotForOwned own; Env *env; int stall; } AotCallEnv;
-static _Thread_local int aot_stall_keep;
+/* The variables that a call, or a loop body with a scope of its own, keeps by
+ * name (aot_call_env), in the same chain and for the same reason. */
+typedef struct AotCallEnv { AotForOwned own; Env *env; } AotCallEnv;
 static EigsSlot aot_call_env_mark;
 static void aot_call_env_end(Env *e);
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
@@ -232,7 +229,6 @@ static inline void aot_for_owned_drop(void) {
     } else if (AOT_ENV_OWNERS && (r->slot == &aot_handler_mark || r->slot == &aot_env_mark)) {
         aot_env_owner_drop(r);
     } else if (r->slot == &aot_call_env_mark) {
-        g_loop_stall_count = ((AotCallEnv *)r)->stall;
         aot_call_env_end(((AotCallEnv *)r)->env);
     } else if (r->slot) {
         slot_decref(*r->slot);
@@ -269,7 +265,6 @@ static inline Value *aot_default(AotForOwned *r, Value *v) {
 static inline void aot_owned_close(AotForOwned *r) {
     if (r->slot || r->saved) aot_for_owned_end(r);
 }
-static inline void aot_env_close(Env **e) { env_decref(*e); }
 /* The variables of one call that are kept by name. No other thread sees them.
  * An environment takes several allocations, so a thread keeps a few for its
  * next calls (the VM: vm_park_call_env). */
@@ -284,19 +279,55 @@ static Env *aot_call_env(void) {
 }
 static inline void aot_call_env_keep(AotCallEnv *c, Env *e) {
     c->env = e;
-    c->stall = g_loop_stall_count;
-    if (!aot_stall_keep) g_loop_stall_count = 0;
-    aot_stall_keep = 0;
     aot_for_owned_begin(&c->own, &aot_call_env_mark, NULL);
 }
+/* The same for a block in the function. */
+static inline Env *aot_block_env(AotCallEnv *c) {
+    Env *e = aot_call_env();
+    aot_call_env_keep(c, e);
+    return e;
+}
+static inline void aot_block_env_close(AotCallEnv *c) { aot_owned_close(&c->own); }
 static void aot_call_env_end(Env *e) {
-    if (aot_spare_env_n == AOT_SPARE_ENVS || e->count > 32) { env_decref(e); return; }
+    /* A closure may still hold it (aot_env_hold). */
+    if (e->captured || aot_spare_env_n == AOT_SPARE_ENVS || e->count > 32) { env_decref(e); return; }
     env_clear(e);
     observer_slot_reset_bounded(e, 40);
     aot_spare_envs[aot_spare_env_n++] = e;
 }
 static void aot_drop_spare_envs(void) {
     while (aot_spare_env_n) env_decref(aot_spare_envs[--aot_spare_env_n]);
+}
+/* The next pass of a loop body with a scope of its own starts afresh. */
+static Env *aot_block_env_next(AotCallEnv *c) {
+    if (c->env->captured) {
+        env_decref(c->env);
+        c->env = aot_call_env();
+    } else {
+        env_clear(c->env);
+        observer_slot_reset(c->env);
+    }
+    return c->env;
+}
+/* In the VM a closure holds the scope that made it, and a nested definition is
+ * a cycle with its scope. So after the call a bare predicate can still ask
+ * about the variable that was observed there last. A compiled closure holds
+ * only what it uses. Where a predicate could tell (held_env in compile.eigs),
+ * `by` gets a reference to `e` too: a function whose closure is `e`. */
+static void aot_env_hold(Env *by, const char *as, Env *e) {
+    if (env_has_local_unlocked(by, as)) return;
+    env_mark_captured(e);
+    env_set_local_owned(by, as, make_fn("", NULL, 0, e));
+}
+/* `inner` is a scope in `outer`. */
+static inline Env *aot_env_within(Env *inner, Env *outer) {
+    aot_env_hold(inner, "__aot_around", outer);
+    return inner;
+}
+static inline void aot_env_defines(Env *e) { aot_env_hold(e, "__aot_defined", e); }
+static inline Value *aot_closure_in(Env *e, Value *fn) {
+    aot_env_hold(fn->data.fn.closure, "__aot_around", e);
+    return fn;
 }
 /* A call has assigned a variable that isn't observed, because nothing can ask
  * a bare predicate before the call returns. On the VM the predicate would then
@@ -331,13 +362,46 @@ typedef struct AotCallback {
 } AotCallback;
 static _Thread_local AotCallback *aot_callback_top;
 
+/* A loop that waits for a bare predicate stops after 100 quiet passes, in
+ * which nothing changed. The VM counts them per call (vm_callframe_init): a
+ * call starts at 0, but a function that a builtin runs, `eval` text and a
+ * loaded file go on with the count of the call that they run in.
+ *
+ * Compiled code keeps the count of the running call in a C variable, _quiet.
+ * g_loop_stall_count is only what the next callee starts with: 0, except
+ * around a builtin that runs code. An error can leave it at something else, so
+ * a handler sets it back to 0. */
+static inline int aot_quiet_begin(void) {
+    int count = g_loop_stall_count;
+    g_loop_stall_count = 0;
+    return count;
+}
+#define AOT_GOES_ON(...) ({                                                 \
+    g_loop_stall_count = _quiet;                                            \
+    __auto_type _aot_go_result = ({ __VA_ARGS__; });                        \
+    g_loop_stall_count = 0;                                                 \
+    _aot_go_result;                                                         \
+})
+/* The same for a callee that is only known now. */
+#define AOT_MAY_GO_ON(fn, ...) ({                                           \
+    if (aot_runs_code(fn)) g_loop_stall_count = _quiet;                     \
+    __auto_type _aot_go_result = ({ __VA_ARGS__; });                        \
+    g_loop_stall_count = 0;                                                 \
+    _aot_go_result;                                                         \
+})
 /* EigenScript b8c610ea/9e6d1541: each while loop owns its counter.  The
  * exported runtime step still uses the publication global, so bracket it with
- * the loop's native counter; nested/called loops can no longer contaminate it. */
-static inline int aot_loop_step(Env *e, long long *counter, int stalled) {
+ * the loop's native counter; nested/called loops can no longer contaminate it.
+ * `quiet` is NULL for a loop that no predicate can stop. */
+static inline int aot_loop_step(Env *e, long long *counter, int *quiet) {
     long long saved = g_loop_iterations;
     g_loop_iterations = *counter;
-    int stop = stalled ? eigs_loop_stall_step(e) : eigs_loop_cap_step(e);
+    int stop;
+    if (quiet) {
+        g_loop_stall_count = *quiet;
+        stop = eigs_loop_stall_step(e);
+        *quiet = aot_quiet_begin();
+    } else stop = eigs_loop_cap_step(e);
     *counter = g_loop_iterations;
     g_loop_iterations = saved;
     return stop;
@@ -582,7 +646,13 @@ static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
 #define aot_error_exit() do { AOT_APART(); aot_error_exit(); } while (0)
 /* Painting the name blue: the macro's inner rt_error is the real function;
  * every call site in this header and in generated C dies cleanly after it. */
+/* An error that ends with the number it got, written as the VM writes numbers:
+ * "index must be an integer, got 1.9000000000000001". */
+static void aot_got_float(const char *expected, double x) {
+    rt_error_got_float(EK_VALUE, g_trace_current_line, expected, isnan(x) ? fabs(x) : x);
+}
 #define rt_error(...) do { AotErrorSilence __es; aot_error_silence_begin(&__es); rt_error(__VA_ARGS__); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
+#define aot_refuse_float(expected, x) do { AotErrorSilence __es; aot_error_silence_begin(&__es); aot_got_float(expected, x); aot_error_silence_end(&__es); aot_error_exit(); } while (0)
 
 /* Validate a list-pattern RHS before any target is written.  The bytecode VM's
  * DESTRUCTURE_UNPACK performs this check atomically, then exposes the elements
@@ -916,10 +986,21 @@ static inline Value *aot_slot_value(EigsSlot *sp) {
     return v;
 }
 
+/* An imported module's private variables live in the program's environment,
+ * under names that the compiler made: those, and what the source calls them. */
+typedef struct AotPrivateName { const char *key, *source; } AotPrivateName;
+static const AotPrivateName *aot_private_names = NULL;     /* ends with a NULL key */
+
 /* Match vm_missing_module. Both roots inherit the builtins, but only
  * main and its nested scopes reach the global environment first. */
 static void aot_missing_name(Env *env, const char *name) {
     const char *module = NULL;
+    for (const AotPrivateName *p = aot_private_names; p && p->key; p++)
+        if (strcmp(p->key, name) == 0) {
+            name = p->source;
+            module = aot_current_file;
+            break;
+        }
     for (Env *e = env; e; e = e->parent) {
         if (e == g_global_env) break;
         if (e == g_builtin_env) {
@@ -1401,12 +1482,12 @@ static AotCap aot_cell_load(Value *rec, int i) {
     if (locked) pthread_mutex_unlock(&aot_scope_lock);
     return (AotCap){s, slot_null()};
 }
-/* The variable of a handler that has an environment, as a cell. */
-static EigsSlot aot_handler_cell(AotHandler *h) {
-    env_mark_captured(h->env);
-    return slot_from_heap(make_fn("<cell>", NULL, 0, h->env));
+/* The variable of a handler or a loop that has an environment, as a cell. */
+static EigsSlot aot_env_cell(Env *e) {
+    env_mark_captured(e);
+    return slot_from_heap(make_fn("<cell>", NULL, 0, e));
 }
-/* The environment that a closure captured from the handler that made it. */
+/* The environment that a closure captured as such a cell. */
 static inline Env *aot_rec_env(Value *rec, int i) {
     return slot_as_ptr(list_slot(rec, AOT_REC_CAPS + i))->data.fn.closure;
 }
@@ -1511,10 +1592,13 @@ static Value *aot_getb_sh(Env *l, Env *g, const char *name) {
     return aot_getb_named(g, name);
 }
 /* plain (non-`local`) write to a shadow name: the shadow if bound, else
- * the module binding — the VM's SET_NAME chain walk. Adopts val. */
+ * the module binding — the VM's SET_NAME chain walk, which makes a variable
+ * of the function when neither exists. Adopts val. */
+static Env *aot_home_sh(Env *l, Env *g, const char *name) {
+    return env_get(l, name) || !env_get(g, name) ? l : g;
+}
 static void aot_set_sh(Env *l, Env *g, const char *name, Value *val) {
-    if (env_get(l, name)) env_set_local_owned(l, name, val);
-    else env_set_local_owned(g, name, val);
+    env_set_local_owned(aot_home_sh(l, g, name), name, val);
 }
 
 /* forward declarations: the out-of-line bodies live further down, next to the
@@ -2061,7 +2145,7 @@ static inline int aot_index_number(EigsNum n, int *out) {
 }
 static long aot_idx_k(double d, int count, int is_list) {
     int ii;
-    if (!aot_idx_is_int(d, &ii)) rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+    if (!aot_idx_is_int(d, &ii)) aot_refuse_float("index must be an integer", d);
     long i = ii;
     if (i < 0) i += count;
     if (i < 0 || i >= count) {
@@ -2314,7 +2398,7 @@ static inline int aot_sbound_is_int(double d, int *out) {
 }
 static inline long aot_sbound(double x, long len) {
     int i;
-    if (!aot_sbound_is_int(x, &i)) { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", x); aot_error_exit(); return 0; }
+    if (!aot_sbound_is_int(x, &i)) { aot_refuse_float("slice bound must be an integer", x); aot_error_exit(); return 0; }
     long r = (long)i;
     if (r < 0) r += len;
     return r;
@@ -2397,7 +2481,7 @@ static int aot_read_slice_index(Value *v, int fallback, EigsNum *shown) {
                    "slice bound must be an integer or null, got %s", val_type_name(v->type));
         return 0;
     }
-    *shown = eigs_number_arg(v, "slice");
+    eigs_number_read(v, shown, "slice");      /* also `nan` and `inf`, for the message */
     if (shown->is_int) {
         int64_t i = shown->value.i64;
         if (i >= INT_MIN && i <= INT_MAX) return (int)i;
@@ -2405,7 +2489,7 @@ static int aot_read_slice_index(Value *v, int fallback, EigsNum *shown) {
     } else {
         int i;
         if (aot_sbound_is_int(shown->value.f64, &i)) return i;
-        (rt_error)(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", shown->value.f64);
+        aot_got_float("slice bound must be an integer", shown->value.f64);
     }
     return 0;
 }
@@ -2463,8 +2547,8 @@ static Value *aot_slice_any(Value *A, double sa, double ea) {
         return make_null();
     }
     int orig_start, orig_end;
-    if (!aot_sbound_is_int(sa, &orig_start)) { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", sa); aot_error_exit(); return make_null(); }
-    if (!aot_sbound_is_int(ea, &orig_end))   { rt_error(EK_VALUE, g_trace_current_line, "slice bound must be an integer, got %g", ea); aot_error_exit(); return make_null(); }
+    if (!aot_sbound_is_int(sa, &orig_start)) { aot_refuse_float("slice bound must be an integer", sa); aot_error_exit(); return make_null(); }
+    if (!aot_sbound_is_int(ea, &orig_end))   { aot_refuse_float("slice bound must be an integer", ea); aot_error_exit(); return make_null(); }
     int start = orig_start, end = orig_end;
     if (start < 0) start += len;
     if (end   < 0) end   += len;
@@ -2509,13 +2593,29 @@ static inline double aot_dot_range_v(Env *g, Value *A, double sa, double ea, Val
  * numeric class: the boxed store recorded nothing, the history stayed empty,
  * and every predicate answered from an empty window (VM 1 / AOT 0, both rc 0).
  * Takes ownership of val, like the set it replaces. */
+/* The runtime files the history of a name (`prev of x`, `what is x at L`) under
+ * the thread's own copy of the name. Compiled code looks that up once for each
+ * place and thread, so that it shares the entry with code that the interpreter
+ * runs (#502). A name first seen in a sandbox run would go away with it. */
+static const char *aot_history_key(const char *name, const char **known) {
+    if (!*known) {
+        uint32_t scope = g_sandbox_intern_scope;
+        g_sandbox_intern_scope = 0;
+        *known = env_intern_name(name);
+        g_sandbox_intern_scope = scope;
+    }
+    return *known;
+}
+#define AOT_KEY(name) ({ static __thread const char *__known; aot_history_key(name, &__known); })
+
 /* `where/why/how is x at L`: put what the observer now knows about the binding
  * on the history entry its assignment has just made (OBSERVE_NAME_POST). */
 static void aot_record_slot(Env *e, int idx, const char *name) {
     if (!g_trace_obs_hist) return;
     env_dump_lock(e);
     const ObserverSlot *s = env_obs_slot(e, idx);
-    if (s) trace_record_obs(name, observer_slot_snapshot(s));
+    const char *key = NULL;
+    if (s) trace_record_obs(aot_history_key(name, &key), observer_slot_snapshot(s));
     env_dump_unlock(e);
 }
 static void aot_observe_val(Env *e, const char *name, Value *val) {
@@ -2538,7 +2638,7 @@ static void aot_observe_val(Env *e, const char *name, Value *val) {
         val_decref(val);
         return;
     }
-    if (oe && oidx >= 0) {
+    if (oe && oidx >= 0 && val && val->type != VAL_NULL) {
         observer_slot_update(oe, oidx, val);
         g_last_obs_slot_env = oe;
         g_last_obs_slot_idx = oidx;
@@ -2645,9 +2745,7 @@ static int aot_predicate_of(Env *e, const char *name, int kind, int is_compiled_
          * The env lookup still runs FIRST, so a later `g is 5.0` rebinding
          * wins and is classified as the number it now is, matching the VM. */
         if (is_compiled_fn) return 0;
-        rt_error(EK_UNDEFINED_NAME, g_trace_current_line,
-                 "undefined variable '%s'", name);
-        return 0;
+        aot_missing_name(e, name);
     }
     return observer_predicate_at(oe, oidx, kind, 1);
 }
@@ -2711,7 +2809,6 @@ static int aot_slot_value_opaque(Env *e, int idx) {
  * OP_INTERROGATE / OP_INTERROGATE_NAMED: `what` projects the current value,
  * while the other five named forms query the binding's observer slot.  VAL is
  * owned, exactly like the VM stack value popped by those opcodes. */
-static int64_t aot_when_count(Env *e, const char *name);
 static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *val) {
     Value *result = make_null();
     if (kind == 0) { /* what */
@@ -2740,9 +2837,6 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
                           val->type == VAL_BUFFER ? "buffer" :
                           val->type == VAL_BOOL ? "bool" :
                           val->type == VAL_NULL ? "null" : "unknown");
-    } else if (kind == 2 && name) { /* named when */
-        val_decref(result);
-        result = make_int(aot_when_count(e, name));
     } else if (kind >= 3 && kind <= 5 && name) {
         int idx = -1, depth = 0;
         Env *oe = env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
@@ -2756,7 +2850,7 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
         if (!result) result = make_float(kind == 5 ? 1.0 : 0.0);
     } else if (kind >= 2 && kind <= 5) {
         val_decref(result);
-        result = make_float(kind == 5 ? 1.0 : 0.0);
+        result = kind == 2 ? make_int(0) : make_float(kind == 5 ? 1.0 : 0.0);
     }
     val_decref(val);
     return result;
@@ -2768,8 +2862,7 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
 static Env *aot_obs_resolve(Env *e, const char *name, int *oidx) {
     int odepth = 0;
     Env *oe = env_resolve_chain(e, name, env_hash_name(name), oidx, &odepth);
-    if (!oe)
-        rt_error(EK_UNDEFINED_NAME, g_trace_current_line, "undefined variable '%s'", name);
+    if (!oe) aot_missing_name(e, name);
     return oe;
 }
 /* mirrors CASE(REPORT_NAME) */
@@ -2810,7 +2903,14 @@ static Value *aot_trajectory(Env *e, const char *name, int band) {
     if (!oe) return observer_slot_trajectory(NULL);
     ObserverSlot q;
     if (!aot_slot_view(oe, oidx, &q)) return observer_slot_trajectory(NULL);
-    Value *answer = observer_slot_trajectory(&q);
+    /* Where nothing was observed the VM's environment has no slots at all; a
+     * spare one from another call can have empty ones. */
+    int observed = 0;
+    for (int i = 0; i < oe->count && !observed; i++) {
+        const ObserverSlot *s = env_obs_slot(oe, i);
+        observed = s && s->used;
+    }
+    Value *answer = observer_slot_trajectory(observed ? &q : NULL);
     env_dump_unlock(oe);
     return answer;
 }
@@ -2866,56 +2966,45 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
     }
     return list ? list : AOT_FOREIGN(builtin_observe(NULL));
 }
-/* ---- temporal interrogatives (the trace tape) ----
- * `prev of x`, `what is x at L`. trace_assign feeds the per-name prev-map +
- * (line, value) history independent of the env (so temporal vars stay unboxed)
- * and independent of any flag, stamping each entry with g_trace_current_line —
- * which the emitter sets per source line, mirroring OP_LINE. Numeric values
- * only for now; an unknown/one-assignment name yields 0 (as the VM's miss). */
-/* Boxed sibling of aot_trace_assign. Genuinely borrows val -- which means
- * slot_from_value is EXACTLY the wrong constructor: it TAKES OWNERSHIP,
- * collapsing (freeing) a numeric box. The first version used it anyway, under
- * a comment saying "Borrows val", and the traced+observed boxed store then
- * freed the box one line before aot_observe_val increfed it -- the SAME
- * consume-use-after-free caught in aot_observe_val the round before, rebuilt
- * by the same author in the sibling function the fixture did not reach
- * (t112 has no interrogate, so g_traced was 0 there). Symptom, all silent:
+/* ---- questions about the past (the trace tape) ----
+ * `prev of x`, `what is x at L`, `what is x when N`, `state_at`. The runtime
+ * keeps the history per name, whichever variable of that name was assigned,
+ * and each entry has the line that g_trace_current_line named at the time.
+ * Compiled and interpreted code share the entries.
  *
- *   ... prev of a / report of a / diverging of a
- *   VM  130 / diverging / 1        AOT  10 / moving / 0     both rc 0
+ * Only names that something asks about are kept, and only from when it does:
+ * the program's own questions are known when it starts, those in `eval` text
+ * when the text runs. The runtime decides, as for the VM's stores.
  *
- * Wrap by hand exactly as vm.c's dot-read does, per its own NOTE: num ->
- * slot_from_f64, heap -> slot_from_heap (borrow, no incref), null -> null. */
-static void aot_trace_assign_val(const char *name, Value *val) {
-    aot_assign_count_add(name, 1);
-    trace_assign(name, eigs_container_slot(val));
-}
+ * These borrow the value. The slot for it is eigs_container_slot's, because
+ * slot_from_value takes the reference over, and frees a number's box. */
+#define AOT_RECORD(key, slot) \
+    do { if (g_trace_hist) trace_assign_filtered(AOT_KEY(key), slot); } while (0)
+#define aot_trace_own_val(name, val) \
+    do { Value *__kept = (val); AOT_RECORD(name, eigs_container_slot(__kept)); } while (0)
+#define aot_trace_own(name, v) \
+    do { double __kept = (v); AOT_RECORD(name, slot_from_f64(__kept)); } while (0)
 /* The history of a name holds the assignments of every variable called that,
  * but the count belongs to the module's. Parameters, loop variables and
  * comprehension variables leave it alone. */
-static void aot_trace_own_val(const char *name, Value *val) {
-    trace_assign(name, eigs_container_slot(val));
-}
-static void aot_trace_own(const char *name, double v) {
-    trace_assign(name, slot_from_f64(v));
-}
-static void aot_trace_assign(const char *name, double v) {
-    aot_assign_count_add(name, 1);
-    EigsSlot s = slot_from_f64(v);
-    trace_assign(name, s);
-}
+#define aot_trace_assign_val(counter, name, val) \
+    do { aot_assign_count_add(counter, 1); aot_trace_own_val(name, val); } while (0)
+#define aot_trace_assign(counter, name, v) \
+    do { aot_assign_count_add(counter, 1); aot_trace_own(name, v); } while (0)
+/* An assignment that finds its variable when it runs: is it `outer`'s? */
+#define aot_trace_home(outer, past, counter, name, val) \
+    do { if (outer) aot_assign_count_add(counter, 1); if (past) aot_trace_own_val(name, val); } while (0)
+/* The program only counts the assignments of this name (`when is`). */
+#define aot_count_assign(counter, v)     ((void)(v), (void)aot_assign_count_add(counter, 1))
+#define aot_count_assign_val(counter, v) ((void)(v), (void)aot_assign_count_add(counter, 1))
 /* The query result is polymorphic — a number, a string (`who`), or `null` on a
  * miss — so route the slot through slot_to_value (exactly like the VM's
  * INTERROGATE_NAMED_AT) rather than assuming a double, then drop the slot's ref. */
-static Value *aot_prev_val(const char *name) {
-    /* NO env bound-check here, deliberately -- and one was added and reverted.
-     * The VM does require the name bound in scope before the tape is read
-     * (`prev of t` of a returned function's local raises "undefined
-     * variable"), but an env resolve is the WRONG instrument: traced-only
-     * numeric variables live in C doubles, not the env, so the check raised on
-     * every unboxed temporal variable and broke t33/t36 at runtime. Boundness
-     * is a compile-time fact; the emitter decides it (g_module_names) and
-     * emits aot_undefined_name for the unbound case. */
+#define aot_prev_val(name) aot_prev_of(AOT_KEY(name))
+static Value *aot_prev_of(const char *name) {
+    /* A name that has no variable raises. The compiler decides that, because
+     * a variable that is only traced is a C variable, which no look-up by name
+     * finds. */
     EigsSlot out;
     if (trace_query_prev(name, &out)) {
         Value *v = slot_to_value(out);
@@ -2924,7 +3013,8 @@ static Value *aot_prev_val(const char *name) {
     }
     return make_null();
 }
-static Value *aot_query_at_val(int kind, const char *name, Value *line) {
+#define aot_query_at_val(kind, name, line) aot_query_at(kind, AOT_KEY(name), line)
+static Value *aot_query_at(int kind, const char *name, Value *line) {
     EigsSlot slot = eigs_container_slot(line);
     int64_t exact;
     if (!slot_int_value(slot, &exact)) {
@@ -2937,7 +3027,7 @@ static Value *aot_query_at_val(int kind, const char *name, Value *line) {
         }
         if (!num_to_i64_exact(fraction, &exact)) {
             val_decref(line);
-            rt_error(EK_VALUE, g_trace_current_line, "'at' line must be a whole number, got %g", fraction);
+            aot_refuse_float("'at' line must be a whole number", fraction);
             return make_null();
         }
     }
@@ -2957,7 +3047,8 @@ static Value *aot_query_at_val(int kind, const char *name, Value *line) {
 /* Native counterpart of OP_INTERROGATE_NAMED_WHEN. The linked runtime owns
  * the occurrence ring and its MISS/EVICTED distinction; the AOT only mirrors
  * the opcode's validation, ownership, and diagnostic surface. */
-static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
+#define aot_query_when_val(kind, name, ordinal) aot_query_when(kind, AOT_KEY(name), ordinal)
+static Value *aot_query_when(int kind, const char *name, Value *ord_v) {
     EigsSlot slot = eigs_container_slot(ord_v);
     int64_t exact;
     if (!slot_int_value(slot, &exact)) {
@@ -2969,7 +3060,7 @@ static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
         }
         if (!num_to_i64_exact(fraction, &exact)) {
             val_decref(ord_v);
-            rt_error(EK_VALUE, g_trace_current_line, "'when' ordinal must be a whole number, got %g", fraction);
+            aot_refuse_float("'when' ordinal must be a whole number", fraction);
             return make_null();
         }
     }
@@ -2991,15 +3082,13 @@ static Value *aot_query_when_val(int kind, const char *name, Value *ord_v) {
     }
     return make_null();
 }
-static int64_t aot_when_count(Env *e, const char *name) {
-    long long native_total = aot_assign_count_add(name, 0);
-    if (native_total > 0) return native_total;
-    long long env_total = env_get_assign_count(e, name, env_hash_name(name));
-    if (env_total > 0) return env_total;
-    EigsSlot unused;
-    long long total = 0, oldest = 0;
-    (void)trace_query_when(2, name, 0, &unused, &total, &oldest);
-    return total;
+/* `when is x`: how often the variable was assigned. Compiled code counts its own
+ * assignments; `before` is how many there were already (a builtin has one). */
+static Value *aot_when_of(const char *counter, Env *e, const char *name, int before, Value *val) {
+    val_decref(val);
+    long long total = aot_assign_count_add(counter, 0);
+    if (total == 0) return make_int(env_get_assign_count(e, name, env_hash_name(name)));
+    return make_int(total + before);
 }
 
 /* A C cleanup attribute is the native equivalent of the VM's synthesized
@@ -3239,8 +3328,7 @@ static inline void aot_set_ic(Env *e, const char *name, AotNameIC *c, Value *val
 static inline void aot_set_num_sh(Env *l, Env *g, const char *name,
                                   uint32_t *hc, double d) {
     if (!*hc) *hc = env_hash_name(name);
-    Env *home = env_get(l, name) ? l : g;
-    env_set_local_hashed_slot(home, name, *hc, slot_from_f64(d));
+    env_set_local_hashed_slot(aot_home_sh(l, g, name), name, *hc, slot_from_f64(d));
 }
 
 
@@ -3419,7 +3507,7 @@ static void aot_buf_store_val(Value *target, EigsNum index, Value *val) {
     double d = index.is_int ? (double)index.value.i64 : index.value.f64;
     int i; double x;
     if (!aot_index_number(index, &i))
-        rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+        aot_refuse_float("index must be an integer", d);
     else if (!aot_idx_resolve(&i, target->data.buffer.count))
         aot_raise_typed_index_range("buffer index", index, "length", target->data.buffer.count);
     else if (!aot_num_if(val, &x))
@@ -3512,21 +3600,21 @@ static __attribute__((noinline)) Value *aot_index_get_ib_slow(Value *target, dou
     int i;
     if (target && target->type == VAL_LIST) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target && target->type == VAL_STR) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
             result = make_str_len(target->data.str + i, 1);
         } else
             aot_raise_index_range("string index", d, "length", (int)val_str_len(target));
     } else if (target && target->type == VAL_BUFFER) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.buffer.count))
             result = make_float(aot_buffer_read_num(target, i));
         else
@@ -3640,9 +3728,17 @@ static inline Value *aot_settle_owned(Value *arg, Value *res) {
     if (found) val_decref(res);
     return res;
 }
+static Value *aot_closure_run(Value *arg);
 static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
                       .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
+    /* When interpreted code calls, its frame is the top one, and this is a call
+     * with a count of quiet passes of its own (aot_quiet_begin). For a closure
+     * the forwarder's frame has seen to that. */
+    int quiet = g_loop_stall_count;
+    if (wrapper != aot_closure_run && eigs_current->vm && g_vm.frame_count
+        && g_vm.frames[g_vm.frame_count - 1].chunk != &aot_silence_chunk)
+        g_loop_stall_count = 0;
     cb.single_list = wrapper == aot_single_list_target;
     aot_single_list_target = NULL;
     /* A worker has no `<module>` frame, so it can go one call deeper. */
@@ -3677,6 +3773,7 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
             eigs_clear_error_value();
     }
     if (!cb.prev && value_owner()) aot_drop_spare_envs();   /* a worker ends */
+    g_loop_stall_count = quiet;
     aot_callback_top = cb.prev;
     return result;
 }
@@ -3756,7 +3853,7 @@ static void aot_index_set_ib(Value *target, double d, Value *val) {
     int i;
     if (target && target->type == VAL_LIST) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
              * order); the slot adopts val's reference (a number is stored as
@@ -3790,21 +3887,21 @@ static Value *aot_index_get_i(Value *target, double d) {
     int i;
     if (target->type == VAL_LIST) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
             aot_raise_index_range("index", d, "list length", target->data.list.count);
     } else if (target->type == VAL_STR) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
             result = make_str_len(target->data.str + i, 1);
         } else
             aot_raise_index_range("string index", d, "length", (int)val_str_len(target));
     } else if (target->type == VAL_BUFFER) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.buffer.count))
             result = make_float(aot_buffer_read_num(target, i));
         else
@@ -3827,7 +3924,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         EigsNum index = aot_subscript_number(idx);
         int i;
         if (!aot_index_number(index, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
+            aot_refuse_float("index must be an integer", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             result = list_get_owned(target, i);
         } else
@@ -3843,7 +3940,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         EigsNum index = aot_subscript_number(idx);
         int i;
         if (!aot_index_number(index, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
+            aot_refuse_float("index must be an integer", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, (int)val_str_len(target))) {
             result = make_str_len(target->data.str + i, 1);
         } else
@@ -3852,7 +3949,7 @@ static Value *aot_index_get(Value *target, Value *idx) {
         EigsNum index = aot_subscript_number(idx);
         int i;
         if (!aot_index_number(index, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
+            aot_refuse_float("index must be an integer", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.buffer.count))
             result = make_float(aot_buffer_read_num(target, i));
         else
@@ -4082,7 +4179,7 @@ static void aot_index_set_i(Value *target, double d, Value *val) {
     int i;
     if (target && target->type == VAL_LIST) {
         if (!aot_idx_is_int(d, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", d);
+            aot_refuse_float("index must be an integer", d);
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
              * order); the slot adopts val's reference (a number is stored as
@@ -4109,7 +4206,7 @@ static void aot_index_set(Value *target, Value *idx, Value *val) {
         EigsNum index = aot_subscript_number(idx);
         int i;
         if (!aot_index_number(index, &i))
-            rt_error(EK_VALUE, g_trace_current_line, "index must be an integer, got %g", aot_num_proven(idx));
+            aot_refuse_float("index must be an integer", aot_num_proven(idx));
         else if (aot_idx_resolve(&i, target->data.list.count)) {
             /* Store first, release the old occupant after (OP_INDEX_SET's
              * order); the slot adopts val's reference (a number is stored as
@@ -4478,10 +4575,10 @@ static void aot_comp_source(AotComprehension *c, Value *source) {
     c->item = slot_null();
     aot_for_owned_begin(&c->owned_item, &c->item, NULL);
 }
-static int aot_comp_next(AotComprehension *c, const char *trace_name) {
+static int aot_comp_next(AotComprehension *c, const char *history) {
     if (c->index >= c->limit || c->index >= aot_iter_len(c->source)) return 0;
     Value *element = aot_iter_get(c->source, c->index++);
-    if (trace_name) aot_trace_own_val(trace_name, element);
+    if (history && g_trace_hist) trace_assign_filtered(history, eigs_container_slot(element));
     aot_lv_set(&c->item, element);
     return 1;
 }
@@ -4523,10 +4620,7 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
     if (!rec) return NULL;
     val_incref(fn);
     val_decref(table);
-    aot_stall_keep = 1;
-    Value *res = aot_call_closure(fn, rec, ctx, 1);
-    aot_stall_keep = 0;
-    return res;
+    return aot_call_closure(fn, rec, ctx, 1);
 }
 /* The builtin's path. Its handler takes one argument, also when that is a
  * list and the handler is a compiled function of several parameters. A native
@@ -4536,9 +4630,7 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
-    aot_stall_keep = 1;
     Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, lst)));
-    aot_stall_keep = 0;
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
     if (native && res == ctx) val_incref(res);
@@ -4914,6 +5006,23 @@ static Value *aot_sort_by(Value *arg) {
 Value *builtin_sandbox_run(Value *arg);
 Value *builtin_vm_run_bytecode(Value *arg);
 Value *builtin_eval(Value *arg);
+Value *builtin_load_file(Value *arg);
+Value *builtin_must_not_yield(Value *arg);
+Value *builtin_numerical_grad(Value *arg);
+Value *builtin_numerical_grad_rows(Value *arg);
+Value *builtin_numerical_grad_cols(Value *arg);
+/* The builtins that run code of the program (AOT_MAY_GO_ON); compile.eigs has
+ * their names in RUNS_CODE. */
+static inline int aot_runs_code(const Value *fn) {
+    if (!fn || fn->type != VAL_BUILTIN) return 0;
+    static const BuiltinFn runs[] = {
+        builtin_dispatch, builtin_sort_by, builtin_eval, builtin_load_file,
+        builtin_sandbox_run, builtin_vm_run_bytecode, builtin_must_not_yield,
+        builtin_numerical_grad, builtin_numerical_grad_rows, builtin_numerical_grad_cols};
+    for (size_t i = 0; i < sizeof runs / sizeof *runs; i++)
+        if (fn->data.builtin == runs[i]) return 1;
+    return 0;
+}
 /* (round 188, #203) the compiled caller of a VM builtin that runs a chunk has
  * no VM frame, so a child's uncaught error printed its own frames and
  * stopped: the VM prints the HOST frame too (`at <module> (<path>:100)`). A

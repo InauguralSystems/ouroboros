@@ -1,0 +1,72 @@
+# A parameter's default runs before the body, so a name in it means what it
+# means outside the function, also when the body has a variable of that name.
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+load_file of "_t1062_more.eigs"
+import _t1062_module
+define own_none(n, z is none) as:
+    none is n + 1
+    return [z, none]
+define branch_none(n, z is none) as:
+    if n > 1:
+        none is n
+    return [z, none]
+define local_none(n, z is none + 1) as:
+    if n > 1:
+        local none is n + 0.5
+        return [z, none]
+    return z
+define caught_none(n, z is none) as:
+    try:
+        throw of n
+    catch none:
+        return [z, none]
+define loop_none(n, z is none) as:
+    for none in [n]:
+        z is [z, none]
+    none is [z]
+    return none
+define pattern_none(n, z is none) as:
+    [none, m] is [n, z]
+    return [none, m]
+define local_size(n, z is size) as:
+    local size is [n]
+    return [z, size]
+define local_in_loop(n, z is size, w is [z, size]) as:
+    loop while n > 1:
+        local size is n
+        n is n - 1
+    return [z, w, size]
+define all(n) as:
+    for f in [own_none, branch_none, local_none, caught_none, loop_none, pattern_none]:
+        run of [f, n]
+    for f in [own_size, loop_size, maybe_size, passes_size, local_size, local_in_loop]:
+        run of [f, n]
+all of 1
+all of 2
+if (len of (args of null)) == 0:
+    size is 6
+all of 1
+all of 2
+size is "large"
+all of 2
+print of (own_none of [1, "given"])
+print of (own_size of [1, "given"])
+print of size
+inside is _t1062_module
+for f in [inside.maybe_own, inside.local_top, inside.store_top, inside.shifted]:
+    run of [f, 1]
+    run of [f, 2]
+define enclosing(n) as:
+    define given(x, z is size) as:
+        local size is x
+        return [z, size]
+    define sometimes(x, z is size, k is [z, x]) as:
+        if x > 3:
+            local size is x
+        return [z, size, k]
+    return [given of 1, sometimes of 1, sometimes of 5]
+print of (enclosing of 1)

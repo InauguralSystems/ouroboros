@@ -1,0 +1,31 @@
+# A function writes something other than a number to a list, at an index that is
+# a variable of the module (#501).
+xs is ["a", 2]
+ix is 0
+define text(z) as:
+    xs[ix] is "new"
+    return 0
+define a_list(z) as:
+    xs[ix] is [z]
+    return 0
+define by_parameter(list, z) as:
+    list[ix] is {"z": z}
+    return 0
+define by_copy(list, z) as:
+    local i is ix
+    list[i] is z == 1
+    return 0
+text of 1
+print of xs
+a_list of 4
+print of xs
+by_parameter of [xs, 5]
+print of xs
+by_copy of [xs, 1]
+print of xs
+counts is [1, 2, 3]
+define count(z) as:
+    counts[ix] += 1
+    counts[ix] is counts[ix] * 2
+    return counts
+print of (count of 0)

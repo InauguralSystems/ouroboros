@@ -1,0 +1,23 @@
+define f(initial) as:
+    if initial != null:
+        gx is initial
+    print of gx
+    gx is 5
+    return gx
+define in_loop(initial) as:
+    last is initial
+    for i in range of 2:
+        if initial != null:
+            gx is initial
+        print of gx
+        gx is i
+        last is gx
+    return last
+define write_first(initial) as:
+    for i in range of 2:
+        if i == 0:
+            gx is initial
+        if i == 1:
+            gx is 7
+        print of gx
+    return 0

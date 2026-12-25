@@ -1,0 +1,1 @@
+- A `for` in a function has its own variable when the function uses the same name for a buffer, a matrix or a dictionary. In compiled programs the body could see the buffer or matrix instead of the element, and the loop left `null` in a module variable of that name.

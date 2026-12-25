@@ -402,15 +402,12 @@ monomorphic gap above.
 
 **Follow-on: the last MISSED class fell too.** For-in loop vars over
 provably-numeric iterables (range / buffer / numeric list literal) now bind
-C doubles instead of env slots in unobserved/untraced programs — function
-scope keeps the VM's post-loop slot semantics, module scope mirrors the
-VM's loop-scoped binding (a post-loop read is a loud build error where the
-VM raises 'undefined variable'; probing this surfaced — and fixed, for
-recognized loops — a pre-existing silent stale-read divergence). Measured
-n=5: a 2M-iteration module for-in accumulator went 0.75s → 0.55s (−27%,
-byte-exact). After this, every untraced corpus program audits fully
-specialized; traced/observed programs keep boxed loop vars by design
-(slots and history must see the bindings). F-OURO-30 has the full story.
+C doubles instead of env slots. A question about another name, or anywhere
+else in the program, doesn't change that (F-OURO-48). Function scope keeps
+the VM's post-loop slot semantics, module scope mirrors the VM's loop-scoped
+binding: a read after the loop raises 'undefined variable', as there.
+Measured n=5: a 2M-iteration module for-in accumulator went 0.75s → 0.55s
+(−27%, byte-exact). F-OURO-30 has the full story.
 
 **The loop closed (#65 done).** The fix is the **numeric-or-raise rule**:
 ops the VM defines only for numbers (`- * / % & | ^ << >>`) make an
@@ -463,10 +460,12 @@ trajectory must be tracked); `t32_report` matches the VM byte-for-byte.
 
 **Temporal interrogatives** read the trace tape, a *different* subsystem from the
 observer slots. `prev of x` (previous value) and `what is x at L` (value bound at
-source line L) are slice 1. `trace_assign` feeds a per-name prev-map + (line,
-value) history **independent of the env** — so temporal vars stay *unboxed* — and
-independent of any flag, stamping each entry with `g_trace_current_line`, which
-the emitter sets per source line (mirroring `OP_LINE`). The query is polymorphic
+source line L) are slice 1. The runtime keeps a per-name previous value + (line,
+value) history **independent of the env** — so temporal vars stay *unboxed* —
+stamping each entry with `g_trace_current_line`, which the emitter sets per
+source line (mirroring `OP_LINE`). Only names that something asks about are kept:
+`main` announces the program's own questions when it starts, a loaded or imported
+file and `eval` text announce theirs when they run (F-OURO-51). The query is polymorphic
 — a number on a hit, `null` on a miss (unknown name / no assignment at-or-before
 the line) — so `aot_prev_val` / `aot_query_at_val` return a `Value` through the
 boxed path (`t33_temporal`, incl. `null` misses, matches the VM byte-for-byte).

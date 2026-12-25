@@ -1,0 +1,21 @@
+# `when is x` only needs to know how often x was assigned, so the program must
+# not keep the values that x had. Linux only: the program asks the shell for
+# its own peak memory. (Kept: over 100 MB more.)
+define peak(x) as:
+    local shown is exec_capture of ["sh", "-c", "grep VmHWM /proc/$PPID/status | tr -dc 0-9"]
+    return num of shown[1]
+define fresh(n) as:
+    local own is range of 1000
+    own is [own, n]
+    return when is own
+xs is range of 1000
+fresh of 0
+before is peak of 0
+counted is 0
+for i in range of 6000:
+    xs is range of 1000
+    counted is counted + (fresh of i)
+grown is (peak of 0) - before
+if grown < 30000:
+    grown is "flat"
+print of [counted, when is xs, grown]

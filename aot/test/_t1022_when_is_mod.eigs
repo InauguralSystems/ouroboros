@@ -1,0 +1,11 @@
+q is 5
+q is 6
+print of [when is q, who is q, what is q, where is q, why is q, how is q, prev of q]
+define asks() as:
+    return [when is q, who is q, what is q, where is q, why is q, how is q, prev of q]
+define sets(v) as:
+    q is v
+    return when is q
+for item in [1, 2]:
+    q is item
+print of [when is q, report of q, report_value of q, (trajectory of q).values]

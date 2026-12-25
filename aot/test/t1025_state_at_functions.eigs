@@ -1,0 +1,39 @@
+# `state_at` with nested functions, lambdas and a function that asks about its
+# own variable (#437).
+total is 0
+limit is 4
+define outer(n) as:
+    local seen is []
+    local step is n + 1
+    define note_it(x) as:
+        append of [seen, x + step]
+        return len of seen
+    note_it of 1
+    note_it of 2
+    plain is 7
+    total is total + (seen[0])
+    for i in range of 2:
+        local w is i * 10
+        plain is plain + w
+    return [seen, plain]
+r is outer of 3
+f is (z) => z + limit
+t is f of 6
+define later() as:
+    late is 5
+    return late
+u is later of []
+define asks(m) as:
+    level is m
+    level is level + 1
+    return prev of level
+s is asks of 40
+d is {"a": 1}
+d.a is 2
+xs is [1, 2]
+xs[0] is 9
+print of (keys of (state_at of 1000))
+print of (state_at of 7)
+print of (state_at of 17)
+print of (state_at of 28)
+print of (state_at of 1000)

@@ -1,0 +1,13 @@
+# See the companion files: the same functions in an imported and a loaded file.
+import _t1073_module
+load_file of "_t1073_loaded.eigs"
+M is _t1073_module
+for f in [M.after_loop, M.after_handler, M.in_loop, M.declared]:
+    print of (f of 1)
+for f in [M.after_loop_top, M.certain_top, M.after_handler_top]:
+    print of (f of 1)
+for f in [after_loop, after_handler, in_loop, declared]:
+    print of (f of 1)
+for f in [after_loop_top, certain_top, after_handler_top]:
+    print of (f of 1)
+print of [top, M.top, type of max]

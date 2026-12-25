@@ -1,0 +1,1 @@
+- Programs run by the self-hosting compiler end a `loop while` on a bare predicate after 100 passes without a change also when the passes end with `continue`, and set `__loop_exit__`.

@@ -1,0 +1,3 @@
+- `prev of x`, `what is x at N` and `when is x` include what `eval` text and files loaded while the program runs assign, and the same questions in such code include what compiled code assigned. Each side only knew its own assignments (#502).
+- `when is x` no longer keeps the values that `x` had. A program that asked it about a list, or about a variable of a loop that runs long, grew with every assignment.
+- `import` files the module's name under the line of the `import`.

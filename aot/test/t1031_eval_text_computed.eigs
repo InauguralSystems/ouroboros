@@ -1,0 +1,12 @@
+# The same with computed text only: nothing else in the program shows that the
+# observer is needed.
+c is 100.0
+c is 50.0
+words is ["report", "of", "c"]
+print of (eval of (join of [words, " "]))
+define g(k) as:
+    c is c * k
+    return 0
+g of 3
+g of 9
+print of (eval of (join of [words, " "]))

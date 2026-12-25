@@ -1,0 +1,16 @@
+# A function of an imported module that asks the observer about a name. If the
+# function has made a `local` of that name, the answer is about that one, not
+# about the module's variable.
+import _t1066_module
+print of (_t1066_module.asks_others of 1)
+_t1066_module.moves of 3
+_t1066_module.moves of 4
+for f in [_t1066_module.in_handler,
+        _t1066_module.in_branch,
+        _t1066_module.first,
+        _t1066_module.in_loop,
+        _t1066_module.asks_values,
+        _t1066_module.asks_numbers]:
+    for n in [1, 0]:
+        print of (f of n)
+print of (_t1066_module.asks_others of 1)

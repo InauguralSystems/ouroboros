@@ -1,0 +1,79 @@
+# An error in a pattern, or in comparing the subject with it, belongs to the
+# line of the `case`, one in the subject to the line of the `match`. The same
+# goes for `elif`.
+define tryit(f, v) as:
+    try:
+        return f of v
+    catch e:
+        return [e.message, e.line]
+define a(v) as:
+    match v:
+        case 1:
+            return "one"
+        case true:
+            return "true"
+        case _:
+            return "other"
+print of (tryit of [a, true])
+print of (tryit of [a, 1])
+print of (tryit of [a, 5])
+k is 3
+define b(v) as:
+    match v:
+        case "x":
+            return "x"
+        case k:
+            return "k"
+        case (k + 1):
+            return "k1"
+        case (k - "a"):
+            return "never"
+    return "none"
+print of (tryit of [b, true])
+print of (tryit of [b, 3])
+print of (tryit of [b, 4])
+print of (tryit of [b, 5])
+define c(v) as:
+    match v:
+        case 1:
+            return missing_name
+        case missing:
+            return 2
+print of (tryit of [c, 1])
+print of (tryit of [c, 2])
+define subject(v) as:
+    match v + 1:
+        case 1:
+            return 1
+print of (tryit of [subject, "a"])
+print of (tryit of [subject, null])
+define f1(v) as:
+    try:
+        if v == 1:
+            return 1
+        elif v == true:
+            return 2
+        elif missing:
+            return 3
+    catch e:
+        return [e.message, e.line]
+print of (f1 of 2)
+define g1(v) as:
+    try:
+        if v == 1:
+            return 1
+        elif v == 9:
+            return 2
+        elif missing:
+            return 3
+    catch e:
+        return [e.message, e.line]
+print of (g1 of 2)
+try:
+    match true:
+        case "a":
+            print of "a"
+        case 2:
+            print of "b"
+catch e:
+    print of [e.message, e.line]

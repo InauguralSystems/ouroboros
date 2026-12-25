@@ -1,0 +1,2 @@
+- Compiled programs decide when they run which variable a name means, where the order of the program decides it. The compiler refused such programs when it could not prove the order: a function called before the module assigns the variable it uses, a loop's variable used after the loop, and a function of an imported module that reads a name which it, or another function of the module, assigns.
+- A function can assign a name that the module binds only later, or never. Each call then has its own variable, as in the interpreter.

@@ -1,0 +1,59 @@
+# A pattern assigns variables of the function that another file has too. Where
+# the pattern hasn't run, the names mean the other file's variables.
+load_file of "_t1069_values.eigs"
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+define in_match(n) as:
+    match n:
+        case 1:
+            [y, x] is ["one", n]
+        case 2:
+            [x, y] is ["two", n]
+    return [x, y]
+define asks(n) as:
+    local seen is []
+    for i in range of n:
+        [x, y] is [i, i + 1]
+        x is x + 1
+    append of [seen, [x, report of x, report of y]]
+    return seen
+define branch(n) as:
+    local seen is []
+    if n > 1:
+        [x, y] is [n, n + 1]
+    append of [seen, [x, y]]
+    return seen
+define later_pass(n) as:
+    local seen is []
+    for i in range of 3:
+        try:
+            append of [seen, x]
+        catch e:
+            append of [seen, e.message]
+        if i < n:
+            [y, x] is [x, i]
+    return [seen, x, y]
+define uses_outside(n) as:
+    [x, y] is [x, y]
+    x is x + n
+    return [x, y]
+define too_short(n) as:
+    if n > 1:
+        [x, y] is [n]
+    return [x, y]
+define no_list(n) as:
+    if n > 1:
+        [x, y] is n
+    return [x, y]
+define same_twice(n) as:
+    if n > 1:
+        [x, x] is [1, n]
+    return x
+for f in [in_match, asks, branch, later_pass, uses_outside, too_short, no_list, same_twice]:
+    run of [f, 1]
+    run of [f, 2]
+run of [in_match, 3]
+print of [x, y]

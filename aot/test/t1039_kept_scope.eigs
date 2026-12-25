@@ -1,0 +1,75 @@
+# What a call assigned last can be asked about after the call as long as the
+# call's variables exist: a closure that is still there, or a nested function
+# that was defined, keeps them.
+define f(n) as:
+    define g(q) as:
+        return q
+    local x is n
+    x is n / 2
+    return improving
+print of (f of 8)
+print of improving
+
+define f2(n) as:
+    define g(q) as:
+        return q
+    local x is n
+    x is n / 2
+    return x
+print of (f2 of 8)
+print of improving
+
+define returned(n) as:
+    local x is n
+    x is n / 2
+    define adds(q) as:
+        return q + n
+    return adds
+h is 0
+unobserved:
+    h is returned of 8
+print of improving
+hs is []
+append of [hs, returned of 8]
+print of improving
+
+# A lambda that nobody keeps doesn't.
+define passed(n) as:
+    local x is n
+    x is n / 2
+    local s is sort_by of [[3, 1], (q) => 0 - q]
+    unobserved:
+        s is 0
+    x is x / 2
+    return 0
+passed of 8
+print of improving
+define in_list(n) as:
+    local x is n
+    local fs is [(q) => q]
+    x is n / 2
+    return 0
+in_list of 8
+print of improving
+
+# Nor does a definition that didn't run.
+define not_run(n) as:
+    local x is n
+    if n > 100:
+        define never(q) as:
+            return q
+    x is n / 2
+    return 0
+not_run of 8
+print of improving
+
+# A loop or handler with variables of its own that a nested function keeps.
+define in_loop(n) as:
+    for i in [n]:
+        local x is i
+        define inner(q) as:
+            return q + i
+        x is i / 2
+    return 0
+in_loop of 8
+print of improving

@@ -1,0 +1,1 @@
+- Errors about an index or a slice bound that is no integer write the number as the VM does: `got 1.9000000000000001`, not `got 1.9`. A slice bound of `nan` or `inf` raises the same error; compiled programs said `slice: expected a finite number`.

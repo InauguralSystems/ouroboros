@@ -23,8 +23,8 @@
 #                              observer store for that binding;
 #   kind `observed-env`     -> gen.c MUST contain at least one observer storage
 #                              call naming it.
-# The observer storage class is exactly: aot_observe_num, aot_observe_val,
-# aot_obs_reset_name, and the aot_get_*named* readers.
+# The observer storage class is exactly: aot_observe_num, aot_observe_val, and
+# the aot_get_*named* readers.
 #
 # WHAT IT DOES NOT CHECK (residual, stated so nobody reads more into a green):
 #   - The other kinds. `boxed-shadow`, `boxed-env-for`, `buffer`,
@@ -81,7 +81,7 @@ import os, re, sys
 prog, dump, gen = os.environ['PROG'], os.environ['DUMP'], os.environ['GEN']
 # The observer STORAGE helpers, each taking the env then the name as a string
 # literal: `aot_observe_num(__eigs_g, "acc", ...)`.
-OBS = r'(?:aot_observe_num|aot_observe_val|aot_obs_reset_name|aot_get_[A-Za-z0-9_]*named[A-Za-z0-9_]*)'
+OBS = r'(?:aot_observe_num|aot_observe_val|aot_get_[A-Za-z0-9_]*named[A-Za-z0-9_]*)'
 CTYPE = {'double': 'double', 'long': 'long'}
 
 rows, bad = [], []

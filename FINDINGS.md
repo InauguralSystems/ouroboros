@@ -1328,7 +1328,9 @@ shadow, the boxed-module-global `local` class F-OURO-33 left refused).
 ## F-OURO-35 — boxed (string/list/dict) `local` shadows of module globals: per-call-env bindings with RUNTIME chain dispatch — FIXED (#86 increment)
 
 *Since F-OURO-49 this lookup is only for a `local` that may not have run when
-the name is used; every other one has a private name.*
+the name is used; every other one has a private name. Since F-OURO-50 it also
+serves names that a function assigns before the module does, and it works for
+names that the module has as a number, a buffer or a matrix.*
 
 The `AOT: \`local cdcl_opts\` shadowing a module binding is not supported`
 refusal (F-OURO-32/33's boxed leftover) was the concrete blocker for
@@ -1748,6 +1750,10 @@ already, it was only slower than it needed to be). Recorded against HEAD
 2026-09-07** — the threading round below is landed; the closing
 measurement and what it cost are at the end of the entry.
 
+*Since F-OURO-48 every call keeps its observed variables in an environment of
+its own, so what this entry says about "Part 2a", and about names that leak into
+or race for the module's environment, describes the state before that.*
+
 **The finding.** One observer read anywhere in a unit sets `g_observed`
 for the WHOLE unit, and under it every module-scope scalar is demoted
 from a C variable to a name-keyed env slot: a loop counter nobody ever
@@ -2002,8 +2008,8 @@ observer fixture in it put its binder on the terminal env arm
    printed `8` rc 0 where the VM dies `undefined variable 'v'` rc 1.
    Per-name the seed is emitted only for parameters a read NAMES, so an
    un-named one is never keyed into the module env and there is nothing
-   to leak (`t336_obs_param_leaks_after_call_err`). #124 stays open for
-   the NAMED half, which still needs the per-call env.
+   to leak (`t336_obs_param_leaks_after_call_err`). #124 stayed open for
+   the NAMED half until F-OURO-48 gave each call its environment.
 
 *Closed by an extra fix in the same commit:*
 
@@ -2015,7 +2021,9 @@ observer fixture in it put its binder on the terminal env arm
    both rc 0. Fixed with an `aot_obs_reset_name` before the seed;
    `t327_obs_report_of_param` is the regression.
 
-*Recorded, NOT fixed:*
+*Recorded here, fixed by F-OURO-51* (literal text is parsed at build time,
+and only text that may ask the observer opens the gate, so `classify` costs
+nothing):
 
 6. *`eval` does not open the AOT's whole-program observer gate.* The
    VM's gate lists `eval` (const_pool_names_observer); the AOT's
@@ -2023,8 +2031,8 @@ observer fixture in it put its binder on the terminal env arm
    an UNOBSERVED program whose only observer read is inside an eval'd
    string compiles its names to C statics and the eval'd read dies:
    `x is 100.0 ... eval of "report of c"` → `Error line 1: undefined
-   variable 'c'` where the VM answers `diverging`. **NOT fixed here** —
-   the honest fix is to widen `uses_observer` to the VM's reader-name
+   variable 'c'` where the VM answers `diverging`. The obvious fix was
+   to widen `uses_observer` to the VM's reader-name
    set, and that set includes `classify`, which four existing fixtures
    (t43, t94, t203, t206) and `test/programs/match.eigs` use as an
    ordinary `match` helper; widening would turn every one of them into
@@ -2315,7 +2323,9 @@ EigenScript#2474 changed the routing described below. A plain write to
 an existing outer binding updates it even when the function interrogates
 the name or an inner function reads it. A local declaration and a
 loop-scoped binder still create separate bindings. If the module's
-conditional assignment never ran, there is no outer binding to update.
+conditional assignment never ran, there is no outer binding to update: the
+write then makes a variable of the call, as F-OURO-50 describes for names that
+the module assigns only later.
 
 **Historical behavior on the v0.43.0 pin**
 
@@ -2509,9 +2519,8 @@ correction is what is implemented — arm B is the planted fault below.
   boundary; only WRITES stop at its edge (`docs/LANGUAGE_CONTRACT.md`,
   Modules; EigenScript#373/#1056). Measured on the pin, `_xread.readg` → 42
   and `_xread.callg` → 6, VM = AOT (t322). The overlap — in the set AND read
-  before its first write — is refused by name since F-OURO-44; the residual
-  review is what turned this bullet from a claim into a boundary with
-  fixtures on both sides of it (t323 / `refuse/module_free_read_*`).
+  before its first write — was refused by name from F-OURO-44 on and compiles
+  since F-OURO-50 (t323, t1052, t1055).
 - A module `local` is not renamed either; it is handled by the emitter's
   `g_locshadow`/`g_boxshadow` layer. That covers the one case the issue's
   first comment flagged as maybe needing a refusal by name — `lib/tensor.
@@ -2704,6 +2713,11 @@ self-compiled program runs)`, rc 0.
 
 ## F-OURO-44 — a module's free READ that can run before its first free WRITE was renamed with the write and answered `null`; refused by name — BUG (fixed as a CONSTRAINT; #141 residual)
 
+*Lifted by F-OURO-50. A name that a module only assigns inside functions belongs
+to the function that assigns it: a read above the assignment, and one in another
+function, looks outside the module. The guard described here and its fixtures are
+gone; their programs are `t1052_module_free_names` now.*
+
 **BUG, silent-wrong, pre-existing.** The splice renamer's set is
 `module_bindings ∪ collect_free_assigns` (F-OURO-43): every top-level binding
 of a module PLUS every free assignment target at any depth. For a top-level
@@ -2748,8 +2762,8 @@ local with no boundness notion on the boxed path (`EigsSlot … = slot_null()`,
 which is where the `null` comes from; the numeric path has `$b` but raises
 instead of falling back). That is a storage-regime change across every read
 arm, not a cheap proof. Refused by name instead — the same answer the
-PROGRAM-scope member of this order class already gets ("…does not provably
-precede…", `refuse/outward_write_before_binding.eigs`).
+PROGRAM-scope member of this order class already got ("…does not provably
+precede…").
 
 **The guard** (`module_freeread_name` / `fr_scan` / `fr_func` / `fr_reads`,
 called from `splice_module` right after `rset` is built). For each name in
@@ -3205,31 +3219,45 @@ the calls apart.
   so all it has to do is forget the last one (`aot_last_gone`).
 - *A loop stops after 100 quiet passes only if its condition asks a bare
   predicate* (`eigen_asks_last`, also in the self-hosted compiler), not for
-  `converged of x` (#486). The count belongs to the call, and `dispatch` hands
-  the caller's on (#496).
+  `converged of x` (#486). The count belongs to the call (`_quiet`). An ordinary
+  call starts with none; one through `dispatch`, or made by a builtin that runs
+  code (`sort_by`, `eval`, `load_file`), goes on with the caller's (#496,
+  `aot_quiet_begin`, `AOT_MAY_GO_ON`).
 - *`__loop_iterations__` and `__loop_exit__` belong to the scope the loop runs in*
   and start at 0 for each loop (#495, `G_LOOP_HOMES`).
 - *A loop variable has observations of its own* (#487). They go on from pass to
   pass, and when the same loop runs again in the call; where the VM gives the
-  body a scope, every pass starts with none (`emit_observed_loop`).
+  body a scope, as at module level always, every pass starts with none
+  (`emit_observed_loop`).
+- *A function keeps the scope it was made in.* After a call or a pass that made
+  a closure, a bare predicate can still ask about a variable there, because the
+  environment lives on (`aot_env_hold`, `held_env`).
+- *A variable that only a module-level `unobserved:` block of the main file
+  uses*, and the block makes no call, is a slot in the VM. It has no history, and
+  no other file sees it (`hide_quiet_variables`).
 
-**Refused, each with a program in `aot/test/refuse/`:** a nested function or
-lambda that reads the names of a loop which runs in the scope around it, also in
-`eval` text (`loop_exit_in_nested_function`, `loop_exit_eval_text`).
+**Refused, each with a program in `aot/test/refuse/`:** a nested function that
+reads the names of a loop which runs in the scope around it, also in `eval` text
+and in a parameter default (`loop_exit_in_nested_function`,
+`loop_exit_eval_text`, `loop_exit_in_default`); a lambda may read them. A lambda
+that asks about the past of a variable it captures (`lambda_asks_history`), and
+observing the variable of a comprehension (`listcomp_observes_binder`).
 `task_spawn` stays refused (F-OURO-41, Arm A).
 
-**Still different (#487):** after a loop whose body defines a function, a bare
-predicate asks about that pass's variable on the VM, because the function keeps
-the scope alive until the collector runs. Compiled code answers false.
+**Still different (#487):** the VM frees such a scope when its collector next
+runs, which depends on everything else the program made. Compiled code runs the
+same collector, but not at the same moment.
 
 **Cost,** in instructions of a small program that does little else: calls of a
 function that observes one local take 20% more, for the environment. A program
 that only has a question word somewhere takes 30% fewer, because its variables
 stay in C.
 
-**Fixtures.** Parity `t997`–`t1004`. The compiler before this fix gives wrong
+**Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046` and `t1056`;
+`t1054` and `leak/l21_loop_names_error` for memory;
+`test/programs/loop_counting`. The compiler before this fix gives wrong
 answers in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the
-others.
+others up to there.
 
 ## F-OURO-49 — one variable per name for all files, and `local` over a name that exists outside — FIXED + CONSTRAINT (#453, #446)
 
@@ -3265,18 +3293,160 @@ function's variable a private name (`@own<N>_<name>`) wherever that is certain:
   it can be a buffer or have another type than the module's. That replaces the
   separate handling of numbers (F-OURO-33) and most uses of the run-time lookup
   (F-OURO-35).
-- *Otherwise the name is looked up at run time* (F-OURO-35). That needs the
-  module's variable to be in the environment, so it is refused for a buffer and
-  for a number that is a C variable (`x is 1.5`; integers aren't).
+- *Otherwise the name is looked up at run time* (F-OURO-35), and the module's
+  variable is kept where that can find it (`look_up`, `any_type`). In an imported
+  module the function's variable goes by the name of the outside one for that. A
+  pattern that assigns such a name becomes plain assignments (`split_pattern`).
 
 The history files a variable under its name in the source (`history_key`), so
 `prev of x` finds the assignments of every file.
 
-**Refused, each with a program in `aot/test/refuse/`:** `local x` that may not
-have run, read by a nested function (`local_maybe_read_by_nested`); reading
-another file's variable where the function may have assigned its own by then, when
-the name is also a loop variable (`other_file_name_read_early`) or assigned in a
-pattern (`other_file_name_in_pattern`).
+**Refused, each with a program in `aot/test/refuse/`:** a name that has to be
+looked up while the function runs, when a nested function or lambda reads it
+(`local_maybe_read_by_nested`, `other_file_name_in_pattern`) or the function asks
+about it (`local_maybe_asked`, `other_file_name_asked`).
 
-**Fixtures.** Parity `t1005`–`t1007`. The compiler before this fix refuses all
-three; with the refused parts left out it prints 10 for the module's 100 above.
+**Fixtures.** Parity `t1005`–`t1007`, `t1014`, `t1015`, `t1047`, `t1053`,
+`t1069`, `t1070`. The compiler before this fix refuses the first three; with the
+refused parts left out it prints 10 for the module's 100 above.
+
+## F-OURO-50 — a variable before its assignment has run — FIXED + CONSTRAINT (#503, #498, #436, #500, #257)
+
+**BUG, silent-wrong.** In the VM a variable that a function keeps in a slot
+exists from its first assignment in the text on, and is null until one runs. A
+read further up means the name outside, on every pass of a loop:
+
+```
+last is 9
+define f(xs) as:                   # another file binds `last`
+    for x in xs:
+        last is x
+    return last
+print of (f of [])                 VM null   AOT 9, or "undefined variable"
+```
+
+A program's own order got the same kind of answer from C. Its numbers are C
+variables and exist from the start, so an early use read 0, or one type had been
+fixed from the first assignment in the text. The compiler refused what it could
+not order (a function called before the module assigned its variable, a loop
+variable read after its loop, F-OURO-44), and those guards refused programs whose
+order was fine.
+
+**What decides now.**
+
+- *A slot variable starts as null* unless an assignment certainly runs before
+  every use (`start_as_null`). That store is not an assignment: nothing records,
+  counts or observes it. A function that asks about the variable with a question
+  word gets "undefined variable" instead, as in the VM (EigenScript#3312).
+- *A name above its first assignment is the one outside* (`read_above`).
+- *A write by name makes a variable of the call when none exists yet*
+  (`store_where_bound`, `G_RUNS_EARLY`), as when a function runs before the
+  module has assigned the variable.
+- *An early use at module level is checked when it runs* (`G_USED_EARLY`): it
+  raises, or reads the variable that is there. Loop variables are gone after
+  their loop, so no guard is needed for them.
+- *A module variable has one C type or none* (`infer_buffers`, `infer_tensors`,
+  `only_module_uses`): one that a function writes, or that also holds something
+  else, is an ordinary value everywhere. Before, each function could decide for
+  itself. What a function assigns to it doesn't make it a number there either
+  (`written_outside`, `t1071`), and what it holds says nothing about a loop's
+  variable of the same name (`loop_copies`, `t1072`): `v is 0.5`, then
+  `for v in [1, 2]: q is v` made `q` a C double and printed 1.0.
+- *In an imported module* a name that only functions assign belongs to the
+  function that assigns it; the others look outside the module. One name is one
+  variable per function there too: a loop, a handler and an assignment used to
+  give it different ones when another function assigned it as well.
+- *A parameter's default runs before the body*, so a name in it means the one
+  outside, whatever the body does with that name. Like the body, it can run
+  before the module has assigned that one (`t1074`: 0.0, or a crash for the
+  element of a buffer).
+- *A builtin's name means the builtin* until the program's own variable is there,
+  so a module variable of that name that can be read earlier stays in the
+  environment (`read_by_early_function`), where the builtin is found. In a
+  function, a loop's variable of that name is known in the loop only
+  (`own_loop_names`), and the `local` of a nested function from its assignment on
+  (`own_nested_names`), unless the function around it has the name there too.
+- *A `for` holds what it walks*, so the loop's body can give the variable a new
+  value, and `return` out of the loop releases it. Its variable is its own when
+  the function uses the name for a buffer, a matrix or a dictionary as well
+  (`t1075`).
+
+**Refused, each with a program in `aot/test/refuse/`:** a function that can run
+before the module's assignment and assigns the name, when it asks about the name
+(`early_function_asks`), has it as a loop variable (`early_function_loop_name`)
+or a nested function reads it (`early_function_nested_reads`); a lambda in a
+parameter's default that reads a variable of the body
+(`default_lambda_reads_body`, `default_lambda_reads_nested_body`, #337); a
+nested function whose own `local` may not have run when it reads a name of the
+function around it (`module_nested_local_late`); a function with more than 512
+variables when the program asks about the past of a later one, which the VM keeps
+by name (`too_many_variables_asked`).
+
+**Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
+`t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1075`;
+`leak/l20_for_left_early` and `leak/l22_unset_and_looked_up`;
+`gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
+are in `t1048`–`t1053`. The compiler before this fix crashes in `t1016`, hands
+gcc code that doesn't compile in `t1017`, and refuses or gets wrong the others.
+
+## F-OURO-51 — code that the interpreter runs didn't share the compiled code's variables and history — FIXED + CONSTRAINT (#502, #471, #458, #437, #270)
+
+**BUG, silent-wrong.** `eval` text, and a file loaded while the program runs, go
+through the interpreter. It found a module variable only if that variable
+happened to be in the environment, and it had a history of its own:
+
+```
+x is 1
+x is 2
+print of (eval of "prev of x")     VM 1   AOT null
+eval of "x is 5"
+print of (prev of x)               VM 2   AOT 1
+```
+
+**What decides now.**
+
+- *Literal text and literal paths are parsed at build time* (`interpreted_code`).
+  The names in them, and the questions they ask, count as the program's own: the
+  variable is kept in the environment, observed if the text observes, recorded if
+  the text asks. Text that is put together while the program runs can do all of
+  that with any name, so then every module variable is.
+- *One history.* Compiled stores go into the runtime's own history
+  (`AOT_RECORD`), under the same key, and only for names that something asks
+  about, from the moment it does. So values are no longer kept for a name that is
+  only counted (`when is x`).
+- *A file's questions count from when it is loaded* (`questions_by_file`): the VM
+  compiles them then, and doesn't know what was assigned before. That is an open
+  question for the language (EigenScript#3318), and `t1061` shows it if a pin
+  changes the answer.
+- *A count belongs to the variable, a history to the name* (#458): two variables
+  called `x` share the past of `x`, but each has its own number of assignments.
+  A builtin's own binding counts as the first one of the program's variable with
+  that name (`t1065`).
+- *A question in a function of an imported module* asks where a read of the name
+  would look: the function's own `local` once there is one, else the module's
+  variable (`t1066`).
+- *`state_at` sees every name* (#437), so a program that mentions it records all.
+- *A loaded file that assigns the program's variables* assigns the ones that
+  compiled code uses.
+
+**Refused, each with a program in `aot/test/refuse/`:** a file loaded in a
+function or block that gives one of the program's functions a new value, if the
+program uses that function afterwards (`load_replaces_function`); text that names
+a compiled function (#270); `eval` in a comprehension (`listcomp_eval`).
+
+**Still different.** Text put together at run time can't see the function's own
+variables (#484). A variable that the text makes in a function is still there
+after the call (#507).
+
+**Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065` and
+`t1066`. The compiler before this fix gives wrong answers in `t1024`, `t1025`,
+`t1031` and `t1061`, stops with an error in `t1029` and refuses the others.
+
+## F-OURO-52 — an error in a `case` was filed under another line — FIXED
+
+**BUG.** An error in a pattern, or in comparing the subject with it (`true` with
+`1`), belongs to the line of the `case`. Both compilers used the line that ran
+last: the `match`, or whatever the subject had called. `src/frontend.eigs` now
+keeps the line in the case (`[pattern, body, line]`).
+
+**Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`.

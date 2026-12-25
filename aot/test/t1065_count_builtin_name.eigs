@@ -1,0 +1,33 @@
+# `when is x` counts how often the variable was assigned. If the program assigns
+# to the name of a builtin, the builtin itself is the first of them; a variable
+# of its own (a parameter, a loop's, one of an imported module) starts at one.
+import _t1065_counts
+print of (when is max)
+define parameter(max) as:
+    max is 3
+    return when is max
+define outside(n) as:
+    return [when is max, when is len]
+print of [parameter of 1, outside of 1]
+if (len of "a") > 3:
+    max is 1
+print of (when is max)
+for max in [4, 5]:
+    print of (when is max)
+print of (when is max)
+try:
+    throw of "x"
+catch max:
+    print of (when is max)
+max is 1
+print of [when is max, outside of 1]
+max is 6
+print of [when is max, prev of max, outside of 1]
+min is buffer of 2
+print of [when is min, eval of "when is min"]
+eval of "min is 7"
+print of [when is min, eval of "when is min"]
+sum is [1]
+sum is concat of [sum, [2]]
+print of (when is sum)
+print of [_t1065_counts.max, _t1065_counts.own_file of 1]

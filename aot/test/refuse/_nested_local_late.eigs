@@ -1,0 +1,7 @@
+# Companion module of module_nested_local_late.
+define pick(max) as:
+    define inner(q) as:
+        if q > 1:
+            local max is [q]
+        return type of max
+    return [inner of 1, inner of 2]

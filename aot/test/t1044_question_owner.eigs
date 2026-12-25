@@ -1,0 +1,51 @@
+# Whose variable a question is about. A question that a lambda or a nested
+# function asks about its own parameter isn't one of the function around it, and
+# a caught value or loop variable doesn't count for the module's variable.
+define f(n) as:
+    local g is (v) => what is v
+    t is g of 10
+    for v in [1, 2, 3]:
+        t is t + v
+    return t
+define asker(n) as:
+    v is 100
+    v is 200
+    local r is f of 1
+    return [prev of v, v, r]
+print of (asker of 1)
+
+zz is 70
+try:
+    throw of 1
+catch zz:
+    zz is "in"
+print of (report of zz)
+print of (when is zz)
+for zz in [1, 2]:
+    zz is zz + 1
+print of (report of zz)
+print of (when is zz)
+
+define f2(n) as:
+    return prev of c2
+try:
+    print of (f2 of 1)
+catch e:
+    print of e.message
+c2 is "s"
+print of (f2 of 1)
+c2 is "t"
+print of (f2 of 1)
+
+x3 is 3
+print of (when is (x3 + 1))
+print of (when is x3 + 1)
+print of [when is "a", when is [1], when is 5]
+print of [when is ([4, 5])[0], when is (x3 * 2)]
+
+# A function without parameters has one called `n`.
+for n in [1, 2]:
+    own_n is () => [n, prev of n, when is n, report of n]
+    print of (own_n of [])
+    n is n + 5
+    print of (own_n of 9)

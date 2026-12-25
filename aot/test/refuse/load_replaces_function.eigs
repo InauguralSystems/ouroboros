@@ -1,0 +1,14 @@
+# EXPECT: '_load_replaces_function.eigs' is loaded from function 'go' and gives 'f' a new value or definition. The program uses its own function of that name
+# VM: 3
+# VM: 200
+# VM: 200
+# Compiled calls go straight to the program's `f`. t1035 has files that may do
+# this.
+define f(n) as:
+    return n + 1
+define go() as:
+    load_file of "_load_replaces_function.eigs"
+    return f of 2
+print of (f of 2)
+print of (go of [])
+print of (f of 2)

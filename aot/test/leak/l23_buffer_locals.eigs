@@ -1,0 +1,121 @@
+# A function releases the buffers and matrices of its own variables, wherever it
+# returns, and what it returns stays valid (#452).
+define tens(k) as:
+    local m is matmul of [[[1, 2], [3, 4]], [[k, 0], [0, 1]]]
+    return 1
+define tens2(k) as:
+    local m is matmul of [[[1, 2], [3, 4]], [[k, 0], [0, 1]]]
+    return [m]
+define tens3(k) as:
+    local m is matmul of [[[1, 2], [3, 4]], [[k, 0], [0, 1]]]
+    m is matmul of [m, m]
+    return m
+define many(k) as:
+    local a is buffer of k
+    if k == 2:
+        return 7
+    local b is buffer of 5
+    if k == 3:
+        return b
+    for i in range of 3:
+        b is buffer of (i + 2)
+        b[0] is i
+    local d is b
+    if k == 4:
+        return {"d": d}
+    if k == 5:
+        return
+    a is d
+    a[1] is 9
+    if k == 6:
+        return [a, b, d]
+define walk(k) as:
+    local c is buffer of k
+    for y in c:
+        if k == 2:
+            return y
+        c is buffer of (k + 1)
+    return c
+define pass_on(b) as:
+    return b
+define use(k) as:
+    local c is buffer of k
+    local e is pass_on of c
+    pass_on of c
+    return pass_on of (pass_on of c)
+define assigned(b, k) as:
+    b is buffer of k
+    b[0] is 4
+    if k == 2:
+        return b
+    return [b, k]
+define fall(k) as:
+    local c is buffer of k
+    c[0] is 1
+define after(k) as:
+    local a is buffer of k
+    try:
+        a is buffer of (k + 1)
+        if k > 2:
+            return a
+    catch e:
+        return e
+    return a[0]
+define closed(k) as:
+    local a is buffer of k
+    a[0] is k
+    define inner(q) as:
+        return a[0] + q
+    return inner of 1
+define kept(k) as:
+    local a is buffer of k
+    define inner(q) as:
+        a[0] is a[0] + q
+        return a
+    return inner
+define in_loop(k) as:
+    local seen is []
+    for i in range of k:
+        local a is buffer of (i + 1)
+        a[0] is i
+        if i == 3:
+            break
+        append of [seen, a]
+    return seen
+define watched(k) as:
+    local a is buffer of k
+    local x is 0
+    loop while x < k:
+        x is x + 1
+        a[0] is x
+    return [report of x, a]
+define bytes(k) as:
+    local a is byte_buffer of k
+    a[0] is 200
+    if k == 2:
+        return a[0]
+    return a
+define rec(k) as:
+    local a is buffer of (k + 1)
+    if k > 0:
+        local b is rec of (k - 1)
+        a[0] is b[0] + 1
+    return a
+define by_default(k, a is null) as:
+    if a == null:
+        a is buffer of k
+    a[0] is k
+    return a
+define sliced(k) as:
+    local a is buffer of k
+    local b is a[0:1]
+    return b
+out is []
+for i in range of 100:
+    for k in [1, 2, 3, 4]:
+        out is [after of k, closed of k, (kept of k) of 1, in_loop of k, watched of k]
+        out is [bytes of k, rec of k, by_default of k, sliced of k]
+    for k in [2, 3, 4, 5, 6, 7]:
+        out is [tens of k, tens2 of k, tens3 of k, many of k, walk of k, use of k]
+        out is [fall of k, assigned of [buffer of 1, k]]
+print of out

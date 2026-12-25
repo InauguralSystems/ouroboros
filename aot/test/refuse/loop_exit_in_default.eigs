@@ -1,0 +1,13 @@
+# EXPECT: a lambda in a parameter default of 'd' reads __loop_exit__ or __loop_iterations__, and the function runs a `loop while`
+# VM: 5
+# Called by the function itself, the lambda sees what the function's loop left
+# (#495).
+define d(n, k is (q) => __loop_iterations__) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return k of n
+z is 0
+loop while z < 2:
+    z is z + 1
+print of (d of 5)

@@ -1,0 +1,49 @@
+# The name of a builtin as the variable of a loop, a handler or a nested
+# function. Outside that part of the function the name is still the builtin.
+import _t1064_shapes
+load_file of "_t1064_shapes.eigs"
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.kind, e.message, e.line]
+define here(n) as:
+    out is [type of max]
+    for max in [1, 2]:
+        append of [out, max]
+    append of [out, max of [4, n]]
+    return out
+define here_nested(n) as:
+    define inner(k) as:
+        out is []
+        try:
+            throw of "caught"
+        catch max:
+            for max in [1, 2]:
+                append of [out, max]
+            append of [out, max]
+        for max in [6]:
+            max is max + k
+            append of [out, max]
+        append of [out, type of max]
+        return out
+    return [inner of n, max of [7, 8]]
+define here_asked(n) as:
+    out is []
+    for max in [7, 8]:
+        max is max + n
+        append of [out, [max, prev of max, when is max, report of max]]
+    append of [out, [type of max, prev of max, when is max, report of max]]
+    return out
+run of [here, 1]
+run of [here_nested, 1]
+run of [here_asked, 1]
+run of [here_asked, 1]
+for f in [local_reads_builtin, local_after_builtin, local_after_module, local_after_outer, loop_in_nested, default_reads_builtin, handler_in_nested]:
+    run of [f, 1]
+for f in [plain_loop, loop_over_parameter, loop_in_handler, loop_in_loop, loop_assigns, handler_and_loop_in_nested, loop_assigns_in_nested, loop_continues]:
+    run of [f, 1]
+for f in [_t1064_shapes.local_reads_builtin, _t1064_shapes.local_after_builtin, _t1064_shapes.local_after_module, _t1064_shapes.local_after_outer, _t1064_shapes.loop_in_nested, _t1064_shapes.default_reads_builtin, _t1064_shapes.handler_in_nested]:
+    run of [f, 1]
+for f in [_t1064_shapes.plain_loop, _t1064_shapes.loop_over_parameter, _t1064_shapes.loop_in_handler, _t1064_shapes.loop_in_loop, _t1064_shapes.loop_assigns, _t1064_shapes.handler_and_loop_in_nested, _t1064_shapes.loop_assigns_in_nested, _t1064_shapes.loop_continues]:
+    run of [f, 1]

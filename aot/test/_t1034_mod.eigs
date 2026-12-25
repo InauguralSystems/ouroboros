@@ -1,0 +1,6 @@
+c is 1
+define go(n) as:
+    load_file of "_t1034_shares.eigs"
+    return n
+define cur() as:
+    return c

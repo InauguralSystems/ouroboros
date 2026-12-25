@@ -1,0 +1,40 @@
+# An error in a pattern, or in comparing the subject with it, belongs to the
+# line of the `case`, one in the subject to the line of the `match`.
+define line_of(f, v) as:
+    try:
+        return f of v
+    catch e:
+        return [e.message, e.line]
+define compared(v) as:
+    match v:
+        case 1:
+            return "one"
+        case true:
+            return "true"
+        case _:
+            return "other"
+print of (line_of of [compared, true])
+print of (line_of of [compared, 1])
+print of (line_of of [compared, 5])
+define pattern(v) as:
+    match v:
+        case "x":
+            return "x"
+        case (v + 1):
+            return "more"
+        case missing:
+            return "never"
+    return "none"
+print of (line_of of [pattern, 3])
+print of (line_of of [pattern, "x"])
+define subject(v) as:
+    match v + 1:
+        case 1:
+            return "one"
+print of (line_of of [subject, "a"])
+print of (line_of of [subject, null])
+define body(v) as:
+    match v:
+        case 1:
+            return missing
+print of (line_of of [body, 1])

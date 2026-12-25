@@ -1,0 +1,43 @@
+# `state_at of line` lists every recorded variable as it was at that line:
+# parameters, the functions' own variables, definitions, loop and comprehension
+# variables, caught values, those of an imported module and of a loaded file
+# (#437).
+total is 0
+items is [3, 4, 5]
+define add(a, b is 2) as:
+    local c is a + b
+    total is total + c
+    return c
+for v in items:
+    total is total + (add of v)
+squares is [q * q for q in items]
+try:
+    throw of "oops"
+catch err:
+    note is err
+k is 0
+loop while k < 3:
+    k is k + 1
+name is "end"
+[p1, p2] is [10, 20]
+match k:
+    case 3:
+        got is "three"
+unobserved:
+    hidden is 5
+print of (state_at of 1)
+print of (keys of (state_at of 100))
+at7 is state_at of 7
+print of (keys of at7)
+print of at7.total
+print of (state_at of 9)
+print of (state_at of 16)
+print of (state_at of 20)
+import _t1024_state_at_mod
+load_file of "_t1024_state_at_lib.eigs"
+g is grow of 5
+h is _t1024_state_at_mod.bump of 4
+print of (state_at of 1000)
+print of (_t1024_state_at_mod.peek_at of 2)
+print of (state_at of 3)
+print of (state_at of 5)

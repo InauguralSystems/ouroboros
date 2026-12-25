@@ -1,0 +1,21 @@
+# Each thread has its own history, for compiled code and for `eval` text.
+x is 1
+x is 2
+define work(n) as:
+    local y is n
+    y is y + 1
+    eval of "z is 5"
+    eval of "z is 6"
+    local seen is eval of "prev of z"
+    x is x + n
+    return [y, prev of y, seen, prev of x]
+h is spawn of [work, 3]
+print of (thread_join of h)
+print of [x, prev of x, when is x]
+h2 is spawn of [work, 4]
+h3 is spawn of [work, 5]
+a is thread_join of h2
+b is thread_join of h3
+print of [a[0], a[1], a[2], b[0], b[1], b[2], x, when is x]
+x is 0
+print of [x, prev of x, when is x]
