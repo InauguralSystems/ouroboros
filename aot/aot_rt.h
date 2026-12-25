@@ -10,6 +10,9 @@
  * The handful of ops inlined in vm.c's dispatch loop (arith/compare) are
  * mirrored here so the VM hot path stays untouched and the VM remains the
  * differential oracle. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE      /* pthread_setattr_default_np */
+#endif
 #include "eigs_embed.h"
 #include "builtins_internal.h"
 #include "eigenscript.h"
@@ -22,6 +25,7 @@
 #include <string.h>
 #include <setjmp.h>      /* round 153: try/catch handlers */
 #include <sys/mman.h>
+#include <sys/resource.h>
 /* A thread keeps the address of its current line, and no function runs on two
  * threads: gcc asks once per function. aot_boot comes before the first use. */
 int *trace_current_line_addr(void) __attribute__((const));
@@ -851,8 +855,31 @@ static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
 #define aot_vload_probe(p) aot_vprobe(aot_vload(p))
 #define aot_vset_probe(x) aot_vprobe(aot_vset(x))
 
+/* The VM limits how many calls can be open, not what their variables take. The
+ * C frame of a function with hundreds of them has several KB, and 4096 of those
+ * don't fit into the 8 MB of stack that a process usually gets (#466). This
+ * makes room for 16 KB a call. Only the pages that are used take memory, but
+ * all of them count where the address space is limited (`ulimit -v`): there the
+ * workers keep the usual size, so that as many as before can start. */
+static void aot_deep_stacks(void) {
+    const rlim_t room = ((rlim_t)AOT_FRAMES_MAX << 14) + (1 << 20);
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < room) {
+        limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || limit.rlim_max > room ? room : limit.rlim_max;
+        setrlimit(RLIMIT_STACK, &limit);    /* Linux looks when the stack grows */
+    }
+#ifdef __GLIBC__
+    pthread_attr_t attr;                    /* for the threads that `spawn` makes */
+    if (getrlimit(RLIMIT_AS, &limit) == 0 && limit.rlim_cur == RLIM_INFINITY && pthread_attr_init(&attr) == 0) {
+        if (pthread_attr_setstacksize(&attr, room) == 0) pthread_setattr_default_np(&attr);
+        pthread_attr_destroy(&attr);
+    }
+#endif
+}
+
 /* ---- lifecycle ---- */
 static Env *aot_boot(void) {
+    aot_deep_stacks();
     EigsState *st = eigs_open();           /* new + attach + init runtime + builtins */
     if (!st) { fprintf(stderr, "aot: eigs_open failed\n"); exit(1); }
     /* Pretend-caught for the whole run (#103, comment at the top): rt_error
