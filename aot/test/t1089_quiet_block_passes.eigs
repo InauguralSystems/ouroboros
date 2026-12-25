@@ -1,0 +1,36 @@
+# A variable that only an `unobserved:` block of the main file uses is a slot of
+# the whole program (compiler.c): it is null once, at the start, and keeps its
+# value from one pass of the loop around the block to the next.
+load_file of "_quiet_block_passes.eigs"
+load_file of "_quiet_block_passes.eigs"
+seen is 0
+for i in range of 3:
+    unobserved:
+        if i > 0:
+            seen is [seen, kept]
+        kept is i
+print of seen
+total is 0
+k is 0
+loop while k < 3:
+    k is k + 1
+    unobserved:
+        if k > 1:
+            total is total + last
+        last is k * 10
+print of total
+before is 0
+for i in range of 2:
+    unobserved:
+        before is [before, late]
+        late is 5
+print of before
+parts is 0
+for i in range of 3:
+    if i >= 0:
+        unobserved:
+            if i > 0:
+                parts is parts + pair[0]
+            [pair, other] is [[i, i], 2]
+print of parts
+print of converged

@@ -1,0 +1,15 @@
+# Imported by t1097, which gives this module variables with builtins' names.
+define calls_max(xs) as:
+    return max of xs
+define max_value(n) as:
+    return max
+define max_through(xs) as:
+    local m is max
+    return m of xs
+define calls_abs(n) as:
+    return [abs of n]
+define sees_unbound(n) as:
+    return [y, n]
+define sets_unbound(n) as:
+    y is n
+    return y

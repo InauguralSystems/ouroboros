@@ -1,0 +1,9 @@
+# The same from a loop in a program that asks for `__loop_iterations__`.
+for x in ["a", "b"]:
+    k is 0
+    loop while k < 2:
+        k is k + 1
+    print of [x, __loop_iterations__]
+    for y in ["b"]:
+        return
+print of "not reached"

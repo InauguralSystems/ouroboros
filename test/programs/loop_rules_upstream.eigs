@@ -1,0 +1,44 @@
+# Four rules of `for` in functions that are questioned upstream. The compiler
+# has to give the VM's answers until they change there; then this fails (#497).
+base is 10
+define reads_the_parameter(q) as:                  # EigenScript#3311
+    for q in [1, 2]:
+        local g is (x) => x + base
+        print of q
+reads_the_parameter of 7
+
+define reads_the_error(n) as:                      # EigenScript#3305
+    try:
+        throw of "caught"
+    catch e:
+        for e in [1, 2]:
+            print of e
+reads_the_error of 1
+
+r is 100
+define loses_the_assignment(rows) as:              # EigenScript#3317
+    for r in rows:
+        try:
+            throw of r
+        catch e:
+            r is 0
+        print of r
+    return r
+print of (loses_the_assignment of ([1, 2]))
+print of r
+
+define outlives_the_loop(q) as:                    # EigenScript#3304
+    for v in [1, 2, 3]:
+        define g(z) as:
+            return z
+    return g of 5
+print of (outlives_the_loop of 0)
+define ends_with_the_loop(q) as:
+    for v in [1, 2, 3]:
+        define g(z) as:
+            return z + base
+    try:
+        return g of 5
+    catch e:
+        return e.message
+print of (ends_with_the_loop of 0)

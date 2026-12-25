@@ -1,0 +1,41 @@
+# A loop over numbers whose variable has a builtin's name. Outside the loop the
+# name is the builtin again, also when a list needs it as a value.
+import _loop_over_builtin_name_m
+load_file of "_loop_over_builtin_name.eigs"
+total is 0.5
+for max in [1.5, 2.5]:
+    total is total + max
+print of [total, max of [1, 2]]
+define calls_max(a) as:
+    return max of [a, 2]
+define own_min(a) as:
+    local min is a
+    return min + 1
+define own_loop(a) as:
+    for abs in [a, 1.5]:
+        a is a + abs
+    return [a, abs of (0 - 2)]
+print of [calls_max of 1, calls_max of 7, own_min of 1, own_loop of 0.5]
+for min in [0.5]:
+    print of [min, calls_max of min]
+print of (min of [4, 3])
+for abs in [2.5]:
+    for abs in [1.5, abs]:
+        print of abs
+    print of abs
+print of (abs of (0 - 1))
+k is 0
+loop while k < 2:
+    for round in [k + 0.25]:
+        k is k + 1
+        print of round
+    print of (round of (k + 0.25))
+for str in []:
+    print of (str + 1)
+print of [str, str of 4]
+b is buffer of 2
+for abs in b:
+    print of (abs + 1)
+print of [abs of (0 - 4), abs == max]
+print of (_loop_over_builtin_name_m.half of 5)
+print of (keys of _loop_over_builtin_name_m)

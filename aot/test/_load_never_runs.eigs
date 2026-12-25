@@ -1,0 +1,3 @@
+# Loaded by t1101, or not: it defines a function that the main file has too.
+define setup() as:
+    return "loaded"

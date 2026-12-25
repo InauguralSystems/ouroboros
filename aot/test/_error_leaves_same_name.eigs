@@ -1,0 +1,24 @@
+# Loaded by t1086, which has a variable `i` of its own at module level.
+define loaded_loops(n) as:
+    local seen is []
+    for i in [1, 2]:
+        try:
+            for i in [5, 6]:
+                throw of "x"
+        catch e:
+            append of [seen, i]
+        append of [seen, i]
+    return seen
+# A nested function's default doesn't see a loop variable that has a slot, so
+# `near` means the main file's here.
+define loaded_defaults(n) as:
+    local seen is []
+    for near in [n]:
+        define g(x, d is near) as:
+            return [x, d]
+        append of [seen, g of near]
+        for near in [near, near + 1]:
+            define h(x, d is near) as:
+                return [x, d]
+            append of [seen, h of near]
+    return seen

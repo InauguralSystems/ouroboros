@@ -452,6 +452,7 @@ rtrefuse_n=0
 for prog in test/rtrefuse/*.eigs; do
   [ -f "$prog" ] || continue
   name=$(basename "$prog" .eigs)
+  case "$name" in _*) continue ;; esac   # files that such a program loads
   rtrefuse_n=$((rtrefuse_n + 1))
   want=$(grep -m1 '^# EXPECT:' "$prog" | sed 's/^# EXPECT:[[:space:]]*//')
   if [ -z "$want" ]; then

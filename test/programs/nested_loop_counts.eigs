@@ -1,0 +1,93 @@
+# Every `loop while` counts its own passes, whatever loops run inside it or in
+# the functions that it calls, and however they are left.
+define inner(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    return __loop_iterations__
+define outer(n) as:
+    local seen is []
+    local j is 0
+    loop while j < n:
+        j is j + 1
+        if j == 2:
+            continue
+        append of [seen, inner of j]
+        append of [seen, __loop_iterations__]
+        for q in [1, 2]:
+            local m is 0
+            loop while m < 5:
+                m is m + 1
+                if m == q + 2:
+                    break
+            append of [seen, __loop_iterations__]
+        append of [seen, __loop_iterations__]
+        if j == 5:
+            break
+    append of [seen, ["all", __loop_iterations__]]
+    return seen
+print of (outer of 3)
+print of (outer of 9)
+j is 0
+loop while j < 4:
+    j is j + 1
+    k is 0
+    loop while k < 2:
+        k is k + 1
+    print of [j, __loop_iterations__]
+    try:
+        m is 0
+        loop while m < 7:
+            m is m + 1
+            if m == 3:
+                throw of "out"
+    catch e:
+        print of [e, __loop_iterations__]
+    print of (inner of 6)
+    print of __loop_iterations__
+print of [j, __loop_iterations__, __loop_exit__]
+x is 8
+k is 0
+loop while not converged:
+    k is k + 1
+    x is x / 2
+    m is 0
+    loop while m < 3:
+        m is m + 1
+print of [k, __loop_iterations__, __loop_exit__]
+k is 0
+c is 5
+loop while not diverging:
+    k is k + 1
+    c is 5
+print of [k, __loop_iterations__, __loop_exit__]
+define f(n) as:
+    local k is 0
+    loop while k < 100:
+        k is k + 1
+        local m is 0
+        loop while m < 10:
+            m is m + 1
+            if (m + k) == n:
+                return [k, m, __loop_iterations__]
+    return 0
+print of (f of 14)
+print of (what is __loop_iterations__)
+j is 0
+loop while j < 3:
+    j is j + 1
+    for q in [1, 2]:
+        k is 0
+        loop while k < 5:
+            k is k + 1
+    print of [j, __loop_iterations__]
+print of [__loop_iterations__, j]
+define after_inner(n) as:
+    j is 0
+    loop while j < n:
+        j is j + 1
+        k is 0
+        loop while k < 2:
+            k is k + 1
+    return [__loop_iterations__, __loop_exit__, j]
+print of (after_inner of 4)

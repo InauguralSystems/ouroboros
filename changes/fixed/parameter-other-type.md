@@ -1,0 +1,2 @@
+- A function that indexes a parameter like a list of numbers and also assigns it an empty list, a dictionary, a text, `null` or a single number compiles. The compiler stopped with an internal error.
+- A function with a `try` and a `for` over its own matrix parameter compiles. The C had an undeclared variable.

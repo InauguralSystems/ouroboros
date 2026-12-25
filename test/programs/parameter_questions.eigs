@@ -1,0 +1,72 @@
+# What the observer says about a parameter: an argument isn't an observed
+# assignment, so the first record is the first assignment in the function.
+define assigned_once(i) as:
+    i is i + 1
+    return [(report of i), (trajectory of i).values]
+print of (assigned_once of 0)
+define asked_first(i) as:
+    print of [(report_value of i), (stable of i)]
+    i is i + 1
+    i is i + 5
+    return [(report of i), (improving of i), (trajectory of i).values]
+print of (asked_first of 3)
+define only_sometimes(x, go) as:
+    if go:
+        x is x + 1
+        x is x * 3
+    return [(report of x), (report_value of x), (improving of x)]
+print of (only_sometimes of [1, true])
+print of (only_sometimes of [1, false])
+print of (only_sometimes of ["t", false])
+define in_a_loop(i) as:
+    local out is []
+    loop while i < 4:
+        append of [out, [(report of i), (diverging of i)]]
+        i is i + 1
+    append of [out, report of i]
+    return out
+print of (in_a_loop of 0)
+define by_a_loop(i) as:
+    print of (report of i)
+    for i in [1, 5, 9]:
+        print of (report of i)
+    return report of i
+print of (by_a_loop of 3)
+define no_number(a) as:
+    a is null
+    print of (report of a)
+    a is 3
+    a is 7
+    return report of a
+print of (no_number of "s")
+define by_others(x) as:
+    define put(v) as:
+        x is v
+        x is v * 2
+        return 0
+    put of 5
+    return [x, (report of x)]
+print of (by_others of 3)
+define by_text(x) as:
+    eval of "x is 7"
+    return [x, (report of x)]
+print of (by_text of 3)
+define defaults(a, b is report of a, c is a) as:
+    c is c + 1
+    c is c + 5
+    return [b, (report of a), (report of b), (report of c)]
+print of (defaults of 3)
+both is (x, y) => [(report of x), (report_value of y), (stable of y)]
+print of (both of [3, 6])
+# In a handler the name is the caught value, and a loop over it stays inside.
+define caught(e) as:
+    try:
+        throw of "x"
+    catch e:
+        for e in [1, 2]:
+            print of e
+        print of e
+        e is 5
+        print of [e, (report of e)]
+    return [e, (report of e)]
+print of (caught of 7)

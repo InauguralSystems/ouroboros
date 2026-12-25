@@ -109,7 +109,8 @@ stub checks; the same command runs those checks alone from the repository root.
   (`g_ret_type`) — value-preserving keeps byte-exactness.
 - **The AOT envelope is deliberately partial** — what it cannot compile
   exactly, it refuses at build time and says why, rather than guessing.
-  Each refusal has a program in `aot/test/refuse/`. The ones you meet
+  Most refusals have a program in `aot/test/refuse/`; the messages
+  without one are internal checks or known gaps. The ones you meet
   most: `task_spawn` (F-OURO-41); a lambda that captures a function's own
   variable, and a nested function that assigns one (F-OURO-45); a name
   whose variable only the program's order decides (the function's own or

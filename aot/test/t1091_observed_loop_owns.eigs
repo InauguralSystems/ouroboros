@@ -1,0 +1,76 @@
+# A loop whose variable the program asks about holds what it walks, like any
+# other loop (t1028): its body may give the variable a new buffer or list.
+define walks(n) as:
+    local b is buffer of 3
+    b[1] is n
+    local out is []
+    for x in b:
+        b is buffer of 2
+        b[0] is 50 + x
+        append of [out, [x, (report of x)]]
+    return [out, b[0]]
+print of (walks of 1)
+b is buffer of 3
+b[2] is 4
+for x in b:
+    b is buffer of 2
+    print of [x, (report of x)]
+print of (len of b)
+xs is [[1], [2], [3]]
+for x in xs:
+    xs is [[7]]
+    print of [x, (report of x), (when is x)]
+print of xs
+raw is byte_buffer of 3
+raw[1] is 9
+for x in raw:
+    raw is byte_buffer of 1
+    print of [x, (report of x)]
+print of (len of raw)
+
+# A default that is a function, or a list with one, in a function that a bare
+# predicate asks about.
+define halves(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    return [improving, k of n]
+print of (halves of 3)
+define collects(n, fs is [(q) => q + 1]) as:
+    for x in [n, n + 1]:
+        local v is x
+        define g(z) as:
+            return [z, x]
+        v is x / 2
+        append of [fs, g]
+    return fs
+r is collects of 8
+print of improving
+print of [r[0] of 1, r[1] of 1, r[2] of 1]
+
+# The closure holds the variables of the call that made it, so afterwards the
+# predicates still ask about them.
+define all_of_them() as:
+    return [converged, stable, improving, oscillating, diverging, equilibrium]
+keep is []
+define default_kept(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    v is v / 2
+    return k
+append of [keep, default_kept of 8]
+print of (all_of_them of [])
+define default_number(n, k is 5) as:
+    local v is n
+    v is v / 2
+    v is v / 2
+    return k
+append of [keep, default_number of 8]
+print of (all_of_them of [])
+define lambda_kept(n) as:
+    local v is n
+    v is v / 2
+    v is v / 2
+    return (q) => q + 1
+append of [keep, lambda_kept of 8]
+print of (all_of_them of [])
+print of [keep[0] of 1, keep[1], keep[2] of 2]

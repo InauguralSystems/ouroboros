@@ -1,0 +1,58 @@
+# Two loops of a function over one name share a variable when neither has a
+# scope of its own: after an error left the inner loop, the name still has the
+# inner loop's value. That also holds for a builtin's name and for a name that
+# another file of the program binds at module level.
+load_file of "_error_leaves_same_name.eigs"
+define builtin_name(n) as:
+    local seen is []
+    for max in [1]:
+        try:
+            for max in [5]:
+                throw of "x"
+        catch e:
+            append of [seen, max]
+        append of [seen, max]
+    append of [seen, max of [3, 4]]
+    return seen
+print of (builtin_name of 0)
+
+define handler_between(n) as:
+    local seen is []
+    for max in [1]:
+        try:
+            try:
+                throw of "a"
+            catch max:
+                append of [seen, max]
+                for max in [5]:
+                    append of [seen, max]
+                    throw of "x"
+        catch e:
+            append of [seen, [max, e]]
+        append of [seen, max]
+    return seen
+print of (handler_between of 0)
+
+define handler_in_loop(n) as:
+    local seen is []
+    for max in [1]:
+        try:
+            for max in [2]:
+                try:
+                    throw of "a"
+                catch max:
+                    for max in [5]:
+                        for max in [6]:
+                            throw of "x"
+        catch e:
+            append of [seen, [max, e]]
+        append of [seen, max]
+    return seen
+print of (handler_in_loop of 0)
+
+print of (loaded_loops of 0)
+near is "outside"
+print of (loaded_defaults of 2)
+i is "module"
+print of (loaded_loops of 0)
+print of i

@@ -2,8 +2,9 @@
 # VM: 3
 # VM: 200
 # VM: 200
-# Compiled calls go straight to the program's `f`. t1035 has files that may do
-# this.
+# Compiled calls go straight to the program's `f`, so the program stops when it
+# comes to the load. t1035 has files that may do this, t1101 loads that never
+# run.
 define f(n) as:
     return n + 1
 define go() as:

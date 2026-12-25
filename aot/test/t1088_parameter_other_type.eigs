@@ -1,0 +1,88 @@
+# A parameter that the function indexes like a list of numbers, or multiplies as
+# a matrix, may get a value of another type on some path.
+define shown(f, n, xs) as:
+    try:
+        return f of [n, xs]
+    catch e:
+        return e.message
+define to_list(n, xs) as:
+    if n > 1:
+        xs is []
+    if xs[0] > 1:
+        return 1
+    return xs
+define to_dict(n, xs) as:
+    if n > 1:
+        xs is {}
+    if xs[0] > 1:
+        return 1
+    return xs
+define to_text(n, xs) as:
+    if n > 1:
+        xs is "ab"
+    if xs[0] == "a":
+        return 1
+    return xs
+define to_null(n, xs) as:
+    if n > 1:
+        xs is null
+    if xs[0] > 1:
+        return 1
+    return xs
+define to_number(n, xs) as:
+    if n > 1:
+        xs is 7
+    if xs[0] > 1:
+        return 1
+    return xs
+define to_bool(n, xs) as:
+    if n > 1:
+        xs is true
+    if xs[0] > 1:
+        return 1
+    return xs
+for f in [to_list, to_dict, to_text, to_null, to_number, to_bool]:
+    print of [(shown of [f, 1, [1, 2]]), (shown of [f, 1, [3, 2]]), (shown of [f, 2, [1, 2]])]
+define filled(n, xs) as:
+    xs is []
+    append of [xs, 5]
+    return xs[0] > 1
+print of (filled of [1, [1, 2]])
+define by_case(n, xs is [n for q in range of 2]) as:
+    match n:
+        case 1:
+            print of xs[0]
+        case _:
+            xs is []
+    return xs
+print of [by_case of 1, by_case of 2, by_case of [1, [4, 5]]]
+
+# The loop's variable is the parameter: after the loop it is the matrix again.
+define looped(m) as:
+    try:
+        for m in [1, 2]:
+            print of m
+    catch e:
+        print of e
+    return matmul of [m, m]
+print of (looped of ([[1, 2], [3, 4]]))
+define looped_pattern(m) as:
+    try:
+        for m in [1, 2]:
+            print of m
+    catch e:
+        print of e
+    [m, n] is [matmul of [m, m], 4]
+    return [m, n]
+print of (looped_pattern of ([[1, 2], [3, 4]]))
+define looped_twice(m, k) as:
+    local out is 0
+    for m in k:
+        out is out + m
+    try:
+        for k in [m, 1]:
+            out is out + 1
+    catch e:
+        out is e
+    return [out, matmul of [m, m], k]
+print of (looped_twice of [[[1, 2], [3, 4]], [5, 6]])

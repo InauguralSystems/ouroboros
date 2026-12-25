@@ -1,0 +1,4 @@
+- `mod.max is min` gives an imported module a variable `max` that its functions call from then on. In compiled programs they went on calling the builtin.
+- An imported module may use a builtin's name for a variable that a function assigns, reads or asks about before the module does; such programs were refused. Until the module assigns it, the function's variable belongs to the call.
+- A function of an imported module can assign a name that the module binds with a pattern in a block (`if`, `for`, `try`, `match`, `loop while`).
+- A private function (`_name`) of an imported module shows its own name when it is printed or turned into text, and not the compiler's.

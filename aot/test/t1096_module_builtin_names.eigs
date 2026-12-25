@@ -1,0 +1,15 @@
+# An imported module may give a builtin's name to a variable of its own. Until
+# the module assigns it, a function's assignment makes a variable of the call,
+# and a loop's variable is gone after the loop. The builtin stays what it was.
+import _module_builtin_names
+print of _module_builtin_names.seen
+print of (keys of _module_builtin_names)
+define shown(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+for f in [_module_builtin_names.reads_first, _module_builtin_names.either, _module_builtin_names.own_either, _module_builtin_names.in_loop, _module_builtin_names.with_nested, _module_builtin_names.in_nested, _module_builtin_names.by_pattern, _module_builtin_names.sets_max, _module_builtin_names.early, _module_builtin_names.mixed]:
+    print of [(shown of [f, 0]), (shown of [f, 4]), (shown of [f, 0])]
+print of [_module_builtin_names.see_round of 0, _module_builtin_names.round]
+print of [round of 2.7, floor of 2.7, max of [3, 4]]

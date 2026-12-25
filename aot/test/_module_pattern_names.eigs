@@ -1,0 +1,49 @@
+# Imported by t1095: patterns in blocks at the module's top level.
+if 1 == 1:
+    [a, b] is [2, 5]
+define set_both(n) as:
+    a is n
+    b is n
+    return 0
+define both(n) as:
+    return [a, b, n]
+print of [set_both of 9, [a, b], both of 0]
+total is 0
+for i in [1, 2]:
+    [c, max] is [i, i + 5]
+    total is total + c + max
+    if i > 5:
+        [never, min] is [1, 2]
+    print of (both of i)
+    print of [c for c in [8, 9]]
+if total == 1:
+    [unset, other] is [4, 5]
+define set_c(n) as:
+    c is n
+    never is n
+    return [c, never]
+define see_c(n) as:
+    return [c, max]
+define set_min(n) as:
+    min is n
+    return min
+define ask_min(n) as:
+    return min of [n, 3]
+define maybe(n) as:
+    if n > 0:
+        never is n
+    return never
+define nested(n) as:
+    define inner(q) as:
+        c is q
+        return c
+    return [inner of n, c]
+define looped(n) as:
+    for c in [n]:
+        print of c
+    return c
+define own(n) as:
+    local r is c
+    local c is n
+    return [r, c]
+lam is (q) => [q, c, max]

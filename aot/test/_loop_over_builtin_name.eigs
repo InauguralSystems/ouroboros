@@ -1,0 +1,7 @@
+# Loaded by t1100.
+for sqrt in [2.5, 0.25]:
+    print of sqrt
+print of (sqrt of 16)
+define root(n) as:
+    return sqrt of n
+print of (root of 25)

@@ -1,0 +1,7 @@
+# The same for t1097, by a computed name.
+define calls_max(xs) as:
+    return max of xs
+define calls_abs(n) as:
+    return [abs of n]
+define calls_len(n) as:
+    return [len of n]

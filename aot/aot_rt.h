@@ -255,7 +255,7 @@ static void __attribute__((noinline, cold, noreturn)) aot_owned_error(const char
 })
 /* A parameter's default value. The callee made it, so the callee lets go of
  * it: when it returns, or when an error passes by (then the cleanup has
- * nothing left to do). Reading a parameter that has no value yet gives NULL. */
+ * nothing left to do). A function that ends without `return` gives NULL. */
 static inline Value *aot_default(AotForOwned *r, Value *v) {
     if (!v) v = make_null();
     aot_for_owned_begin(r, NULL, v);
@@ -288,9 +288,13 @@ static inline Env *aot_block_env(AotCallEnv *c) {
     return e;
 }
 static inline void aot_block_env_close(AotCallEnv *c) { aot_owned_close(&c->own); }
+/* Nothing but the call refers to it: no closure, on any thread, holds it
+ * (aot_env_hold), and using it again needs no lock. */
+static inline int aot_env_alone(Env *e) {
+    return __atomic_load_n(&e->env_refcount, __ATOMIC_ACQUIRE) == 1 && !e->mt_shared;
+}
 static void aot_call_env_end(Env *e) {
-    /* A closure may still hold it (aot_env_hold). */
-    if (e->captured || aot_spare_env_n == AOT_SPARE_ENVS || e->count > 32) { env_decref(e); return; }
+    if (!aot_env_alone(e) || aot_spare_env_n == AOT_SPARE_ENVS || e->count > 32) { env_decref(e); return; }
     env_clear(e);
     observer_slot_reset_bounded(e, 40);
     aot_spare_envs[aot_spare_env_n++] = e;
@@ -300,7 +304,7 @@ static void aot_drop_spare_envs(void) {
 }
 /* The next pass of a loop body with a scope of its own starts afresh. */
 static Env *aot_block_env_next(AotCallEnv *c) {
-    if (c->env->captured) {
+    if (!aot_env_alone(c->env)) {
         env_decref(c->env);
         c->env = aot_call_env();
     } else {
@@ -325,8 +329,15 @@ static inline Env *aot_env_within(Env *inner, Env *outer) {
     return inner;
 }
 static inline void aot_env_defines(Env *e) { aot_env_hold(e, "__aot_defined", e); }
+/* A closure's own environment only serves its forwarder, which finds all it
+ * needs there, so its parent can be the scope. */
 static inline Value *aot_closure_in(Env *e, Value *fn) {
-    aot_env_hold(fn->data.fn.closure, "__aot_around", e);
+    Env *own = fn->data.fn.closure, *before = own->parent;
+    if (before == e) return fn;
+    env_mark_captured(e);
+    env_incref(e);
+    own->parent = e;
+    env_decref(before);
     return fn;
 }
 /* A call has assigned a variable that isn't observed, because nothing can ask
@@ -1595,7 +1606,11 @@ static Value *aot_getb_sh(Env *l, Env *g, const char *name) {
  * the module binding — the VM's SET_NAME chain walk, which makes a variable
  * of the function when neither exists. Adopts val. */
 static Env *aot_home_sh(Env *l, Env *g, const char *name) {
-    return env_get(l, name) || !env_get(g, name) ? l : g;
+    if (env_get(l, name)) return l;
+    int idx = -1, depth = 0;
+    Env *at = env_resolve_chain(g, name, env_hash_name(name), &idx, &depth);
+    /* Only the program's own files replace a builtin (env_resolve_store). */
+    return !at || (at == g_builtin_env && g != g_global_env) ? l : g;
 }
 static void aot_set_sh(Env *l, Env *g, const char *name, Value *val) {
     env_set_local_owned(aot_home_sh(l, g, name), name, val);
@@ -2595,10 +2610,21 @@ static inline double aot_dot_range_v(Env *g, Value *A, double sa, double ea, Val
  * and every predicate answered from an empty window (VM 1 / AOT 0, both rc 0).
  * Takes ownership of val, like the set it replaces. */
 /* The runtime files the history of a name (`prev of x`, `what is x at L`) under
- * the thread's own copy of the name. Compiled code looks that up once for each
- * place and thread, so that it shares the entry with code that the interpreter
- * runs (#502). A name first seen in a sandbox run would go away with it. */
+ * the copy of the name that belongs to the thread that compiled the code. The
+ * program is compiled on the first thread, `eval` text on the one that runs it.
+ * So on the first thread they share the entry (#502), and on a worker each has
+ * one of its own. Compiled code looks its copy up once for each place and
+ * thread. A name first seen in a sandbox run would go away with it. */
+typedef struct AotHistoryName { const char *name, *key; } AotHistoryName;
+static const AotHistoryName *aot_history_names = NULL;     /* ends with a NULL name */
+static void aot_know_history_names(AotHistoryName *names) {
+    for (AotHistoryName *p = names; p->name; p++) p->key = env_intern_name(p->name);
+    aot_history_names = names;
+}
 static const char *aot_history_key(const char *name, const char **known) {
+    if (!*known && value_owner())
+        for (const AotHistoryName *p = aot_history_names; p && p->name; p++)
+            if (strcmp(p->name, name) == 0) return *known = p->key;
     if (!*known) {
         uint32_t scope = g_sandbox_intern_scope;
         g_sandbox_intern_scope = 0;
@@ -2610,16 +2636,18 @@ static const char *aot_history_key(const char *name, const char **known) {
 #define AOT_KEY(name) ({ static __thread const char *__known; aot_history_key(name, &__known); })
 
 /* `where/why/how is x at L`: put what the observer now knows about the binding
- * on the history entry its assignment has just made (OBSERVE_NAME_POST). */
-static void aot_record_slot(Env *e, int idx, const char *name) {
-    if (!g_trace_obs_hist) return;
+ * on the history entry its assignment has just made (OBSERVE_NAME_POST).
+ * `entry` is the name it is filed under. For an assignment that made none it is
+ * NULL: the last entry of that name belongs to another variable. */
+static void aot_record_slot(Env *e, int idx, const char *entry) {
+    if (!entry || !g_trace_obs_hist) return;
     env_dump_lock(e);
     const ObserverSlot *s = env_obs_slot(e, idx);
     const char *key = NULL;
-    if (s) trace_record_obs(aot_history_key(name, &key), observer_slot_snapshot(s));
+    if (s) trace_record_obs(aot_history_key(entry, &key), observer_slot_snapshot(s));
     env_dump_unlock(e);
 }
-static void aot_observe_val(Env *e, const char *name, Value *val) {
+static void aot_observe_val(Env *e, const char *name, Value *val, const char *entry) {
     /* Hold a ref across the store: env_set_local_owned consumes val, and for a
      * numeric Value slot_from_value collapses it -- reading it afterwards for
      * the observer update was use-after-free. The symptom was subtle, not a
@@ -2643,7 +2671,7 @@ static void aot_observe_val(Env *e, const char *name, Value *val) {
         observer_slot_update(oe, oidx, val);
         g_last_obs_slot_env = oe;
         g_last_obs_slot_idx = oidx;
-        aot_record_slot(oe, oidx, name);
+        aot_record_slot(oe, oidx, entry);
     }
     val_decref(val);
 }
@@ -2675,7 +2703,7 @@ static long long aot_assign_count_add(const char *name, int n) {
     if (threads) pthread_mutex_unlock(&aot_assign_count_lock);
     return total;
 }
-static void aot_observe_num(Env *e, const char *name, double val) {
+static void aot_observe_num(Env *e, const char *name, double val, const char *entry) {
     env_set_local_owned(e, name, make_float(val));
     int oidx = -1, odepth = 0;
     Env *oe = env_resolve_chain(e, name, env_hash_name(name), &oidx, &odepth);
@@ -2691,7 +2719,7 @@ static void aot_observe_num(Env *e, const char *name, double val) {
         /* `where/why/how is x at L`: stamp the slot's entropy/dH onto the most
          * recent trace history entry (created by aot_trace_assign just before
          * this call), exactly like OBSERVE_NAME_POST under g_trace_obs_hist. */
-        aot_record_slot(oe, oidx, name);
+        aot_record_slot(oe, oidx, entry);
     }
 }
 /* #871, mirrored from the VM's vm_pred_unobserved: a predicate asked inside an
@@ -4139,6 +4167,11 @@ static inline void aot_lv_index_add_slots(EigsSlot *dst, EigsSlot target,
 /* (#86) native argv -> the VM's args convention: builtin_args reads
  * g_argv[2..] (slot 0 = runtime, 1 = script). The native binary's user
  * args start at argv[1], so shift by one synthetic slot. */
+/* The program goes no further, whatever handlers there are. */
+static inline Value *aot_stop(const char *why) {
+    fprintf(stderr, "%s\n", why);
+    exit(1);
+}
 /* (round 189, #188) The build-time refusal of task_spawn is by NAME over the
  * compiled unit's AST. A module loaded at RUN time (computed path, so never
  * spliced) is interpreted by the linked VM, and its task_spawn enqueued a task

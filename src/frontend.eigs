@@ -684,7 +684,8 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["dot_assign", target, "field", expr, optional_base_op, rhs_line]
 #   ["index_assign", target, index, expr]          (5th elem: compound base op)
 #   ["destructure", [names], expr]
-#   ["func", name, [params], body, [defaults]]     (defaults: expr or null per param)
+#   ["func", name, [params], body, [defaults], [lines]]
+#                                  (defaults: expr or null per param, and its line)
 #   ["lambda", [params], body_expr]
 #   ["match", expr, [[pattern, body, line], ...]]
 #   ["break"]
@@ -722,6 +723,15 @@ define _p_op_line(p) as:
     if len of tok > 3:
         return 0
     return tok[2]
+
+# The line of the expression that starts here; in parentheses, of what they hold.
+define _p_expr_line(p) as:
+    local at is p[1]
+    loop while (at < (len of p[0])) and ((p[0][at])[0] == "lparen"):
+        at is at + 1
+    if at >= (len of p[0]):
+        return 0
+    return (p[0][at])[2]
 
 # The VM restores the line left by the evaluated RHS after a successful
 # operator. Capture the parser cursor after that RHS as the scoped-line end.
@@ -940,6 +950,7 @@ define _p_parse_statement(p) as:
             # param may not follow a defaulted one.
             params is []
             param_defaults is []
+            default_lines is []
             first_default is 0 - 1
             if (_p_peek_type of p) == "lparen":
                 _p_advance of p
@@ -953,12 +964,18 @@ define _p_parse_statement(p) as:
                     if (_p_peek_type of p) == "kw":
                         if (_p_peek_val of p) == "is":
                             _p_advance of p
-                            append of [param_defaults, _p_parse_expr of p]
+                            local dflt_line is _p_expr_line of p
+                            local dflt is _p_parse_expr of p
+                            if (dflt[0] == "binop") and ((len of dflt) > 4) and (dflt[4] > 0):
+                                dflt_line is dflt[4]
+                            append of [default_lines, dflt_line]
+                            append of [param_defaults, dflt]
                             has_default is 1
                             if first_default < 0:
                                 first_default is (len of params) - 1
                     if has_default == 0:
                         append of [param_defaults, null]
+                        append of [default_lines, null]
                         if first_default >= 0:
                             throw of f"parse error: required parameter '{params[(len of params) - 1]}' cannot follow a parameter with a default at line {_stmt_line}"
                     if (_p_peek_type of p) == "comma":
@@ -974,7 +991,7 @@ define _p_parse_statement(p) as:
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
             body is _p_parse_block of p
-            return ["_line", _stmt_line, ["func", name, params, body, param_defaults]]
+            return ["_line", _stmt_line, ["func", name, params, body, param_defaults, default_lines]]
 
         # if
         if (_p_peek_val of p) == "if":

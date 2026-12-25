@@ -1,0 +1,3 @@
+# The main file ends with a `load_file`; the loaded one has `eval` text and a
+# function that runs before the variable that it assigns exists.
+load_file of "_ends_with_load.eigs"

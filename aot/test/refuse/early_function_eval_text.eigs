@@ -1,0 +1,14 @@
+# EXPECT: AOT: eval code in 'f' names 'c', which belongs to that function
+# VM: 7
+# VM: 7
+# VM: 7
+# The first call comes before the module has a `c`, so `f`'s is a variable of
+# the call, and the text means that one.
+define f() as:
+    c is 0
+    eval of "c is 7"
+    return c
+print of (f of [])
+c is 5
+print of (f of [])
+print of c

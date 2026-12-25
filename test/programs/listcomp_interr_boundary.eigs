@@ -1,18 +1,13 @@
-# #99 round 3: scan_for_interrogated does NOT descend into AST_LISTCOMP
-# (its LISTCOMP case is an explicit no-op), so an interrogate operand that
-# ONLY appears inside a listcomp body does not name-bind the outer
-# variable — it stays a slot-local, and the name-keyed history query
-# answers null. That null IS the pinned oracle's behavior (verified:
-# `eigenscript` prints [null] here) — the oracle wins even when it looks
-# odd; if a future pin changes the scan, this parity program fires.
+# A question inside a comprehension is the function's own question, so the
+# variable's assignments are in the history (EigenScript#1075; before, the VM
+# answered null here, #99).
 define f() as:
     y is 1
     y is 2
     zs is [prev of y for v in [10]]
     return zs
 print of (f of null)
-# ...but an interrogate OUTSIDE the listcomp name-binds y for the whole
-# function, so the inside query then answers too (arming interplay).
+# The same with a second question outside the comprehension.
 define g() as:
     y is 1
     y is 2

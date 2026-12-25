@@ -1,0 +1,25 @@
+# `mod.max is min` gives the module a variable `max`, which its functions then
+# call instead of the builtin. The rest of the program keeps the builtin.
+import _module_member_builtin
+import _module_member_computed
+print of (_module_member_builtin.calls_max of ([3, 9]))
+_module_member_builtin.max is min
+print of [_module_member_builtin.calls_max of ([3, 9]), _module_member_builtin.max_through of ([3, 9])]
+print of ((_module_member_builtin.max_value of 0) == min)
+print of (max of [3, 9])
+_module_member_builtin["abs"] is str
+print of [_module_member_builtin.calls_abs of 5, abs of (0 - 5)]
+_module_member_builtin.y is 5
+print of [_module_member_builtin.sees_unbound of 1, _module_member_builtin.sets_unbound of 2, _module_member_builtin.y]
+
+k is "max"
+_module_member_computed[k] is min
+print of (_module_member_computed.calls_max of ([3, 9]))
+m is _module_member_computed
+m.abs is str
+print of (_module_member_computed.calls_abs of 5)
+define poke(d, name, v) as:
+    d[name] is v
+    return 0
+poke of [_module_member_computed, "len", type]
+print of (_module_member_computed.calls_len of ([1]))

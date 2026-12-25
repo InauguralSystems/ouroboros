@@ -3214,9 +3214,14 @@ the calls apart.
   recurse and run on threads.
 - *A bare predicate asks about the last observed variable, whoever assigned it*
   (#455). `find_last_askers` finds the functions from which one can be asked;
-  those observe. An assignment in any other function can't be asked about later,
-  because its variable is gone when the call returns. The VM then answers false,
-  so all it has to do is forget the last one (`aot_last_gone`).
+  those observe. A predicate can't ask about an assignment in any other function
+  later, because its variable is gone when the call returns. The VM then answers
+  false, so all it has to do is forget the last one (`aot_last_gone`).
+- *Questions about the past do reach it.* The history keeps the observer's
+  numbers with the entry of the assignment. If the program asks for `where`,
+  `why` or `how is d` at a line or an occurrence, every function that assigns a
+  `d` observes it (`past_asked`), and the numbers go to the entry that this
+  assignment made, not to the newest of the name (`aot_record_slot`).
 - *A loop stops after 100 quiet passes only if its condition asks a bare
   predicate* (`eigen_asks_last`, also in the self-hosted compiler), not for
   `converged of x` (#486). The count belongs to the call (`_quiet`). An ordinary
@@ -3231,10 +3236,13 @@ the calls apart.
   (`emit_observed_loop`).
 - *A function keeps the scope it was made in.* After a call or a pass that made
   a closure, a bare predicate can still ask about a variable there, because the
-  environment lives on (`aot_env_hold`, `held_env`).
+  environment lives on (`aot_closure_in`, `aot_env_hold`, `held_env`). A closure
+  in a parameter's default holds it too, although it is made before the call has
+  an environment.
 - *A variable that only a module-level `unobserved:` block of the main file
-  uses*, and the block makes no call, is a slot in the VM. It has no history, and
-  no other file sees it (`hide_quiet_variables`).
+  uses*, and the block makes no call, is a slot in the VM. It has no history, no
+  other file sees it, and it is null once, when the program starts: a loop around
+  the block finds the value of the pass before (`hide_quiet_variables`).
 
 **Refused, each with a program in `aot/test/refuse/`:** a nested function that
 reads the names of a loop which runs in the scope around it, also in `eval` text
@@ -3244,20 +3252,28 @@ that asks about the past of a variable it captures (`lambda_asks_history`), and
 observing the variable of a comprehension (`listcomp_observes_binder`).
 `task_spawn` stays refused (F-OURO-41, Arm A).
 
-**Still different (#487):** the VM frees such a scope when its collector next
-runs, which depends on everything else the program made. Compiled code runs the
-same collector, but not at the same moment.
+**Still different.** The VM frees such a scope when its collector next runs,
+which depends on everything else the program made. Compiled code runs the same
+collector, but not at the same moment (#487). Two answers of the VM depend on how
+it reuses memory, and compiled code gives the one that doesn't: the first call
+that makes and runs a lambda leaves its variables behind, later ones don't
+(EigenScript#3320); and a module-level loop over a name that was bound before
+keeps the observations from pass to pass, if the question isn't in its body
+(EigenScript#3321).
 
 **Cost,** in instructions of a small program that does little else: calls of a
 function that observes one local take 20% more, for the environment. A program
 that only has a question word somewhere takes 30% fewer, because its variables
-stay in C.
+stay in C. With a bare predicate anywhere, a function that makes closures
+observes its variables, and each closure holds the environment of its call. Such
+a call takes about as long as on the VM: 200,000 of them 0.3 to 0.4 s, against
+0.06 s when nothing asks.
 
-**Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046` and `t1056`;
-`t1054` and `leak/l21_loop_names_error` for memory;
-`test/programs/loop_counting`. The compiler before this fix gives wrong
-answers in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the
-others up to there.
+**Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056` and
+`t1089`–`t1091`; `t1054` and `leak/l21_loop_names_error` for memory;
+`test/programs/loop_counting`. The compiler before this fix gives wrong answers
+in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the others up to
+there.
 
 ## F-OURO-49 — one variable per name for all files, and `local` over a name that exists outside — FIXED + CONSTRAINT (#453, #446)
 
@@ -3355,11 +3371,19 @@ order was fine.
 - *In an imported module* a name that only functions assign belongs to the
   function that assigns it; the others look outside the module. One name is one
   variable per function there too: a loop, a handler and an assignment used to
-  give it different ones when another function assigned it as well.
+  give it different ones when another function assigned it as well. A name that
+  the module binds only in a pattern inside a block may never get a value, so
+  functions look it up when they run (`G_MAYBE_BOUND`, `t1095`). Until the module
+  has assigned a variable with a builtin's name, an assignment in a function
+  makes one of the call (`aot_home_sh`, `t1096`): the VM never lets a module
+  replace a builtin. And `mod.max is min` from outside gives the module a `max`
+  that its functions call from then on (`module_census_binders`, `t1097`).
 - *A parameter's default runs before the body*, so a name in it means the one
   outside, whatever the body does with that name. Like the body, it can run
   before the module has assigned that one (`t1074`: 0.0, or a crash for the
-  element of a buffer).
+  element of a buffer). Defaults run one after the other: a parameter that has
+  no value yet reads as null, also in its own default, and each value is filed
+  under the line where its default stands (`t1087`).
 - *A builtin's name means the builtin* until the program's own variable is there,
   so a module variable of that name that can be read earlier stays in the
   environment (`read_by_early_function`), where the builtin is found. In a
@@ -3369,7 +3393,13 @@ order was fine.
 - *A `for` holds what it walks*, so the loop's body can give the variable a new
   value, and `return` out of the loop releases it. Its variable is its own when
   the function uses the name for a buffer, a matrix or a dictionary as well
-  (`t1075`).
+  (`t1075`), or when the name is a builtin's and the loop walks numbers
+  (`t1100`). Two loops over one name share it if neither has a scope of its own,
+  which shows when an error leaves the inner one (`t1086`).
+- *A loop that runs as a kernel looks at its operands first*
+  (`kernel_can_read`): the compact forms of a loop over buffers skipped the
+  checks, so one that read a buffer or number before it had a value took 0, or
+  stopped the program. Now it takes the ordinary path then, which raises (`t1084`).
 
 **Refused, each with a program in `aot/test/refuse/`:** a function that can run
 before the module's assignment and assigns the name, when it asks about the name
@@ -3383,11 +3413,13 @@ variables when the program asks about the past of a later one, which the VM keep
 by name (`too_many_variables_asked`).
 
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
-`t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1075`;
-`leak/l20_for_left_early` and `leak/l22_unset_and_looked_up`;
+`t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
+`t1084`–`t1088` and `t1093`–`t1100`; `leak/l20_for_left_early`,
+`leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
-are in `t1048`–`t1053`. The compiler before this fix crashes in `t1016`, hands
-gcc code that doesn't compile in `t1017`, and refuses or gets wrong the others.
+are in `t1048`–`t1053`. Up to `t1078`, the compiler before this fix crashes in
+`t1016` and `t1074`, hands gcc code that doesn't compile in `t1017` and `t1063`,
+passes `t1077`, and refuses or gets wrong the others.
 
 ## F-OURO-51 — code that the interpreter runs didn't share the compiled code's variables and history — FIXED + CONSTRAINT (#502, #471, #458, #437, #270)
 
@@ -3413,7 +3445,10 @@ print of (prev of x)               VM 2   AOT 1
 - *One history.* Compiled stores go into the runtime's own history
   (`AOT_RECORD`), under the same key, and only for names that something asks
   about, from the moment it does. So values are no longer kept for a name that is
-  only counted (`when is x`).
+  only counted (`when is x`). The runtime's key is the copy of the name that
+  belongs to the thread which compiled the code: the program's on the first
+  thread, and for text the thread that runs it. So on a worker compiled code and
+  text each have a history of their own, there as here (`aot_know_history_names`).
 - *A file's questions count from when it is loaded* (`questions_by_file`): the VM
   compiles them then, and doesn't know what was assigned before. That is an open
   question for the language (EigenScript#3318), and `t1061` shows it if a pin
@@ -3429,18 +3464,23 @@ print of (prev of x)               VM 2   AOT 1
 - *A loaded file that assigns the program's variables* assigns the ones that
   compiled code uses.
 
-**Refused, each with a program in `aot/test/refuse/`:** a file loaded in a
-function or block that gives one of the program's functions a new value, if the
-program uses that function afterwards (`load_replaces_function`); text that names
-a compiled function (#270); `eval` in a comprehension (`listcomp_eval`).
+**Refused, each with a program in `aot/test/refuse/`:** text that names a
+compiled function (#270) or a variable that belongs to a function, also one that
+only exists in a call that comes before the module's assignment
+(`early_function_eval_text`); `eval` in a comprehension (`listcomp_eval`). A file
+loaded in a function or block that gives one of the program's functions a new
+value, if the program uses that function afterwards, stops the program when it
+comes to the load (`rtrefuse/load_replaces_function`); one that never runs does
+no harm (`t1101`).
 
 **Still different.** Text put together at run time can't see the function's own
 variables (#484). A variable that the text makes in a function is still there
 after the call (#507).
 
-**Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065` and
-`t1066`. The compiler before this fix gives wrong answers in `t1024`, `t1025`,
-`t1031` and `t1061`, stops with an error in `t1029` and refuses the others.
+**Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`, `t1066`
+and `t1101`. The compiler before this fix gives wrong answers in `t1024`,
+`t1025`, `t1031`, `t1033`, `t1061` and `t1066`, stops with an error in `t1029`,
+passes `t1101` and refuses the others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 
@@ -3450,3 +3490,70 @@ last: the `match`, or whatever the subject had called. `src/frontend.eigs` now
 keeps the line in the case (`[pattern, body, line]`).
 
 **Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`.
+
+## F-OURO-53 — loops, history and observer questions in the self-hosted compiler — FIXED
+
+**BUG, silent-wrong**, in `src/codegen.eigs`. `break` and `continue` left a `for`
+or a `try` without the instructions that end them:
+
+```
+for i in [1, 2, 3]:
+    if i == 2:
+        break
+later is 7
+define look() as:
+    return later
+print of (look of [])              VM 7   self-hosted "undefined variable 'later'"
+```
+
+The loop's environment stayed, so what the program assigned after it went there,
+and a handler that a `break` jumped out of caught later errors. Other cases in
+which a loop differed from the VM's: random programs with loops in loops found
+them, and most are older than the change that added the first tests here.
+
+**What it does now**, the same as `compiler.c`:
+
+- *Where the variable is* (`passes`). A `for` in a function has no environment if
+  its variable has a slot, or is known nowhere else, and no closure in its body
+  mentions a name from outside. Otherwise it has one environment for all passes,
+  or one per pass if its body makes a closure. The variable then goes there, also
+  when a parameter has that name, and so does what the body assigns to it
+  (`loop_names`). Before, every loop in a function had an environment, and a name
+  with a slot kept its value there.
+- *Which names have no slot*: the three sets that `compiler.c` collects before it
+  compiles a function (`captured`, `asked`, `binders`). There was one mixed set,
+  without the variables of loops. A variable whose assignment a loop had skipped
+  read as null; it is undefined.
+- *Leaving a pass* ends the handlers and environments in between
+  (`cg_leave_pass`).
+- *Each `loop while` counts* on the operand stack (`cg_loop_count`). There was one
+  count for all, and `__loop_iterations__` was wrong after an inner loop, or
+  undefined after one in a `for`.
+- *Every pass starts on the loop's line*, so the variable is filed there, and an
+  error in the condition names it. A parameter's default is filed under its own.
+- *A store into a slot is history only if its own function asks* about the name
+  (`cg_set_slot`), and giving a variable its old value back after a loop never
+  is. A program that only calls `state_at` has a history too. A question inside a
+  comprehension is the function's own (EigenScript#1075).
+- *A question about a variable without a record* (`report of n` or `how is n` for a
+  parameter that nothing has assigned yet) has a fixed answer in the VM, but the
+  runtime gives it only to code that its own compiler made, and raises here. So
+  the function used to observe the argument when it started (#421), and after
+  `n is n + 1` there was one record too many: "moving" where the VM says
+  "equilibrium". Asked with `how`, `why` or `where`, or about a loop's variable,
+  the program stopped. Now the code catches the runtime's error and answers
+  itself (`cg_or_answer`).
+- *`observe of x`* asks about the variable, like the other questions. It was a call
+  of the builtin with the value, which always answers the same.
+
+**Refused:** a question about `__loop_iterations__` other than its value. The VM
+counts its assignments, which this compiler makes at other places.
+
+**Not the same yet:** the line of an error in an expression over several lines is
+the statement's (the VM has the operator's), and the file of an error is
+`<native>`.
+
+**Fixtures.** `test/programs/leaving_loops`, `nested_loop_counts`,
+`loop_variables`, `loop_rules_upstream` (the four programs of #497),
+`slot_or_name`, `default_lines`, `parameter_questions` and
+`observer_questions`.

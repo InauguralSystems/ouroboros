@@ -1,0 +1,18 @@
+# Imported by t1098: names that start with `_` belong to the module alone.
+_x is 1
+define _hidden(k) as:
+    return [1, k]
+define hidden(n) as:
+    return _hidden
+define hidden_text(n) as:
+    return str of _hidden
+define reads_then_declares(n) as:
+    define g(k) as:
+        local r is _x
+        local _x is k
+        return [r, _x]
+    return [g of n, _x]
+define reads_then_sets(n) as:
+    local seen is _x
+    _x is n
+    return [seen, _x]

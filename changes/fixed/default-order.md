@@ -1,0 +1,2 @@
+- A parameter default that indexes, slices or takes the length of a parameter without a value yet raises the VM's error. The compiled program crashed.
+- What a default gives its parameter is filed under the line where the default stands, and an error in it names that line, in compiled programs and in programs run by the self-hosting compiler. When a function's header has several lines, `what is x at 3` could answer for the wrong one.

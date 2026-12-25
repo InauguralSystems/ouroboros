@@ -181,6 +181,11 @@ define fn_defaults(fn) as:
     if (len of fn) >= 5:
         return fn[4]
     return null
+# The line where each default starts. The VM files the parameter's value there.
+define default_lines(fn) as:
+    if (len of fn) >= 6:
+        return fn[5]
+    return null
 # Like EigsChunk.first_default, this counts the required prefix.
 define fn_required(name) as:
     local fi is g_funcs[name]
@@ -303,6 +308,47 @@ define obs_name(n) as:
         return 1
     if g_obs_names[n] == 1:
         return 1
+    return past_asked of n
+
+# The names in the source that the program asks where, why or how about in the
+# past (`where is x at L`); "*" for all of them. The answer is on the entry that
+# an assignment made in the history, so the observer has to see each assignment
+# that makes one, also in a function that asks nothing itself.
+G_PAST_ASKED is {}
+g_past_is_asked is 0
+define note_past_asked(node) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if (node[0] == "interrogate") and (node[1] >= 3) and (node[1] <= 5):
+        local nth is null
+        if (len of node) >= 5:
+            nth is node[4]
+        if (node[3] != null) or (nth != null):
+            local subject is unwrap of node[2]
+            g_past_is_asked is 1
+            if subject[0] == "ident":
+                G_PAST_ASKED[history_key of subject[1]] is 1
+            else:
+                G_PAST_ASKED["*"] is 1
+    for part in nst_parts of node:
+        note_past_asked of part
+    return 0
+define past_asked(name) as:
+    if (g_past_is_asked == 1) and ((G_PAST_ASKED["*"] == 1) or (G_PAST_ASKED[history_key of name] == 1)):
+        return 1
+    return 0
+# Does a function with this body have such a variable of its own?
+define own_past_asked(body) as:
+    if g_past_is_asked == 0:
+        return 0
+    local bound is {}
+    nst_names_bound of [body, bound]
+    for name in keys of (collect_assigns of [body, {}]):
+        if g_module_names[name] != 1:
+            bound[name] is 1
+    for name in keys of bound:
+        if (past_asked of name) == 1:
+            return 1
     return 0
 
 # The MODULE regime's twin. aot-differential invariant 14b: an effect lands in
@@ -3165,6 +3211,8 @@ define emit_val(node, nm, bt) as:
         return ordered_operands of [(emit_val of [node[2], nm, bt]), "Value*", (emit_val of [node[3], nm, bt]), "Value*", 1, node[3], vpre + vop]
     if t == "call":
         local callee is unwrap of node[1]
+        if (len of node) == 4:          # see G_REDEFINED
+            return "aot_stop(\"" + (c_escape of node[3]) + "\")"
         if (callee[0] == "ident") and (g_cur_for_slot[callee[1]] != null) and ((observer_question of node) != 1):
             # The active lexical binder can hold a closure and shadows any
             # module callable with the same name. Resolve it before the argument.
@@ -3808,13 +3856,8 @@ define emit_observed_loop(node, ind, nm, bt, minits, gf) as:
     local items is "_it_" + (cn of name)
     local count is "_n_" + (cn of name)
     local pass is "_k_" + (cn of name)
-    local source is unwrap of node[2]
-    local walked is " __attribute__((cleanup(aot_value_close))) = "
-    if (source[0] == "ident") and (bt[source[1]] == 1):
-        walked is " = " + (read_cvar of source[1])
-    else:
-        walked is walked + (emit_val of [node[2], nm, bt])
-    local out is ind + "{ Value* " + items + walked + "; long " + count + " = aot_iter_len(" + items + ");\n"
+    local walked is emit_val of [node[2], nm, bt]
+    local out is ind + "{ Value* " + items + " __attribute__((cleanup(aot_value_close))) = " + walked + "; long " + count + " = aot_iter_len(" + items + ");\n"
     local outside is forget_name of [name, nm, bt]
     local scoped is has_own_scope of node
     if (G_CUR_FN[0]) == "<module>":
@@ -3854,14 +3897,14 @@ define open_block_env(home) as:
     g_cur_for_owned is 1
     return "AotCallEnv " + home + "$o __attribute__((cleanup(aot_block_env_close))); Env* " + home + " = aot_block_env(&" + home + "$o);"
 
+# The environment of the call, as a C expression, from where it is declared.
+G_CALL_ENV is [""]
 # The environment that a closure made here holds because its scope can be asked
 # about later (aot_env_hold), as a C expression, or "".
 define held_env() as:
     if g_last_asked == 0:
         return ""
-    local env is ""
-    if ((G_CUR_FN[0]) != "<module>") and (g_envactive == 1) and (g_lowerloc == 0):
-        env is "__eigs_l"
+    local env is G_CALL_ENV[0]
     for inner in G_BLOCK_ENVS[0]:
         if env == "":
             env is inner
@@ -4199,8 +4242,11 @@ define emit_slot_store(name, expr, ind, nm, bt) as:
     return ind + "aot_lv_set(&" + (lv of name) + ", " + (emit_val of [expr, nm, bt]) + ");\n"
 
 # The history files a variable under its name in the source.
+G_HISTORY_KEYS is {}       # those that the generated code uses (see __history_names)
 define history_key(name) as:
-    return c_escape of (source_spelling of (module_fn_name of name))
+    local key is c_escape of (source_spelling of (module_fn_name of name))
+    G_HISTORY_KEYS[key] is 1
+    return key
 
 # The history of a name holds the assignments of every variable called that,
 # but the count that `when is` reads belongs to the module's. Values are kept
@@ -4245,13 +4291,22 @@ define reads_past(key) as:
         return 1
     return 0
 
+# Show the observer the value `x` that `name` gets at `at` (an environment and a
+# key). `kind`: "val" for a boxed value, "num" for a C number. If the assignment
+# has made an entry in the history, that gets what the observer now knows.
+define observe_as(kind, at, x, name) as:
+    local entry is "NULL"
+    if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
+        entry is "\"" + (history_key of name) + "\""
+    return "aot_observe_" + kind + "(" + at + ", " + x + ", " + entry + ");"
+
 # `name is value` where the observer keeps `name` in `env`. The entry in the
 # history comes first: observing adds the entropy to it.
 define observed_store(name, env, value, ind) as:
     local note is ""
     if (traced_name of name) == 1:
         note is (assignment_restamp of null) + (trace_open of [name, "_val"]) + "_ov); "
-    return ind + "{ Value* _ov = " + value + "; " + note + "aot_observe_val(" + env + ", \"" + (c_escape of name) + "\", _ov); }\n"
+    return ind + "{ Value* _ov = " + value + "; " + note + (observe_as of ["val", env + ", \"" + (c_escape of name) + "\"", "_ov", name]) + " }\n"
 
 # `name is value` in a function that finds the variable when it runs: its own
 # if there is one, else the module's. Where the value goes also decides whose
@@ -4275,7 +4330,10 @@ define store_where_bound(node, ind, nm, bt) as:
         note is (assignment_restamp of null) + "aot_trace_home(_at != __eigs_l, " + (str of past) + ", \"" + name + "\", \"" + (history_key of name) + "\", _ov); "
     local store is "env_set_local_owned(_at, " + key + ", _ov);"
     if watched:
-        store is "aot_observe_val(_at, " + key + ", _ov);"
+        local entry is "NULL"
+        if past == 1:
+            entry is "\"" + (history_key of name) + "\""
+        store is "aot_observe_val(_at, " + key + ", _ov, " + entry + ");"
     return ind + "{ Value* _ov = " + (emit_val of [node[2], nm, bt]) + "; Env* _at = aot_home_sh(__eigs_l, " + place + ", " + key + "); " + note + store + " }\n"
 
 # Record the value that the store just emitted gave `name`, a variable of the
@@ -4334,17 +4392,20 @@ define emit_stmt(node, ind, nm, bt, minits, gf) as:
 
 # The code of a loaded file or an imported module runs in a frame of its own:
 # it goes on with the count of quiet passes, which then comes back.
-G_QUIET_KEPT is [0]        # how many of them are open
+G_QUIET_KEPT is []         # the numbers of the open ones, the innermost last
+G_QUIET_LAST is [0]
 define quiet_kept(ind) as:
     if g_cur_quiet != 1:
         return ""
-    G_QUIET_KEPT[0] is G_QUIET_KEPT[0] + 1
-    return ind + "int _quiet_" + (str of G_QUIET_KEPT[0]) + " = _quiet;\n"
-define quiet_back(unused) as:
+    G_QUIET_LAST[0] is G_QUIET_LAST[0] + 1
+    append of [G_QUIET_KEPT, G_QUIET_LAST[0]]
+    return ind + "int _quiet_" + (str of G_QUIET_LAST[0]) + " = _quiet;\n"
+define quiet_back() as:
     if g_cur_quiet != 1:
         return ""
-    G_QUIET_KEPT[0] is G_QUIET_KEPT[0] - 1
-    return " _quiet = _quiet_" + (str of (G_QUIET_KEPT[0] + 1)) + ";"
+    local kept is G_QUIET_KEPT[(len of G_QUIET_KEPT) - 1]
+    list_remove_at of [G_QUIET_KEPT, (len of G_QUIET_KEPT) - 1]
+    return " _quiet = _quiet_" + (str of kept) + ";"
 
 define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
     local t is node[0]
@@ -4369,21 +4430,22 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         return ind + "aot_set_location(\"" + (c_escape of lf) + "\", " + (str of node[1]) + "); __aot_ln = " + (str of node[1]) + ";\n" + line_body
     if t == "_default":
         # A parameter the call left out: ["_default", slot, name, class, default].
-        # On the VM this is an ordinary assignment on the definition's line.
+        # On the VM this is an ordinary assignment on the line where the default
+        # starts.
         local slot is str of node[1]
         local name is node[2]
         local note is ""
         if node[3] == "num":
             if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
-                note is " aot_trace_own(\"" + (history_key of name) + "\", " + (cn of name) + ");"
+                note is " " + (assignment_restamp of null) + "aot_trace_own(\"" + (history_key of name) + "\", " + (cn of name) + ");"
             return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = " + (emit_num of [node[4], nm, bt, 0]) + ";" + note + " }\n"
         if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
-            note is " aot_trace_own_val(\"" + (history_key of name) + "\", " + (cn of name) + ");"
+            note is " " + (assignment_restamp of null) + "aot_trace_own_val(\"" + (history_key of name) + "\", " + (cn of name) + ");"
         return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = aot_default(&__default_" + slot + ", " + (emit_val of [node[4], nm, bt]) + ");" + note + " }\n"
     if t == "_aot_file_begin":
         return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + "aot_set_location(\"" + (c_escape of node[1]) + "\", " + (str of node[2]) + "); __aot_ln = " + (str of node[2]) + "; aot_frame_enter(\"<module>\");\n"
     if t == "_aot_file_end":
-        return ind + "aot_frame_leave(NULL);" + (quiet_back of null) + "\n"
+        return ind + "aot_frame_leave(NULL);" + (quiet_back of []) + "\n"
     if t == "_module_begin":
         local mc is "__modcache_" + (cn of node[1])
         local me is "__modenv_" + (cn of node[1])
@@ -4400,7 +4462,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
     if t == "_module_end":
         local me is "__modenv_" + (cn of node[1])
         G_LOOP_HOMES[0] is ["__eigs_g"]
-        return ind + "aot_set(__eigs_g, \"__moddict_" + node[1] + "\", aot_module_publish(&" + me + ", __modkey_" + (cn of node[1]) + ")); aot_set(__eigs_g, \"__modhold_" + node[1] + "\", make_null()); }" + (quiet_back of null) + " }\n"
+        return ind + "aot_set(__eigs_g, \"__moddict_" + node[1] + "\", aot_module_publish(&" + me + ", __modkey_" + (cn of node[1]) + ")); aot_set(__eigs_g, \"__modhold_" + node[1] + "\", make_null()); }" + (quiet_back of []) + " }\n"
     if t == "assign":
         local name is node[1]
         if g_cur_for_slot[name] != null:
@@ -4434,7 +4496,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (traced_name of name) == 1:
                     ms is ms + (assignment_restamp of null) + (trace_open of [name, ""]) + "__mv); "
                 if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
-                    ms is ms + "aot_observe_num(" + me + ", \"" + mk + "\", __mv);"
+                    ms is ms + (observe_as of ["num", me + ", \"" + mk + "\"", "__mv", name])
                 else:
                     ms is ms + "aot_set_num_ic(" + me + ", \"" + mk + "\", " + mc[1] + ", __mv);"
             else:
@@ -4442,7 +4504,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (traced_name of name) == 1:
                     ms is ms + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "__mv); "
                 if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
-                    ms is ms + "aot_observe_val(" + me + ", \"" + mk + "\", __mv);"
+                    ms is ms + (observe_as of ["val", me + ", \"" + mk + "\"", "__mv", name])
                 else:
                     ms is ms + "aot_set_ic(" + me + ", \"" + mk + "\", " + mc[1] + ", __mv);"
             return ind + "{ " + mc[0] + ms + " }\n"
@@ -4451,10 +4513,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # Subsequent rebinds replace an owned pointer. An observed parameter
             # also has a per-call Env slot for named and bare predicates.
             local pv is cn of name
-            local observe_write is ""
+            local after is record_store of [name, ind, nm]
             if (obs_name of name) == 1:
-                observe_write is " val_incref(" + pv + "); aot_observe_val(__eigs_l, \"" + name + "\", " + pv + ");"
-            return ind + "{ Value* _old = " + pv + "; " + pv + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + pv + "$own) val_decref(_old); " + pv + "$own = 1;" + observe_write + " }\n" + (record_store of [name, ind, nm])
+                after is after + ind + "val_incref(" + pv + "); " + (observe_as of ["val", "__eigs_l, \"" + name + "\"", pv, name]) + "\n"
+            return ind + "{ Value* _old = " + pv + "; " + pv + " = " + (emit_val of [node[2], nm, bt]) + "; if (" + pv + "$own) val_decref(_old); " + pv + "$own = 1; }\n" + after
         if g_boxshadow[name] == 1:
             # boxed module-shadow (#86, F-OURO-35): the `local` decl binds
             # the per-call frame env; a plain write goes wherever the VM's
@@ -4487,7 +4549,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (traced_name of name) == 1:
                     seen is seen + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "_tv); "
                 if observed:
-                    seen is seen + "aot_observe_val(" + (env_at of name) + ", _tv); }\n"
+                    seen is seen + (observe_as of ["val", env_at of name, "_tv", name]) + " }\n"
                 else:
                     seen is seen + "val_decref(_tv); }\n"
             if (G_CUR_FN[0]) == "<module>":
@@ -4511,7 +4573,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             if (traced_name of name) == 1:
                 bobs is ind + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "" + (cn of name) + ");\n"
             if ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
-                bobs is bobs + ind + "val_incref(" + (cn of name) + "); aot_observe_val(" + (env_at of name) + ", " + (cn of name) + ");\n"
+                bobs is bobs + ind + "val_incref(" + (cn of name) + "); " + (observe_as of ["val", env_at of name, cn of name, name]) + "\n"
             if (is_buf_create of node[2]) == 1:
                 # `buffer of [r, c]` -> a shaped 2-D buffer; pass the list Value.
                 local barg is unwrap of cc[2]
@@ -4523,9 +4585,12 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # string riding the buf class) must NOT — g_funcs[builtin] is
             # null and null ptypes silently emitted every arg numeric
             # (found compiling EigenMiniSat's _is_int_token, #86). Builtin
-            # and non-ident callees take the boxed emit_val path instead.
-            local rcallee is unwrap of cc[1]
-            if (rcallee[0] == "ident") and (g_funcs[rcallee[1]] != null):
+            # and non-ident callees take the boxed emit_val path instead, and
+            # so does what isn't a call.
+            local rcallee is null
+            if cc[0] == "call":
+                rcallee is unwrap of cc[1]
+            if (rcallee != null) and (rcallee[0] == "ident") and (g_funcs[rcallee[1]] != null):
                 return ind + (bt_rebind of [name, (emit_call_num of [node[2], nm, bt])]) + bobs
             return ind + (bt_rebind of [name, (emit_val of [node[2], nm, bt])]) + bobs
         if g_native_int[name] == 1:
@@ -4551,8 +4616,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # so aot_observe_num's trace_record_obs stamps THIS entry's
                 # entropy/dH for `where/why/how is x at L`.
                 if (traced_name of name) == 1:
-                    return ind + "{ double __tv = " + orhs + "; " + (assignment_restamp of null) + (trace_open of [name, ""]) + "__tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
-                oa is oa + ind + "aot_observe_num(" + (env_at of name) + ", " + orhs + ");\n"
+                    return ind + "{ double __tv = " + orhs + "; " + (assignment_restamp of null) + (trace_open of [name, ""]) + "__tv); " + (observe_as of ["num", env_at of name, "__tv", name]) + " }\n"
+                oa is oa + ind + (observe_as of ["num", env_at of name, orhs, name]) + "\n"
                 return oa
             local raw is 0
             if gf[name] == 1:
@@ -4585,8 +4650,8 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # window was short one entry.
                 local o3 is ""
                 if (traced_name of name) == 1:
-                    return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_open of [name, ""]) + "__tv); aot_observe_num(" + (env_at of name) + ", __tv); }\n"
-                o3 is o3 + ind + "aot_observe_num(" + (env_at of name) + ", " + (emit_num of [node[2], nm, bt, 0]) + ");\n"
+                    return ind + "{ double __tv = " + (emit_num of [node[2], nm, bt, 0]) + "; " + (assignment_restamp of null) + (trace_open of [name, ""]) + "__tv); " + (observe_as of ["num", env_at of name, "__tv", name]) + " }\n"
+                o3 is o3 + ind + (observe_as of ["num", env_at of name, emit_num of [node[2], nm, bt, 0], name]) + "\n"
                 return o3
             if (traced_name of name) == 1:
                 # traced but UNOBSERVED: the numeric store to a demoted name
@@ -4611,9 +4676,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             # walk entropy exactly as the VM does.
             local ova is ""
             if (traced_name of name) == 1:
-                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "__ov); aot_observe_val(" + (env_at of name) + ", __ov); }\n"
+                ova is ova + ind + "{ Value* __ov = " + (emit_val of [node[2], nm, bt]) + "; " + (assignment_restamp of null) + (trace_open of [name, "_val"]) + "__ov); " + (observe_as of ["val", env_at of name, "__ov", name]) + " }\n"
                 return ova
-            return ind + "aot_observe_val(" + (env_at of name) + ", " + (emit_val of [node[2], nm, bt]) + ");\n"
+            return ind + (observe_as of ["val", env_at of name, emit_val of [node[2], nm, bt], name]) + "\n"
         local wc is ic_cache of 0
         if (traced_name of name) == 1:
             # traced but UNOBSERVED boxed store. Round 36's fixture filled the
@@ -10118,7 +10183,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     collect_interrogated of [body, g_interrogated_names]
     g_obs_traced is has_obs_interrogate of body
     g_observed is 0
-    if ((uses_observer of body) == 1) or (g_last_askers[name] == 1):
+    if ((uses_observer of body) == 1) or (g_last_askers[name] == 1) or ((own_past_asked of body) == 1):
         g_observed is 1
     if g_obs_traced == 1:
         g_observed is 1
@@ -10632,7 +10697,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # The tensor frame owns one reference to each borrowed tensor parameter.
     local tkeys is keys of g_tensor
     local hasT is 0
-    if (len of tkeys) > 0:
+    if ((len of tkeys) > 0) or (list_contains of [ptypes, "tensor"]):
         hasT is 1
     local own_buffers is []
     local decls is ""
@@ -10700,16 +10765,31 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_cond_env is {}
     g_cur_bound_bit is {}
     g_cur_localmarked is {}
-    for k in range of (len of params):
-        if has_defaults:
+    # A closure that a default makes holds the call's environment too (held_env),
+    # but that isn't declared yet. An empty one stands in for it.
+    local stand_in is 0
+    if has_defaults and (g_last_asked == 1):
+        for given in pdefs:
+            if (given != null) and ((makes_closures of given) == 1):
+                stand_in is 1
+    if stand_in == 1:
+        decls is decls + "    " + (open_block_env of "__before") + "\n"
+        G_BLOCK_ENVS[0] is ["__before"]
+    if has_defaults:
+        # A parameter without a value yet reads as null, in its own default too.
+        for k in range of (len of params):
+            if (pdefs[k] != null) and ((ptypes[k]) != "num") and ((mentions_ident of [pdefs[0:k + 1], params[k]]) == 1):
+                decls is decls + "    if (__argc <= " + (str of k) + ") " + (cn of params[k]) + " = make_null();\n"
+        for k in range of (len of params):
             if pdefs[k] != null:
                 if (ptypes[k]) != "num":
                     decls is decls + "    AotForOwned __default_" + (str of k) + " __attribute__((cleanup(aot_owned_close))) = {0};\n"
                 local fill is ["_default", k, params[k], ptypes[k], pdefs[k]]
                 local at_ is G_FN_AT[name]
                 if at_ != null:
-                    fill is ["_line", at_[0], fill, at_[1]]
+                    fill is ["_line", (finfo["default_lines"])[k], fill, at_[1]]
                 decls is decls + (emit_stmts of [[fill], "    ", fnm, fbt, {}, {}])
+    G_BLOCK_ENVS[0] is []
     g_boxshadow is body_shadows
     g_envloc is body_envloc
     g_cond_env is body_cond_env
@@ -10878,6 +10958,9 @@ define emit_function(fn, finfo, gnm, gbt) as:
             decls is decls + "    EigsSlot " + (lv of (_lvn[k])) + " = slot_null();\n"
     elif g_envactive == 1:
         decls is decls + "    AotCallEnv __eigs_o; Env* __eigs_l = aot_call_env();\n" + param_obs
+        G_CALL_ENV[0] is "__eigs_l"
+        if stand_in == 1:
+            decls is decls + "    if (__before->captured) aot_env_within(__before, __eigs_l);\n"
         local kept is 0
         for st in body:
             local opened is unwrap of st
@@ -10912,6 +10995,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     if handler_env != null:
         frame is "aot_enter_scope(\"" + (c_escape of display_name) + "\", " + handler_env + ")"
     local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (" + frame + ", 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
+    G_CALL_ENV[0] is ""
     g_observed is _save_obs
     G_KEPT[0] is null
     g_cur_binder_traced is {}
@@ -10953,11 +11037,12 @@ define hide_quiet_variables(stmts) as:
                     renamed[name] is "@quiet_" + name
                     G_QUIET[renamed[name]] is 1
                     G_SOURCE_NAMES[renamed[name]] is name
-                    # A slot reads as null until it is assigned.
+                    # A slot reads as null until it is assigned, and then keeps
+                    # its value: a loop can run the block again.
                     local certain is (def_before_reads_all of [block, [name]])[name]
                     rename_functions of [block, renamed, null]
                     if certain == 0:
-                        list_insert_at of [block, 0, ["_line", (block[0])[1], ["assign", renamed[name], ["null", 1]]]]
+                        list_insert_at of [stmts, 0, ["_line", (block[0])[1], ["assign", renamed[name], ["null", 1]]]]
     return 0
 
 # The blocks among the module's own statements.
@@ -11010,6 +11095,7 @@ define keep_files_apart(stmts) as:
     G_SAYS_LOCAL is {}
     G_LOOKED_UP is {}
     G_RUNS_EARLY is {}
+    G_EARLY_OWN is {}
     G_TOP_NAMES is {}
     local bound is G_TOP_NAMES
     for s in stmts:
@@ -11070,7 +11156,7 @@ G_TEXT_NAMES is {}
 G_LOOKED_UP is {}
 G_TOP_NAMES is {}      # the names that are bound outside functions, in any file
 define look_up(body, name, fn) as:
-    if ((source_spelling of name) != name) and ((module_public of name) == 0) and (G_TOP_NAMES[name] != 1):
+    if G_BINDER_OWNERS[name] != null:
         # In an imported module the function's variables have names of their
         # own. Use the one that the outside variable goes by for both.
         local renamed is {}
@@ -11099,20 +11185,26 @@ define read_by_early_function(name, fdefs) as:
                 return 1
     return 0
 
+G_MAYBE_BOUND is {}        # names that an imported module may never bind
+
 # An assignment in a function reaches the module's variable only if that exists
 # when it runs; otherwise it makes a variable of the call. Where the function
 # can run before the module binds the name, look it up. `first`: the first
 # statement of the module that can lead to a call of the function, null for a
 # function that is never called.
-G_RUNS_EARLY is {}
+G_RUNS_EARLY is {}         # the names that such functions assign
+G_EARLY_OWN is {}          # function -> its names among them
 G_USED_EARLY is {}
 define look_up_unbound(fn, first, top) as:
     if first == null:
         return 0
     for name in keys of (collect_assigns of [fn[3], {}]):
-        if (g_module_names[name] == 1) and (g_first_bind[name] != null) and (g_first_bind[name] >= first):
+        if (g_module_names[name] == 1) and (g_first_bind[name] != null) and ((g_first_bind[name] >= first) or (G_MAYBE_BOUND[name] == 1)):
             if ((list_contains of [fn[2], name]) == false) and ((declares of [fn[3], name]) == 0) and ((assigns_name of [fn[3], name]) == 1):
                 G_RUNS_EARLY[name] is 1
+                if G_EARLY_OWN[fn[1]] == null:
+                    G_EARLY_OWN[fn[1]] is {}
+                (G_EARLY_OWN[fn[1]])[name] is 1
                 local whole is null
                 if top == 1:
                     whole is fn
@@ -11132,7 +11224,10 @@ define look_up_unbound_inside(node, first) as:
 # A statement beside `near` that is not emitted. It says that `name` can hold
 # anything, to keep it from getting a C type.
 define any_type(name, near) as:
-    return ["_line", near[1], ["if", ["num", 0, "type"], [["assign", name, ["null", 2]]], []], near[3]]
+    local at is ["_line", 0, null, G_MAIN_FILE[0]]     # after a loaded file
+    if near[0] == "_line":
+        at is near
+    return ["_line", at[1], ["if", ["num", 0, "type"], [["assign", name, ["null", 2]]], []], at[3]]
 
 define is_type_note(st) as:
     local n is unwrap of st
@@ -11150,23 +11245,32 @@ define noted_names(body) as:
 
 # Give every loop and `catch` under `node` that binds `name` a name of its own.
 # `caught`: is this in a `catch` that does? See check_loop_names for the loops
-# whose body then sees the caught value.
-define private_binders(node, name, facts, caught) as:
+# whose body then sees the caught value. `slot`: the name that the loop around
+# them got, if it has no scope of its own. An inner loop without one shares its
+# variable, which shows when an error leaves the inner loop.
+define private_binders(node, name, facts, caught, slot is null) as:
     if ((nst_is_node of node) == 0) or (node[0] == "func") or (node[0] == "lambda"):
         return 0
     local inside is names_inside of node
     if (inside == null) or (inside[0] != name):
         for part in nst_parts of node:
-            private_binders of [part, name, facts, caught]
+            private_binders of [part, name, facts, caught, slot]
         return 0
-    private_binders of [inside[1], name, facts, caught]
-    local own is inner_name of name
-    if facts != null:
-        facts.captured[own] is facts.captured[name]
-        facts.asked[own] is facts.asked[name]
+    private_binders of [inside[1], name, facts, caught, slot]
+    local scoped is 1
     if node[0] == "for":
-        local hidden is (caught == 1) and ((nst_for_scope of [node, facts]) == 0)
-        private_binders of [inside[2], name, facts, caught]
+        scoped is nst_for_scope of [node, facts]
+    local own is slot
+    if (scoped == 1) or (slot == null):
+        own is inner_name of name
+        if facts != null:
+            facts.captured[own] is facts.captured[name]
+            facts.asked[own] is facts.asked[name]
+    if node[0] == "for":
+        local hidden is (caught == 1) and (scoped == 0)
+        if scoped == 0:
+            slot is own
+        private_binders of [inside[2], name, facts, caught, slot]
         node[1] is own
         if hidden:
             return rename_in_closures of [inside[2], name, own]
@@ -11175,6 +11279,8 @@ define private_binders(node, name, facts, caught) as:
         node[2] is own
     local renamed is {}
     renamed[name] is own
+    if scoped == 0:
+        renamed["@slot"] is 1
     return rename_functions of [inside[2], renamed, null]
 
 # Is `name` read further up in the text than its first assignment? In a slot
@@ -11252,12 +11358,13 @@ define names_bound_in(node, out) as:
 
 # Outside a loop over a variable with a builtin's name, the name means the
 # builtin, unless the function has such a variable as well. Give the loop's a
-# name of its own.
+# name of its own. The same for a name that another file has at module level.
 define own_loop_names(fn, facts) as:
     local loops is {}
     collect_for_binders_nofunc of [fn[3], loops]
     for name in keys of loops:
-        if ((aot_is_builtin_name of (source_spelling of name)) == 1) and ((assigns_name of [fn[3], name]) == 0):
+        local elsewhere is (G_TOP_NAMES[name] == 1) and ((file_binds of [name, facts.home]) == 0)
+        if (elsewhere or ((aot_is_builtin_name of (source_spelling of name)) == 1)) and ((assigns_name of [fn[3], name]) == 0):
             if (list_contains of [fn[2], name]) == false:
                 private_binders of [fn[3], name, facts, 0]
     return 0
@@ -11292,7 +11399,7 @@ define own_names_under(node, bound, facts, around) as:
             if (list_contains of [node[2], name]) == false:
                 refuse_default_closure of [node, name]
                 own_local of [node[3], name, null, around[name]]
-                if around[name] != 1:
+                if (around[name] != 1) and (bound[name] != 1):
                     free_module_reads of [node, name]
     return own_nested_names of [node, bound, nested, around]
 
@@ -11672,11 +11779,14 @@ define without_defined(aside, body, facts) as:
     return aside
 
 # Make every use under `node` that means a function in `aside` say its private
-# name.
+# name. With "@slot" in it, they are variables that closures can't see: the
+# same name in a nested function's default means one outside.
 define rename_functions(node, aside, facts) as:
     if (nst_is_node of node) == 0:
         return 0
     local t is node[0]
+    if ((t == "func") or (t == "lambda")) and (aside["@slot"] == 1):
+        return 0
     if t == "func":
         return rename_functions_in of [node, aside, null]
     if t == "lambda":
@@ -11828,6 +11938,10 @@ G_BOUND_AT is {}       # module name -> first top-level statement certain to bin
 # names that file binds at module level, not by what the whole program binds
 # (compiler.c, collect_module_names_walk).
 G_FILE_NAMES is {}     # source file -> {name it binds at module level: 1}
+# File of an imported module -> the same, and the variables that a loop or
+# handler assigns in its own body. Those aren't the module's, but the VM counts
+# them: it keeps a function's variable of that name by name.
+G_LOOP_ASSIGNED is {}
 G_MAIN_FILE is [null]
 G_FN_AT is {}          # function -> [line, file] of its definition
 
@@ -12605,6 +12719,11 @@ define names_without_slot(fn) as:
         nst_no_slot of [st, 0, before, out]
         for name in keys of (statement_binds of (unwrap of st)):
             before[name] is 1
+    local loops is G_LOOP_ASSIGNED[(G_FN_AT[fn[1]])[1]]
+    if loops != null:
+        for name in keys of (collect_assigns of [fn[3], {}]):
+            if loops[(source_spelling of name)] == 1:
+                out[name] is 1
     return out
 
 # The VM has 512 slots for a call and keeps the variables that come later by
@@ -13415,7 +13534,7 @@ define lift_nested_fn(node, later, cx, out_funcs) as:
                 default_map[name] is missing
     rename_captures of [body, body_map]
     rename_captures of [defaults, default_map]
-    append of [out_funcs, ["func", fname, params, body, defaults]]
+    append of [out_funcs, ["func", fname, params, body, defaults, node[5]]]
     g_func_names[fname] is 1
     capture_handler of [cx.handler, caps]
     g_nst_caps[fname] is caps
@@ -13782,7 +13901,7 @@ define find_last_askers(funcs, rest) as:
                 calls_any is []
     if g_last_asked == 1:
         for fn in funcs:
-            if (makes_closures of fn[3]) == 1:
+            if (makes_closures of [[fn[3], (fn_defaults of fn)]]) == 1:
                 g_last_askers[fn[1]] is 1
     return null
 
@@ -15006,6 +15125,12 @@ define emit_program(ast) as:
             local plain is g_first_plain_bind[name]
             if (plain == null) or (g_first_bind[name] != plain) or (G_USED_EARLY[name] == 1) or ((read_by_early_function of [name, fdefs]) == 1):
                 append of [stmts, any_type of [name, stmts[(len of stmts) - 1]]]
+    # So it does outside a loop over such a name.
+    local over is {}
+    collect_for_binders_nofunc of [stmts, over]
+    for name in keys of over:
+        if (aot_is_builtin_name of name) == 1:
+            append of [stmts, any_type of [name, stmts[(len of stmts) - 1]]]
     # where/why/how need the observer snapshot -> force observed (boxed) + obs-trace.
     g_obs_traced is has_obs_interrogate of ast
     # Observer programs: numeric vars are env-boxed + observed (no unboxing).
@@ -15028,8 +15153,15 @@ define emit_program(ast) as:
     # of names a read can NAME is a property of the whole unit.
     g_obs_names is {}
     g_obs_all is 0
+    G_PAST_ASKED is {}
+    g_past_is_asked is 0
     if g_observed == 1:
         collect_obs_names of ast
+        note_past_asked of ast
+        local run_later is interpreted_code of ast
+        note_past_asked of (trees_of of run_later)
+        if run_later.other == 1:
+            G_PAST_ASKED["*"] is 1
     # ouroboros#270: a native wrapper can be called by the VM, but an error
     # raised inside compiled code exits/longjmps through the AOT handler stack;
     # it cannot unwind to a VM try frame inside eval. Publishing wrappers would
@@ -15296,7 +15428,7 @@ define emit_program(ast) as:
         if (len of fn[2]) == 1:
             if (param_unread of [fn[3], (fn[2])[0]]) == 1:
                 nullok is 1
-        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of fn), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "nullok": nullok, "defaults": (fn_defaults of fn)}
+        g_funcs[fn[1]] is {"ffbt": ffbt, "ffgen": ffgen, "ffdict": ffdict, "ptypes": pt, "ret": (func_ret_type of fn), "rettensor": (func_ret_tensor of fn), "retbuf": (func_ret_buf of [fn, ffbt]), "nullok": nullok, "defaults": (fn_defaults of fn), "default_lines": (default_lines of fn)}
     # Fixpoint rounds (#86): the pass-through signal (find_gen_param_use)
     # reads CALLEES' ptypes, which are definition-order
     # dependent on the first pass. Re-derive ptypes until stable (chains are
@@ -15859,7 +15991,7 @@ define emit_program(ast) as:
         # `used`: when only dead code reads it, gcc would drop the variable and
         # leave a value that nothing holds.
         wprotos is wprotos + "static Value* __fnv_" + (cn of wn) + " __attribute__((used)) = NULL;\n"
-        fnv_boot is fnv_boot + "    __fnv_" + (cn of wn) + " = make_native_fn(__wrap_" + (cn of wn) + ", \"" + (c_escape of (module_fn_name of wn)) + "\");\n"
+        fnv_boot is fnv_boot + "    __fnv_" + (cn of wn) + " = make_native_fn(__wrap_" + (cn of wn) + ", \"" + (c_escape of (source_spelling of (module_fn_name of wn))) + "\");\n"
         local wpt is wi["ptypes"]
         if (len of wpt) != 1:
             # MULTI-PARAMETER value wrappers (#140). The builtin calling
@@ -15957,6 +16089,12 @@ define emit_program(ast) as:
     if private != "":
         wraps is wraps + "static const AotPrivateName __private_names[] = {" + private + "{NULL, NULL}};\n"
         nested_boot is nested_boot + "    aot_private_names = __private_names;\n"
+    if (g_threads == 1) and (g_prog_traced == 1):
+        local filed is ""
+        for key in keys of G_HISTORY_KEYS:
+            filed is filed + "{\"" + key + "\", NULL}, "
+        wraps is wraps + "static AotHistoryName __history_names[] = {" + filed + "{NULL, NULL}};\n"
+        nested_boot is nested_boot + "    aot_know_history_names(__history_names);\n"
     local hdr is defines + "#include \"aot_rt.h\"\n\nstatic Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(); (void)__eigs_g;\n" + fnv_boot + nested_boot + "    aot_args(argc, argv);\n    aot_replace_builtins();\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
     local ftr is "    aot_shutdown(__eigs_g);\n    return 0;\n}\n"
     return hdr + body + ftr
@@ -16185,7 +16323,7 @@ define nlb_scan(node, base, earliest, where, owner, loader) as:
                     fname is g_hidden_fns[name]
                 # Loading the file that defines the function once more changes nothing.
                 if (g_func_names[fname] == 1) and ((G_FN_AT[fname] == null) or ((G_FN_AT[fname])[1] != lr[0])):
-                    append of [G_REDEFINED, {"fn": fname, "shown": name, "loader": loader, "first": earliest, "path": path, "where": where}]
+                    append of [G_REDEFINED, {"fn": fname, "shown": name, "loader": loader, "first": earliest, "path": path, "where": where, "call": unwrap of node}]
             for i in range of (len of ik):
                 local fname is ik[i]
                 if g_hidden_fns[fname] != null:
@@ -16202,7 +16340,9 @@ define nlb_scan(node, base, earliest, where, owner, loader) as:
     return 0
 
 # Functions of the program to which a file that is loaded while the program
-# runs gives a new value or definition.
+# runs gives a new value or definition. If the function is used after that, the
+# program stops where it would load the file: the call gets a fourth element,
+# the message.
 G_REDEFINED is []
 
 # Can a part of statement `node` run more than once?
@@ -16248,8 +16388,8 @@ define nested_load_binds(funcs, stmts, base) as:
                 for ci in range of (len of st):
                     nlb_scan of [st[ci], base, si, "a module-level block", importing[-1], null]
     for r in G_REDEFINED:
-        if (used_after_load of [r, funcs, stmts]) == 1:
-            throw of ("AOT: '" + r.path + "' is loaded from " + r.where + " and gives '" + r.shown + "' a new value or definition. The program uses its own function of that name, and compiled code would go on using that one after the load, so this is refused. Load the file at top level, or use two names.")
+        if ((len of r.call) == 3) and ((used_after_load of [r, funcs, stmts]) == 1):
+            append of [r.call, "AOT: '" + r.path + "' is loaded from " + r.where + " and gives '" + r.shown + "' a new value or definition. The program uses its own function of that name, and compiled code would go on using that one after the load, so the program stops here. Load the file at top level, or use two names."]
     return 0
 define nested_bind_lines() as:
     local o is ""
@@ -16352,14 +16492,18 @@ define module_public(name) as:
 # function first, compiled code only in the module. `out` collects the names
 # of the function's own variables and nested functions under `node` that the
 # text can find (`top` and `by_name` as in kept_by_name). In a nested function
-# that is every variable, and `by_name` is null.
-define eval_own_names(node, top, by_name, out) as:
+# that is every variable, and `by_name` is null. `early`: the module's names
+# whose variable may still be the function's (G_EARLY_OWN), or null.
+define eval_own_names(node, top, by_name, early, out) as:
     if (nst_is_node of node) == 0:
         return 0
     local t is node[0]
     if (t == "assign") or (t == "destructure"):
         for name in keys of (statement_binds of node):
-            if (((len of node) >= 4) or ((file_binds of [name, top]) == 0)) and ((by_name == null) or ((kept_by_name of [name, top, by_name]) == 1)):
+            local own is ((len of node) >= 4) or ((file_binds of [name, top]) == 0)
+            if early != null:
+                own is own or (early[name] == 1)
+            if own and ((by_name == null) or ((kept_by_name of [name, top, by_name]) == 1)):
                 out[name] is 1
     if t == "func":
         out[node[1]] is 1
@@ -16368,7 +16512,7 @@ define eval_own_names(node, top, by_name, out) as:
         out["__loop_exit__"] is 1
         out["__loop_iterations__"] is 1
     for part in nst_parts of node:
-        eval_own_names of [part, top, by_name, out]
+        eval_own_names of [part, top, by_name, early, out]
     return 0
 
 # Does `node` use `name` from outside, rather than one it binds itself? With
@@ -16449,7 +16593,7 @@ define eval_compiled_refusal_scan(node, funcs, own) as:
         local names is {}
         for p in node[2]:
             names[p] is 1
-        eval_own_names of [node[3], top, by_name, names]
+        eval_own_names of [node[3], top, by_name, G_EARLY_OWN[node[1]], names]
         own is eval_own_closure of [own, module_fn_name of node[1], keys of names]
         own.top is top
         own.facts is facts
@@ -16901,11 +17045,9 @@ define module_free_name(name, owner) as:
     g_module_live[key] is [owner, name]
     return key
 
-# `ren`: the new names of everything that code of the module assigns. Two sets
-# under names that no source can use say where they hold: "@top" for what the
-# module binds, "@loose" for what else its own statements assign, in loops and
-# handlers. `shadow`: the names that mean something else here; it has
-# "@function" inside a function.
+# `ren`: the new names of everything that code of the module assigns. The set
+# "@top" (no source can use that name) has those that its own statements assign.
+# `shadow`: the names that mean something else here.
 define rename_ast(node, ren, shadow) as:
     if (type of node) != "list":
         return node
@@ -16919,7 +17061,7 @@ define rename_ast(node, ren, shadow) as:
             return node
         if shadow[node[1]] != null:
             return ["ident", shadow[node[1]]]
-        if ((ren["@top"])[node[1]] == 1) or ((shadow["@function"] != 1) and ((ren["@loose"])[node[1]] == 1)):
+        if (ren["@top"])[node[1]] == 1:
             return ["ident", ren[node[1]]]
         # A read with no lexical or module binding may find a pristine builtin.
         # The identity keeps it independent of all of the importing program's
@@ -16954,7 +17096,6 @@ define rename_ast(node, ren, shadow) as:
         # uniformly means no name of the module's can reach the program at all.
         G_MODULE_OWNERS[fn2] is ren["@module"]
         local sh3 is copy_map of shadow
-        sh3["@function"] is 1
         # A default runs before the body does, so there the names of the body's
         # variables mean something outside; not to a lambda, which runs later.
         local early is copy_map of sh3
@@ -17045,17 +17186,69 @@ define module_census_binders(node, bound) as:
     if t == "destructure":
         for name in node[1]:
             bound[name] is 1
+    # `mod.max is ...` gives the module a variable of that name.
+    if t == "dot_assign":
+        bound[node[2]] is 1
+    if t == "index_assign":
+        local key is unwrap of node[2]
+        if key[0] == "str":
+            bound[key[1]] is 1
     for part in node:
         module_census_binders of [part, bound]
+
+# Does `node` do anything with module `name` but use members by their names?
+# Then the program can also assign members whose names nothing here shows.
+define uses_whole_module(node, name) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    if (is_module_name of [node, name]) == 1:
+        return 1
+    local parts is node
+    if (list_contains of [["dot", "dot_assign", "index", "index_assign"], node[0]]) == true:
+        local target is unwrap of node[1]
+        local known is 1
+        if node[0] == "index_assign":
+            if (unwrap of node[2])[0] != "str":
+                known is 0
+        if (known == 1) and ((is_module_name of [target, name]) == 1):
+            parts is node[2:]
+            if target[0] != "ident":
+                append of [parts, target[1]]
+    for part in parts:
+        if (uses_whole_module of [part, name]) == 1:
+            return 1
+    return 0
+define is_module_name(node, name) as:
+    if node[0] == "ident":
+        if (source_spelling of node[1]) == name:
+            return 1
+    if node[0] == "dot":
+        if node[2] == name:
+            return 1
+    if node[0] == "index":
+        local key is unwrap of node[2]
+        if (key[0] == "str") and (key[1] == name):
+            return 1
+    return 0
 
 define specialize_module_builtin_calls(ast) as:
     if (len of G_MODULE_BUILTIN_CALLS) == 0:
         return null
     local bound is {}
-    module_census_binders of [ast, bound]
+    local code is interpreted_code of ast
+    local all is concat of [[ast], trees_of of code]
+    module_census_binders of [all, bound]
+    local whole is {}
     for ref in G_MODULE_BUILTIN_CALLS:
         local name is module_key of ref[1]
-        if bound[name] != 1:
+        local owner is (g_module_live[ref[1]])[0]
+        if whole[owner] == null:
+            whole[owner] is code.other
+            if code.other == 0:
+                whole[owner] is uses_whole_module of [all, owner]
+        if (bound[name] != 1) and (whole[owner] == 0):
             ref[1] is name
             append of [ref, "sealed"]
 
@@ -17124,8 +17317,12 @@ define splice_module(mname, base, depth, out) as:
                 throw of ("AOT: import '" + mname + "' not found (the VM's chain from '" + base + "': containing directory, eigs_modules walk, eigs.json project root, stdlib roots -- for <name>.eigs then lib/<name>.eigs)")
             local mast is eigen_parse of (eigen_tokenize of msrc)
             stamp_source_file of [mast, mpath]
-            G_FILE_NAMES[mpath] is {}
-            note_file_names of [mast, G_FILE_NAMES[mpath]]
+            local bound_here is {}
+            for st in mast[1]:
+                module_function_locals of [st, bound_here]
+            G_FILE_NAMES[mpath] is bound_here
+            G_LOOP_ASSIGNED[mpath] is {}
+            note_file_names of [mast, G_LOOP_ASSIGNED[mpath]]
             # The rename set: every name the module can create in the merged
             # scope — top-level bindings plus free assignment targets at any
             # depth. Top-level alone is NOT enough; a module's bare
@@ -17146,13 +17343,18 @@ define splice_module(mname, base, depth, out) as:
             if (len of condk) > 0:
                 throw of ("AOT: module '" + mname + "' creates the top-level binding '" + (condk[0]) + "' inside conditional control flow. The module dict is a snapshot of what RAN, and the AOT builds it statically — including it invents a key the VM does not have, omitting it drops one the VM does. Refused rather than guessed (ouroboros#141).")
             local rk is keys of rset
-            local ren is {"@module": mname, "@top": {}, "@loose": {}}
+            local ren is {"@module": mname, "@top": {}}
             for ri in range of (len of rk):
                 ren[(rk[ri])] is module_name of [mname + "__", rk[ri]]
             for name in rtop:
                 (ren["@top"])[name] is 1
-            for name in keys of (collect_assigns of [mast[1], {}]):
-                (ren["@loose"])[name] is 1
+            # A pattern in a block may never run, so nothing says that the
+            # module has its names.
+            for name in keys of bound_here:
+                if (ren["@top"])[name] != 1:
+                    ren[name] is module_free_name of [name, mname]
+                    (ren["@top"])[name] is 1
+                    G_MAYBE_BOUND[ren[name]] is 1
             G_MODULE_ENVS[mname] is mpath
             # Code run by eval/bytecode reads source names from the namespace,
             # including private bindings omitted from its public projection.

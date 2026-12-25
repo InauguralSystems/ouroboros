@@ -1,0 +1,68 @@
+# Imported by t1096: variables with a builtin's name.
+define early(n) as:
+    round is n
+    return round
+define see_round(n) as:
+    return round
+print of [early of 1, type of (see_round of 1)]
+define mixed(n) as:
+    if n > 0:
+        local round is 5
+    round is [n]
+    return round
+print of [mixed of 1, type of (see_round of 0), mixed of 0, type of (see_round of 0)]
+seen is []
+for floor in [1, 2]:
+    floor is floor + 1
+    append of [seen, floor]
+for own in [10, 20]:
+    own is own + 1
+    append of [seen, own]
+define reads_first(n) as:
+    local r is [type of floor]
+    floor is n
+    append of [r, floor]
+    return r
+define either(n) as:
+    if n > 0:
+        floor is n
+    if (type of floor) == "num":
+        return floor
+    return floor of 2.5
+define own_either(n) as:
+    if n > 0:
+        own is n
+    return own
+define in_loop(n) as:
+    local got is []
+    for k in range of 3:
+        append of [got, type of floor]
+        floor is k + n
+        append of [got, floor]
+    return got
+define with_nested(n) as:
+    local v is [type of floor]
+    floor is n
+    define inner(q) as:
+        return [floor, q]
+    append of [v, inner of 5]
+    return v
+define in_nested(n) as:
+    define inner(q) as:
+        local floor is q
+        return floor + n
+    return [inner of 5, type of floor]
+define by_pattern(n) as:
+    if n > 0:
+        [floor, own] is [n, n + 1]
+        return [floor, own]
+    return type of floor
+for max in [1, 2]:
+    max is max * 2
+    print of max
+print of (max of [1, 2])
+define sets_max(n) as:
+    max is n
+    max is max + 1
+    return max
+round is 4
