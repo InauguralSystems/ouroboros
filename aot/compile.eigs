@@ -2568,67 +2568,143 @@ define c_float_literal(v) as:
         return "NAN"
     return spelling
 
-# An all-int subtree can stay in native C registers. Stage both operands:
-# either may overflow, and the VM evaluates the left operand first.
-define emit_native_int(node) as:
+# ---- numbers without a box ----
+# What each operator does with two integers, and with two numbers of which at
+# least one is a float (`/` with any two). An integer result that doesn't fit
+# raises; a float result goes through the VM's num_guard.
+INT_OPS is {"+": "aot_i64_add(_a, _b)", "-": "aot_i64_sub(_a, _b)", "*": "aot_i64_mul(_a, _b)", "//": "aot_i64_div(_a, _b)", "%": "aot_i64_mod(_a, _b)", "&": "(_a & _b)", "|": "(_a | _b)", "^": "(_a ^ _b)", "<<": "eigs_bit_shift(_a, _b, 0)", ">>": "eigs_bit_shift(_a, _b, 1)"}
+FLOAT_OPS is {"+": "num_guard(_a + _b)", "-": "num_guard(_a - _b)", "*": "aot_mul_uf(_a, _b)", "/": "aot_ddiv_uf(_a, _b)", "//": "aot_f64_div(_a, _b)", "%": "aot_dmod(_a, _b)"}
+
+# `use` works on the operands _a and _b of the operator `n`. The left one is
+# evaluated first, as on the VM: either may raise. An operator on another line
+# than its statement is filed there (as in emit_val).
+define native_operator(n, left, ltype, right, rtype, use) as:
+    local line is ""
+    if ((len of n) >= 6) and ((n[4] != n[5]) or (n[5] != g_emit_stmt_line[0])):
+        local rhs is unwrap of n[3]
+        if (rhs[0] != "binop") and (rhs[0] != "call"):
+            line is "aot_set_location(aot_current_file, " + (str of n[5]) + "); __aot_ln = " + (str of n[5]) + "; "
+        use is "AOT_BINARY_LINE(" + (str of n[4]) + ", " + (str of n[5]) + ", " + use + ")"
+    return "({ " + ltype + " _a = " + left + "; " + rtype + " _b = " + right + "; " + line + use + "; })"
+
+# A direct call of a compiled function that returns a `ctype`, or "".
+define native_call(n, ctype, nm, bt) as:
+    local callee is unwrap of n[1]
+    if callee[0] != "ident":
+        return ""
+    local name is callee[1]
+    if (g_funcs[name] == null) or (g_cur_params[name] == 1) or (g_cur_for_slot[name] != null) or ((module_public of name) == 1):
+        return ""
+    if ((g_funcs[name])["ret"] != ctype) or ((observer_question of n) == 1):
+        return ""
+    return emit_call_num of [n, nm, bt]
+
+# The C for `node` as an int64_t, or "" if its outermost step has no such form.
+define emit_native_int(node, nm, bt) as:
     local n is unwrap of node
-    if n[0] == "num" and (num_type of n[1]) == "int":
-        return c_int_literal of n[1]
-    if n[0] == "ident" and g_native_int[n[1]] == 1:
-        return cn of n[1]
-    if n[0] == "unary" and n[1] == "-":
-        local x is emit_native_int of n[2]
-        if x != "":
-            return "aot_i64_neg(" + x + ")"
-    if n[0] == "binop":
-        if (len of n) >= 6 and (n[4] != n[5] or n[5] != g_emit_stmt_line[0]):
-            return ""
-        local op is n[1]
-        if op == "+" or op == "-" or op == "*":
-            local a is emit_native_int of n[2]
-            if a != "":
-                local b is emit_native_int of n[3]
-                if b != "":
-                    local helper is {"+": "aot_i64_add", "-": "aot_i64_sub", "*": "aot_i64_mul"}
-                    return "({ int64_t _ia = " + a + "; int64_t _ib = " + b + "; " + helper[op] + "(_ia, _ib); })"
+    local t is n[0]
+    if t == "num":
+        if (num_type of n[1]) == "int":
+            return c_int_literal of n[1]
+        return ""
+    if t == "ident":
+        if g_native_int[n[1]] == 1:
+            return cn of n[1]
+        return ""
+    if t == "call":
+        return native_call of [n, "int64_t", nm, bt]
+    if (t == "unary") and ((n[1] == "-") or (n[1] == "~")) and ((kind_in of [n[2], nm]) == "int"):
+        if n[1] == "~":
+            return "(~(" + (as_int of [n[2], nm, bt]) + "))"
+        return "aot_i64_neg(" + (as_int of [n[2], nm, bt]) + ")"
+    if (t == "binop") and (INT_OPS[n[1]] != null) and ((kind_in of [n[2], nm]) == "int") and ((kind_in of [n[3], nm]) == "int"):
+        return native_operator of [n, as_int of [n[2], nm, bt], "int64_t", as_int of [n[3], nm, bt], "int64_t", INT_OPS[n[1]]]
     return ""
 
-# Native binary64 arithmetic has the same ordered operand evaluation, result
-# writer and sticky underflow flags as eigs_op_binary. Mixed operations
-# convert an exact int64 operand only at the arithmetic boundary.
+# The same for a double. An integer operand of a float operation is converted
+# at that operation, as on the VM.
 define emit_native_float(node, nm, bt) as:
     local n is unwrap of node
-    if n[0] == "num" and (num_type of n[1]) == "float":
-        return c_float_literal of n[1]
-    if n[0] == "ident" and (is_num_expr of [n, nm, bt]) == 1:
-        return emit_num of [n, nm, bt, 0]
-    if n[0] == "unary" and n[1] == "-":
-        local neg is emit_native_float of [n[2], nm, bt]
-        if neg != "":
-            return "num_guard(-(" + neg + "))"
-    if n[0] != "binop":
+    local t is n[0]
+    if t == "num":
+        if (num_type of n[1]) == "float":
+            return c_float_literal of n[1]
         return ""
-    local op is n[1]
-    if op != "+" and op != "-" and op != "*" and op != "/":
+    if t == "ident":
+        if (is_num_expr of [n, nm, bt]) == 1:
+            return emit_num of [n, nm, bt, 0]
         return ""
-    if (len of n) >= 6 and (n[4] != n[5] or n[5] != g_emit_stmt_line[0]):
+    if t == "call":
+        return native_call of [n, "double", nm, bt]
+    if (t == "index") and ((kind_in of [n[1], nm]) == "buf"):
+        return buffer_element of [n, nm, bt]
+    if (t == "unary") and (n[1] == "-") and ((kind_in of [n[2], nm]) == "float"):
+        return "num_guard(-(" + (as_float of [n[2], nm, bt]) + "))"
+    if (t != "binop") or (FLOAT_OPS[n[1]] == null) or ((kind_in of [n, nm]) != "float"):
         return ""
-    local a is emit_native_float of [n[2], nm, bt]
-    local b is emit_native_float of [n[3], nm, bt]
-    if a == "" and b == "" and op != "/":
+    local left is kind_in of [n[2], nm]
+    local right is kind_in of [n[3], nm]
+    if ((left != "int") and (left != "float")) or ((right != "int") and (right != "float")):
         return ""
-    if a == "":
-        a is emit_native_int of n[2]
-    if b == "":
-        b is emit_native_int of n[3]
-    if a == "" or b == "":
+    return native_operator of [n, as_double of [n[2], left, nm, bt], "double", as_double of [n[3], right, nm, bt], "double", FLOAT_OPS[n[1]]]
+
+# How a buffer's element is reached: the C type and value of the index, the
+# readers' name for it, and where the program is, for error messages.
+define buffer_index(node, nm, bt) as:
+    local kind is kind_in of [node, nm]
+    local place is ", \"" + (c_escape of (G_CUR_FN[0])) + ": buffer\")"
+    if kind == "int":
+        return ["int64_t", as_int of [node, nm, bt], "_i_at(", place]
+    if kind == "float":
+        return ["double", as_float of [node, nm, bt], "_at(", place]
+    return []
+
+# `b[i]` as a double, for a buffer b.
+define buffer_element(n, nm, bt) as:
+    local target is emit_val_borrow of [n[1], nm, bt, n[2]]
+    local owned is ""
+    if target == "":
+        owned is emit_val of [n[1], nm, bt]
+    local at is buffer_index of [n[2], nm, bt]
+    if (len of at) == 0:
         return ""
-    local expr is "num_guard(_fa " + op + " _fb)"
-    if op == "*":
-        expr is "aot_mul_uf(_fa, _fb)"
-    elif op == "/":
-        expr is "aot_ddiv_uf(_fa, _fb)"
-    return "({ double _fa = " + a + "; double _fb = " + b + "; " + expr + "; })"
+    if target != "":
+        return "aot_buf_get" + at[2] + target + ", " + at[1] + at[3]
+    return "({ Value* _t = " + owned + "; AotForOwned _own; aot_for_owned_begin(&_own, NULL, _t); " + at[0] + " _i = " + at[1] + "; double _r = aot_buf_get" + at[2] + "_t, _i" + at[3] + "; aot_for_owned_end(&_own); _r; })"
+
+# `b[i] is x` for a buffer b and a number x, or "". The order is the VM's:
+# b, i, x, and then the store checks the index.
+define buffer_store(node, ind, nm, bt) as:
+    local kind is kind_in of [node[3], nm]
+    local at_kind is kind_in of [node[2], nm]
+    if ((kind_in of [node[1], nm]) != "buf") or ((kind != "int") and (kind != "float")) or ((at_kind != "int") and (at_kind != "float")):
+        return ""
+    local target is emit_val_borrow of [node[1], nm, bt, [node[2], node[3]]]
+    local before is ""
+    local after is ""
+    if target == "":
+        before is "Value* _sat = " + (emit_val of [node[1], nm, bt]) + "; "
+        after is " val_decref(_sat);"
+        target is "_sat"
+    local at is buffer_index of [node[2], nm, bt]
+    return ind + "{ " + before + at[0] + " _sai = " + at[1] + "; double _sav = " + (as_double of [node[3], kind, nm, bt]) + "; aot_buf_set" + at[2] + target + ", _sai, _sav" + at[3] + ";" + after + " }\n"
+
+# `node` gives an integer (or a float), says kind_in. If its last step has no
+# native form, the number is taken out of its box, which checks that again.
+define as_int(node, nm, bt) as:
+    local native is emit_native_int of [node, nm, bt]
+    if native != "":
+        return native
+    return "aot_unbox_i64_owned(" + (emit_val of [node, nm, bt]) + ")"
+define as_float(node, nm, bt) as:
+    local native is emit_native_float of [node, nm, bt]
+    if native != "":
+        return native
+    return "aot_unbox_f64_owned(" + (emit_val of [node, nm, bt]) + ")"
+define as_double(node, kind, nm, bt) as:
+    if kind == "int":
+        return "(double)(" + (as_int of [node, nm, bt]) + ")"
+    return as_float of [node, nm, bt]
 
 # Admit integer induction variables initialized by an unconditional literal
 # store and updated exclusively by an integer step. Exclude other binding
@@ -2652,6 +2728,451 @@ define native_counters(stmts, assigned, exclude, nm) as:
         collect_idents_all of [row, seen]
     return native
 
+# ---- integers and floats without a box (#422) ------------------------------
+# A Value says what it holds, a C variable doesn't. A parameter, a result or a
+# variable that only ever holds integers, or only ever floats, has no need to
+# say it. kind_in answers for an expression: "int", "float", "buf" (a buffer:
+# its elements are floats), "bytes" (a byte_buffer: its elements are integers),
+# "any", or "" as long as nothing is known to arrive there.
+#
+# find_kinds goes over every store, return and call of the program until
+# nothing changes. It starts from "", so that a recursive function doesn't
+# stand in its own way. The emitters ask kind_in as well. If the answer were
+# wrong the program would stop with an internal error: what doesn't come out of
+# native code is checked when it is unboxed.
+KIND_OF_CALL is {"len": "int", "ord": "int", "index_of": "int", "to_int": "int", "random_int": "int", "random": "float", "atan2": "float", "buffer": "buf", "byte_buffer": "bytes"}
+KIND_MATHS is {"sqrt": 1, "exp": 1, "log": 1, "sin": 1, "cos": 1, "tan": 1, "asin": 1, "acos": 1, "atan": 1}
+KIND_CTYPE is {"int": "int64_t", "float": "double"}
+g_kinds is {}          # function -> {its parameters and variables: kind}
+g_module_kinds is {}   # the module's variables
+g_result_kinds is {}   # function -> kind of what it returns
+# The variables of the function kind_in is asked about, and whether a name that
+# isn't one of them is the module's (a closure's captures aren't). Then those
+# that only its loops bind and the module has too: outside the loops, such a
+# name means the module's.
+G_KIND_OWN is [{}, 1, {}]
+
+define kind_join(a, b) as:
+    if (a == b) or (b == ""):
+        return a
+    if a == "":
+        return b
+    return "any"
+
+define kind_of_name(name) as:
+    local kind is (G_KIND_OWN[0])[name]
+    if kind == null:
+        if G_KIND_OWN[1]:
+            kind is g_module_kinds[name]
+    elif (G_KIND_OWN[2])[name] == 1:
+        kind is kind_join of [kind, g_module_kinds[name]]
+    if kind == null:
+        return "any"
+    return kind
+
+define kind_of_element(kind) as:
+    if kind == "buf":
+        return "float"
+    if kind == "bytes":
+        return "int"
+    if kind == "":
+        return ""
+    return "any"
+
+# Is `name` the builtin here? Code that the interpreter runs can also give it
+# another value.
+define kind_builtin(name) as:
+    return ((G_KIND_OWN[0])[name] == null) and (g_module_names[name] != 1) and (g_func_names[name] != 1) and (G_TEXT_BINDS[name] != 1) and (G_TEXT_BINDS["@any"] != 1)
+
+define kind_of_call(n, nm) as:
+    local callee is unwrap of n[1]
+    if (callee[0] != "ident") or ((observer_question of n) == 1):
+        return "any"
+    local name is callee[1]
+    if (G_KIND_OWN[0])[name] != null:
+        return "any"
+    if g_funcs[name] != null:
+        local result is g_result_kinds[name]
+        if result == null:
+            return "any"
+        return result
+    if not (kind_builtin of name):
+        return "any"
+    if KIND_OF_CALL[name] != null:
+        return KIND_OF_CALL[name]
+    local given is unwrap of n[2]
+    if (KIND_MATHS[name] == 1) or (name == "abs"):
+        local kind is kind_in of [given, nm]
+        if (kind == "int") or (kind == "float"):
+            if name == "abs":
+                return kind
+            return "float"
+        if kind == "":
+            return ""
+        return "any"
+    if ((name == "min") or (name == "max") or (name == "pow")) and (given[0] == "list") and ((len of given[1]) >= 1):
+        local all is ""
+        local numbers is 1
+        for elem in given[1]:
+            local one is kind_in of [elem, nm]
+            if one == "":
+                return ""
+            if (one != "int") and (one != "float"):
+                numbers is 0
+            all is kind_join of [all, one]
+        if (name == "pow") and (numbers == 1) and ((len of given[1]) == 2):
+            return "float"
+        if (name != "pow") and (numbers == 1):
+            return all
+    return "any"
+
+define kind_in(node, nm) as:
+    local n is unwrap of node
+    local t is n[0]
+    if t == "num":
+        return num_type of n[1]
+    if t == "ident":
+        if (nm[n[1]] == 1) and ((module_public of n[1]) != 1):
+            if g_native_int[n[1]] == 1:
+                return "int"
+            return "float"
+        return kind_of_name of n[1]
+    if t == "call":
+        return kind_of_call of [n, nm]
+    if t == "index":
+        return kind_of_element of (kind_in of [n[1], nm])
+    if t == "unary":
+        if n[1] == "~":
+            return "int"
+        if n[1] == "-":
+            local operand is kind_in of [n[2], nm]
+            if (operand == "int") or (operand == "float") or (operand == ""):
+                return operand
+        return "any"
+    if t != "binop":
+        return "any"
+    local op is n[1]
+    if op == "/":
+        return "float"
+    if BIT_OPS[op] == 1:
+        return "int"
+    if CMP_OPS[op] == 1:
+        return "any"
+    local left is kind_in of [n[2], nm]
+    local right is kind_in of [n[3], nm]
+    if (op == "and") or (op == "or"):
+        return kind_join of [left, right]
+    if (left == "float") or (right == "float"):
+        return "float"
+    if (left == "") or (right == ""):
+        return ""
+    if (left == "int") and (right == "int"):
+        return "int"
+    return "any"
+
+# What a loop over `iter` gives its variable.
+define kind_of_each(iter, nm) as:
+    local n is unwrap of iter
+    if n[0] == "list":
+        local all is ""
+        for elem in n[1]:
+            all is kind_join of [all, kind_in of [elem, nm]]
+        return all
+    if n[0] == "call":
+        local callee is unwrap of n[1]
+        if (callee[0] == "ident") and (callee[1] == "range") and (kind_builtin of "range"):
+            return "int"
+    return kind_of_element of (kind_in of [n, nm])
+
+# Everything under `node` that gives a name, a result or a parameter a value.
+define note_kind_facts(node, facts) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    local t is node[0]
+    if t == "assign":
+        append of [facts.stores, [node[1], node[2]]]
+    elif t == "destructure":
+        for target in node[1]:
+            append of [facts.stores, [target, null]]
+        return note_kind_facts of [node[2], facts]
+    elif t == "for":
+        append of [facts.loops, [node[1], node[2]]]
+    elif t == "listcomp":
+        append of [facts.stores, [node[2], null]]
+    elif t == "try":
+        if node[2] != null:
+            append of [facts.stores, [node[2], null]]
+    elif t == "return":
+        # One outside functions ends the program and drops the value.
+        if facts.returns != null:
+            append of [facts.returns, node[1]]
+    elif t == "call":
+        local callee is unwrap of node[1]
+        if (callee[0] == "ident") and (g_funcs[callee[1]] != null):
+            append of [facts.calls, [callee[1], node[2]]]
+    elif (t == "func") or (t == "lambda"):
+        # Not lifted: the emitters refuse the program (see find_kinds).
+        g_kinds_known is 0
+        return 0
+    elif ((type of t) == "str") and ((t == "capbind") or ((starts_with of [t, "_"]) and (t != "_line"))):
+        return 0
+    for part in node:
+        note_kind_facts of [part, facts]
+    return 0
+
+# Do these statements end in `return` or an error whichever way they take?
+# Otherwise the function can also give null.
+define always_returns(stmts) as:
+    if (len of stmts) == 0:
+        return 0
+    local last is unwrap of stmts[(len of stmts) - 1]
+    if last[0] == "return":
+        return 1
+    if last[0] == "if":
+        return (always_returns of last[2]) * (always_returns of last[3])
+    if last[0] == "unobserved":
+        return always_returns of last[1]
+    if last[0] == "try":
+        return (always_returns of last[1]) * (always_returns of last[3])
+    if last[0] == "match":
+        local otherwise is 0
+        for arm in last[2]:
+            if (always_returns of arm[1]) == 0:
+                return 0
+            if arm[0] == null:
+                otherwise is 1
+        return otherwise
+    if last[0] == "call":
+        local callee is unwrap of last[1]
+        if (callee[0] == "ident") and (callee[1] == "throw") and (kind_builtin of "throw"):
+            return 1
+    return 0
+
+# `table[name]` may also be `kind` from now on. Did that change it?
+define kind_raise(table, name, kind) as:
+    local before is table[name]
+    local after is kind_join of [before, kind]
+    if after == before:
+        return 0
+    table[name] is after
+    return 1
+
+# The parameters of `name` receive the arguments of one call, as
+# emit_source_args passes them. Did that change what is known about them?
+define kinds_of_arguments(name, arg) as:
+    local params is (g_kind_units[name]).params
+    local own is g_kinds[name]
+    local given is unwrap of arg
+    local elems is [given]
+    if (given[0] == "list") and ((len of given) == 2):
+        elems is given[1]
+    local count is len of params
+    if (len of elems) > count:
+        if count == 1:
+            return kind_raise of [own, params[0], "any"]
+        return 0
+    if (count == 1) and ((len of elems) == 0) and ((fn_required of name) == 1):
+        return kind_raise of [own, params[0], "any"]
+    local changed is 0
+    for k in range of (len of elems):
+        if own[params[k]] != "any":
+            if (kind_raise of [own, params[k], kind_in of [elems[k], {}]]) == 1:
+                changed is 1
+    return changed
+
+g_kind_units is {}
+g_kinds_known is 1     # 0: the program has a function that the analysis can't place
+# One more pass over the stores, returns and calls of one function (or of the
+# module, "<module>"). Returns the names of what changed.
+define kind_pass(unit) as:
+    G_KIND_OWN[0] is unit.own
+    G_KIND_OWN[1] is unit.module
+    G_KIND_OWN[2] is unit.both
+    local changed is {}
+    local again is 1
+    loop while again == 1:
+        again is 0
+        for store in unit.stores:
+            local kind is "any"
+            if store[1] != null:
+                kind is kind_in of [store[1], {}]
+            if (kind_raise of [unit.own, store[0], kind]) == 1:
+                again is 1
+        for looped in unit.loops:
+            if (kind_raise of [unit.own, looped[0], kind_of_each of [looped[1], {}]]) == 1:
+                again is 1
+        for store in unit.outward:
+            local kind is "any"
+            if store[1] != null:
+                kind is kind_in of [store[1], {}]
+            if (kind_raise of [g_module_kinds, store[0], kind]) == 1:
+                again is 1
+                changed[store[0]] is 1
+    if unit.returns != null:
+        for returned in unit.returns:
+            if (kind_raise of [g_result_kinds, unit.name, kind_in of [returned, {}]]) == 1:
+                changed[unit.name] is 1
+    for call in unit.calls:
+        if (kinds_of_arguments of [call[0], call[1]]) == 1:
+            (g_kind_units[call[0]]).due is 1
+    return changed
+
+define find_kinds(funcs, rest) as:
+    g_native_int is {}
+    g_kinds is {}
+    g_module_kinds is {}
+    g_result_kinds is {}
+    g_kind_units is {}
+    g_kinds_known is 1
+    G_KIND_OWN[0] is {}
+    G_KIND_OWN[1] is 1
+    G_KIND_OWN[2] is {}
+    # The callers of a function that is also a value aren't all known.
+    local as_value is copy_map of G_NESTED_BIND
+    for fn in funcs:
+        collect_fn_value_refs of [[fn[3], fn_defaults of fn], g_func_names, as_value]
+    collect_fn_value_refs of [rest, g_func_names, as_value]
+    local units is []
+    local module is {"name": "<module>", "own": g_module_kinds, "module": 1, "stores": [], "loops": [], "outward": [], "returns": null, "calls": [], "due": 1, "params": [], "both": {}}
+    note_kind_facts of [rest, module]
+    append of [units, module]
+    local module_stores is []
+    local shared is {}
+    for fn in funcs:
+        local name is fn[1]
+        local own is {}
+        local nested is g_nst_scope[name] != null
+        local unknown is nested or (as_value[name] == 1) or ((g_funcs[name])["nullok"] == 1)
+        for param in fn[2]:
+            own[param] is ""
+            if unknown:
+                own[param] is "any"
+        if nested and (g_nst_caps[name] != null):
+            for cap in g_nst_caps[name]:
+                if cap[1] != null:
+                    own[cap[1]] is "any"
+        local facts is {"name": name, "own": own, "module": 1, "stores": [], "loops": [], "outward": [], "returns": [], "calls": [], "due": 1, "params": fn[2], "both": {}}
+        if nested:
+            facts.module is 0
+        note_kind_facts of [fn[3], facts]
+        local returns is facts.returns
+        note_kind_facts of [fn_defaults of fn, facts]
+        local marked is {}
+        nst_declared of [fn[3], marked]
+        for looped in facts.loops:
+            if own[looped[0]] == null:
+                own[looped[0]] is ""
+                if g_module_names[looped[0]] == 1:
+                    (facts.both)[looped[0]] is 1
+        local inner is []
+        for store in facts.stores:
+            local var is store[0]
+            if ((own[var] == null) or ((facts.both)[var] == 1)) and (g_module_names[var] == 1) and (marked[var] != 1):
+                append of [facts.outward, store]
+                append of [module_stores, var]
+                if (facts.both)[var] == 1:
+                    append of [inner, store]       # in the loop, the loop's
+            else:
+                if own[var] == null:
+                    own[var] is ""
+                if (g_module_names[var] == 1) and ((list_contains of [fn[2], var]) == false):
+                    # Sometimes the function's own variable, sometimes the
+                    # module's.
+                    own[var] is "any"
+                    shared[var] is 1
+                append of [inner, store]
+        facts.stores is inner
+        local defaults is fn_defaults of fn
+        if defaults != null:
+            for k in range of (len of defaults):
+                if defaults[k] != null:
+                    append of [facts.stores, [(fn[2])[k], defaults[k]]]
+                    # Its own parameter and the later ones have no value yet.
+                    for later in (fn[2])[k:]:
+                        if (uses_ident of [defaults[k], later]) == 1:
+                            own[later] is "any"
+        g_kinds[name] is own
+        g_result_kinds[name] is ""
+        G_KIND_OWN[0] is own
+        if ((len of returns) == 0) or ((always_returns of fn[3]) == 0):
+            g_result_kinds[name] is "any"
+        g_kind_units[name] is facts
+        append of [units, facts]
+    # The module's variables: known only by what is stored in them.
+    for store in module.stores:
+        g_module_kinds[store[0]] is ""
+    for looped in module.loops:
+        g_module_kinds[looped[0]] is ""
+    for var in module_stores:
+        g_module_kinds[var] is ""
+    for var in keys of g_module_kinds:
+        if (G_TEXT_NAMES[var] == 1) or (shared[var] == 1) or ((module_public of var) == 1) or (g_func_names[var] == 1):
+            g_module_kinds[var] is "any"
+    if g_kinds_known == 0:
+        for table in concat of [[g_module_kinds, g_result_kinds], values of g_kinds]:
+            for name in keys of table:
+                table[name] is "any"
+        return 0
+    # Who has to look again when a module variable or a result changes.
+    local readers is {}
+    for unit in units:
+        local uses is {}
+        for part in [unit.stores, unit.loops, unit.outward, unit.calls]:
+            for row in part:
+                collect_idents_all of [row[1], uses]
+        if unit.returns != null:
+            collect_idents_all of [["block", unit.returns], uses]
+        for used in keys of uses:
+            if (g_module_kinds[used] != null) or (g_funcs[used] != null):
+                if readers[used] == null:
+                    readers[used] is []
+                append of [readers[used], unit]
+    local working is 1
+    loop while working == 1:
+        working is 0
+        for unit in units:
+            if unit.due == 1:
+                unit.due is 0
+                working is 1
+                for name in keys of (kind_pass of unit):
+                    if readers[name] != null:
+                        for reader in readers[name]:
+                            reader.due is 1
+    for table in concat of [[g_module_kinds, g_result_kinds], values of g_kinds]:
+        for name in keys of table:
+            if table[name] == "":
+                table[name] is "any"
+    G_KIND_OWN[0] is {}
+    G_KIND_OWN[1] is 1
+    G_KIND_OWN[2] is {}
+    return 0
+
+# Give the parameters and results of one kind their C types. A parameter stays
+# a Value if the function asks what happened to it, or if a loop has a variable
+# of that name.
+define type_by_kind(funcs) as:
+    for fn in funcs:
+        local name is fn[1]
+        local info is g_funcs[name]
+        local own is g_kinds[name]
+        if KIND_CTYPE[g_result_kinds[name]] != null:
+            info["ret"] is KIND_CTYPE[g_result_kinds[name]]
+        if ((uses_observer of fn[3]) == 1) or (g_last_askers[name] == 1) or ((has_interrogate of fn[3]) == 1):
+            continue
+        local loops is {}
+        collect_for_binders of [fn[3], loops]
+        local types is info["ptypes"]
+        for k in range of (len of types):
+            local param is (fn[2])[k]
+            if (types[k] == "gen") and (loops[param] != 1):
+                if own[param] == "int":
+                    types[k] is "int"
+                elif own[param] == "float":
+                    types[k] is "num"
+    return 0
+
 define emit_num(node, nm, bt, raw) as:
     local t is node[0]
     # #1637: a certain bool in a numeric position (an index, a bound, an
@@ -2659,10 +3180,10 @@ define emit_num(node, nm, bt, raw) as:
     # and unbox CHECKED: loud where the VM raises, never a silent 0/1.
     if (is_bool_expr of node) == 1:
         return "aot_num_ck_at(" + (emit_val of [node, nm, bt]) + ", \"" + (c_escape of (G_CUR_FN[0])) + ": bool\")"
-    local native is emit_native_int of node
+    local native is emit_native_int of [node, nm, bt]
     if native != "":
         return "((double)(" + native + "))"
-    if t == "binop" or t == "unary":
+    if t == "binop" or t == "unary" or t == "call" or t == "index":
         local fp is emit_native_float of [node, nm, bt]
         if fp != "":
             return fp
@@ -2942,10 +3463,10 @@ define emit_val(node, nm, bt) as:
         local _bv is emit_bool_c of [node, nm, bt]
         if _bv != "":
             return "make_bool(" + _bv + ")"
-    local native is emit_native_int of node
+    local native is emit_native_int of [node, nm, bt]
     if native != "":
         return "make_int(" + native + ")"
-    if _vn[0] == "binop" or _vn[0] == "unary":
+    if _vn[0] == "binop" or _vn[0] == "unary" or _vn[0] == "call" or _vn[0] == "index":
         local fp is emit_native_float of [node, nm, bt]
         if fp != "":
             return "make_float(" + fp + ")"
@@ -3711,8 +4232,11 @@ define emit_val_borrow_v(node, nm, bt, sibling) as:
 # short-circuit tests the same operands in the same order, and only the
 # truthiness of the operand it returns can reach a branch.
 define emit_cond_c(node, nm, bt) as:
-    if (is_num_expr of [node, nm, bt]) == 1:
-        return "(" + (emit_num of [node, nm, bt, 0]) + " != 0.0)"
+    local kind is kind_in of [node, nm]
+    if kind == "float":
+        return "(" + (as_float of [node, nm, bt]) + " != 0.0)"
+    if kind == "int":
+        return "(" + (as_int of [node, nm, bt]) + " != 0)"
     local bc is emit_bool_c of [node, nm, bt]
     if bc != "":
         return bc
@@ -3734,6 +4258,9 @@ define emit_cond_c(node, nm, bt) as:
         return cn1
     return "aot_truthy(" + (emit_val of [node, nm, bt]) + ")"
 
+# A nan is neither less, equal nor greater: only `!=` holds.
+ORDERED is {"<": " && _order != 2", "<=": " && _order != 2", ">": " && _order != 2", ">=": " && _order != 2", "==": "", "!=": ""}
+
 # #1637: the native C int of a bool-shaped expression, or "" when it has none
 # (a comparison with a boxed operand: its Value helper raises with the VM's
 # text and returns the bool singleton, so the caller boxes or tests that).
@@ -3753,19 +4280,21 @@ define emit_bool_c(node, nm, bt) as:
     if t == "binop":
         if CMP_OPS[n[1]] != 1:
             return ""
-        local ia is emit_native_int of n[2]
-        if ia != "":
-            local ib is emit_native_int of n[3]
-            if ib != "":
-                return "({ int64_t _il = " + ia + "; int64_t _ir = " + ib + "; _il " + n[1] + " _ir; })"
-        if ((is_num_expr of [n[2], nm, bt]) == 0) or ((is_num_expr of [n[3], nm, bt]) == 0):
+        local left is kind_in of [n[2], nm]
+        local right is kind_in of [n[3], nm]
+        if ((left != "int") and (left != "float")) or ((right != "int") and (right != "float")):
             return ""
-        local l is emit_num of [n[2], nm, bt, 0]
-        local r is emit_num of [n[3], nm, bt, 0]
-        if ((has_checked_num_read of [n[2], nm, bt]) == 1) or ((has_checked_num_read of [n[3], nm, bt]) == 1):
-            local cmp is (binfn of n[1]) + "(_sql, _sqr)"
-            return "aot_truthy(" + (ordered_operands of [(emit_val of [n[2], nm, bt]), "Value*", (emit_val of [n[3], nm, bt]), "Value*", 1, n[3], cmp]) + ")"
-        return ordered_operands of [l, "double", r, "double", 0, n[3], "_sql " + n[1] + " _sqr"]
+        # The VM compares an integer with a float exactly; -1, 0, 1, or 2 if
+        # the float is a nan.
+        if (left == "int") and (right == "float"):
+            local use is "({ int _order = eigs_cmp_int_float(_a, _b); _order " + n[1] + " 0" + ORDERED[n[1]] + "; })"
+            return "({ int64_t _a = " + (as_int of [n[2], nm, bt]) + "; double _b = " + (as_float of [n[3], nm, bt]) + "; " + use + "; })"
+        if (left == "float") and (right == "int"):
+            local use is "({ int _order = eigs_cmp_int_float(_b, _a); 0 " + n[1] + " _order" + ORDERED[n[1]] + "; })"
+            return "({ double _a = " + (as_float of [n[2], nm, bt]) + "; int64_t _b = " + (as_int of [n[3], nm, bt]) + "; " + use + "; })"
+        if left == "int":
+            return "({ int64_t _a = " + (as_int of [n[2], nm, bt]) + "; int64_t _b = " + (as_int of [n[3], nm, bt]) + "; _a " + n[1] + " _b; })"
+        return "({ double _a = " + (as_float of [n[2], nm, bt]) + "; double _b = " + (as_float of [n[3], nm, bt]) + "; _a " + n[1] + " _b; })"
     return ""
 
 define emit_cond(node, nm, bt) as:
@@ -3887,6 +4416,106 @@ define emit_observed_loop(node, ind, nm, bt, minits, gf) as:
         g_cell_home[cell] is null
     restore_name of [name, outside]
     return out + ind + "  } }\n"
+
+# A loop whose variable is its own (owns_variable) and only ever holds integers,
+# or only floats: a C variable (#422). `range` is counted instead of making its
+# list, which nothing else could see. "": the loop is of another kind.
+define emit_number_loop(node, ind, nm, bt, minits, gf) as:
+    local name is node[1]
+    if ((owns_variable of node) == 0) or ((cell_of of node) != null) or ((obs_name of name) == 1) or ((module_public of name) == 1):
+        return ""
+    local kind is (G_KIND_OWN[0])[name]
+    if (G_CUR_FN[0]) == "<module>":
+        kind is g_module_kinds[name]
+    if (KIND_CTYPE[kind] == null) or ((kind_of_each of [node[2], nm]) != kind):
+        return ""
+    local own is "_" + (cn of name)
+    local walked is number_loop_source of [node[2], own, nm, bt]
+    if (G_CUR_FN[0]) != "<module>":
+        if (g_cur_params[name] != 1) and (g_module_names[name] != 1) and ((G_BOUND_SO_FAR[0])[name] != 1) and (g_cur_active_for[name] != 1):
+            g_cur_fresh_for[name] is 1
+    local outside is forget_name of [name, nm, bt]
+    local raw is gf[name]
+    gf[name] is 0
+    nm[name] is 1
+    local boxed is "make_float(" + (cn of name) + ")"
+    if kind == "int":
+        g_int[name] is 1
+        g_native_int[name] is 1
+        boxed is "make_int(" + (cn of name) + ")"
+    local scoped is has_own_scope of node
+    if (G_CUR_FN[0]) == "<module>":
+        scoped is 1
+    g_cur_binder_traced[name] is scoped
+    g_cur_slot_for[name] is 1 - scoped
+    local out is ind + "{ " + walked[0] + "\n"
+    out is out + ind + "  for (int64_t _k" + own + " = 0; _k" + own + " < _n" + own + "; _k" + own + "++) {\n"
+    out is out + ind + "    " + KIND_CTYPE[kind] + " " + (cn of name) + " = " + walked[1] + ";\n"
+    if (g_bound_bit[name] == 1) and (g_cur_bound_bit[name] != 1):
+        out is out + ind + "    int " + (cn of name) + "$b = 1;\n"
+    out is out + (emit_own_scope of [name, boxed, g_emit_stmt_line[0], node[3], ind + "    ", nm, bt, minits, gf])
+    gf[name] is raw
+    restore_name of [name, outside]
+    return out + ind + "  } }\n"
+
+# The C code before such a loop, which declares `_n` + own, the number of its
+# passes, and what `_k` + own, the number of the pass, gives the variable.
+define number_loop_source(iter, own, nm, bt) as:
+    local n is unwrap of iter
+    local count is "int64_t _n" + own + " = "
+    local kind is kind_of_each of [n, nm]
+    if n[0] == "call":
+        local callee is unwrap of n[1]
+        if (callee[0] == "ident") and (callee[1] == "range") and (kind_builtin of "range"):
+            local out is "int64_t _s" + own + " = 1; "
+            local given is range_bounds of [n, nm]
+            if given == null:
+                out is out + "int64_t _r" + own + " = 0; " + count + "aot_range_count_of(" + (outer_env of []) + ", " + (emit_val of [n[2], nm, bt]) + ", &_r" + own + ", &_s" + own + ");"
+                return [out, "_r" + own + " + _k" + own + " * _s" + own]
+            for i in range of (len of given):
+                out is out + "int64_t _r" + (str of i) + own + " = " + (as_int of [given[i], nm, bt]) + "; "
+            local from is "0"
+            local to is "_r0" + own
+            if (len of given) >= 2:
+                from is "_r0" + own
+                to is "_r1" + own
+            if (len of given) == 3:
+                out is out + "_s" + own + " = _r2" + own + "; "
+            out is out + count + "aot_range_count(" + (outer_env of []) + ", " + (str of (len of given)) + ", " + from + ", " + to + ", &_s" + own + ");"
+            return [out, from + " + _k" + own + " * _s" + own]
+    if n[0] == "list":
+        local out is KIND_CTYPE[kind] + " _v" + own + "[" + (str of (len of n[1])) + "]; "
+        for i in range of (len of n[1]):
+            local value is ""
+            if kind == "int":
+                value is as_int of [(n[1])[i], nm, bt]
+            else:
+                value is as_float of [(n[1])[i], nm, bt]
+            out is out + "_v" + own + "[" + (str of i) + "] = " + value + "; "
+        return [out + count + (str of (len of n[1])) + ";", "_v" + own + "[_k" + own + "]"]
+    # The loop holds the buffer: the body can give its variable another value.
+    local walked is "_it" + own
+    local out is "Value* " + walked + " __attribute__((cleanup(aot_value_close))) = " + (emit_val of [iter, nm, bt]) + "; " + count + "aot_iter_len(" + walked + ");"
+    if (kind_in of [iter, nm]) == "buf":
+        return [out, "aot_buf_get_i(" + walked + ", _k" + own + ")"]
+    if (kind_in of [iter, nm]) == "bytes":
+        return [out, walked + "->data.bytes.data[_k" + own + "]"]
+    throw of "AOT internal error: a loop over numbers without a source of them"
+
+# The arguments of a call `range of …` if they are integers for certain, or null.
+define range_bounds(n, nm) as:
+    local given is [n[2]]
+    local arg is unwrap of n[2]
+    if arg[0] == "list":
+        if (len of arg) != 2:
+            return null
+        given is arg[1]
+    if ((len of given) == 0) or ((len of given) > 3):
+        return null
+    for bound in given:
+        if (kind_in of [bound, nm]) != "int":
+            return null
+    return given
 
 # The C expressions of the environments around the code being emitted that belong
 # to a scope inside the function, the innermost last.
@@ -4435,10 +5064,15 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
         local slot is str of node[1]
         local name is node[2]
         local note is ""
-        if node[3] == "num":
+        if (node[3] == "int") or (node[3] == "num"):
             if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
                 note is " " + (assignment_restamp of null) + "aot_trace_own(\"" + (history_key of name) + "\", " + (cn of name) + ");"
-            return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = " + (emit_num of [node[4], nm, bt, 0]) + ";" + note + " }\n"
+            local value is ""
+            if node[3] == "int":
+                value is as_int of [node[4], nm, bt]
+            else:
+                value is as_float of [node[4], nm, bt]
+            return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = " + value + ";" + note + " }\n"
         if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
             note is " " + (assignment_restamp of null) + "aot_trace_own_val(\"" + (history_key of name) + "\", " + (cn of name) + ");"
         return ind + "if (__argc <= " + slot + ") { " + (cn of name) + " = aot_default(&__default_" + slot + ", " + (emit_val of [node[4], nm, bt]) + ");" + note + " }\n"
@@ -4594,10 +5228,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 return ind + (bt_rebind of [name, (emit_call_num of [node[2], nm, bt])]) + bobs
             return ind + (bt_rebind of [name, (emit_val of [node[2], nm, bt])]) + bobs
         if g_native_int[name] == 1:
-            local nv is emit_native_int of node[2]
-            if nv == "":
-                nv is "aot_unbox_i64_owned(" + (emit_val of [node[2], nm, bt]) + ")"
-            return ind + (cn of name) + " = " + nv + ";\n"
+            local whole is ind + (cn of name) + " = " + (as_int of [node[2], nm, bt]) + ";\n"
+            if (traced_name of name) == 1:
+                whole is whole + ind + (assignment_restamp of null) + (trace_open of [name, ""]) + (cn of name) + ");\n"
+            return whole
         if nm[name] == 1:
             # #1637: a C-numeric name (a parameter whose body uses it as a
             # number) rebound to a CERTAIN bool. The VM stores the bool; a C
@@ -4629,7 +5263,7 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 # `print of x` after the call read 1 where the VM dies.
                 local _sbx is emit_num of [node[2], nm, bt, raw]
                 return ind + "if (" + (cn of name) + "$b) { " + (cn of name) + " = " + _sbx + "; } else { " + (cn of name) + "$loc = " + _sbx + "; " + (cn of name) + "$isloc = 1; }\n"
-            local asn is ind + (cn of name) + " = " + (emit_num of [node[2], nm, bt, raw]) + ";\n"
+            local asn is ind + (cn of name) + " = " + (as_float of [node[2], nm, bt]) + ";\n"
             if (bound_bit_of of [name, nm]) == 1:
                 asn is asn + ind + (cn of name) + "$b = 1;\n"
             # temporal: record the new value on the trace tape (prev / at-line)
@@ -4707,6 +5341,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if node[5] != g_emit_stmt_line[0]:
                     copexpr is "AOT_BINARY_LINE(" + (str of node[5]) + ", " + (str of node[5]) + ", " + copexpr + ")"
             return ind + "{ Value* _cat = " + (emit_val of [node[1], nm, bt]) + "; Value* _cai = " + (emit_val of [node[2], nm, bt]) + "; val_incref(_cat); val_incref(_cai); Value* _cal = aot_index_get(_cat, _cai); Value* _car = " + (emit_val of [node[3], nm, bt]) + "; Value* _cav = " + copexpr + "; aot_index_set(_cat, _cai, _cav); }\n"
+        local numbers is buffer_store of [node, ind, nm, bt]
+        if numbers != "":
+            return numbers
         local tgt is unwrap of node[1]
         if tgt[0] == "ident":
             if (bt[tgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1) and ((num_store_ok of [node[3], nm, bt]) == 1):
@@ -4879,6 +5516,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                     # this site would have called the unmangled one (#121).
                     local ea3 is emit_args of [node, callee[1], nm, bt]
                     return ind + "{ " + (ea3[0]) + (cn of callee[1]) + "(" + (ea3[1]) + "); }\n"
+            for ctype in ["int64_t", "double"]:
+                local direct is native_call of [node, ctype, nm, bt]
+                if direct != "":
+                    return ind + "(void)" + direct + ";\n"
         return ind + "{ Value* _r = " + (emit_val of [node, nm, bt]) + "; if (_r) val_decref(_r); }\n"
     if t == "if":
         local s is ind + "if (" + (emit_cond of [node[1], nm, bt]) + ") {\n"
@@ -4992,32 +5633,16 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             else:
                 tdv is emit_val of [node[1], nm, bt]
             return ind + "{ (void)(" + tdv + "); aot_for_owned_drain_to(NULL); aot_shutdown(__eigs_g); return 0; }\n"
+        if g_ret_type == "int64_t":
+            return emit_return of ["int64_t", (as_int of [node[1], nm, bt]), ind, ""]
+        if g_ret_type == "double":
+            return emit_return of ["double", (as_float of [node[1], nm, bt]), ind, ""]
         local rexpr is unwrap of node[1]
         if rexpr[0] == "ident":
             # Keep an owned result when the tensor frame exits.
             if g_tensor[rexpr[1]] == 1:
                 return emit_return of ["Value*", "aot_tensor_to_value(" + (read_cvar of rexpr[1]) + ")", ind, ""]
-        # numeric return -> a C double; anything else (list/str/dict/non-numeric)
-        # is a boxed Value*. Coerce the emitted value to the function's declared
-        # return type (g_ret_type) so the C is type-correct even when the body's
-        # per-variable inference disagrees with func_ret_type — e.g. a numeric
-        # expression returned from a Value* function boxes via make_num
-        # (value-preserving, byte-exact).
-        if (is_num_expr of [node[1], nm, bt]) == 1:
-            local nv is emit_num of [node[1], nm, bt, 0]
-            if g_ret_type == "Value*":
-                return emit_return of ["Value*", "make_float(" + nv + ")", ind, ""]
-            return emit_return of ["double", nv, ind, ""]
-        local vv is emit_val of [node[1], nm, bt]
-        if g_ret_type == "double":
-            # The unbox here is CHECKED (#100 item 3): func_ret_type now
-            # consults BOXED_RET_BUILTINS, so builtin-returning functions are
-            # Value* and never reach this coercion — whatever still does while
-            # the VM would return a non-number dies loudly, never aot_num's
-            # silent 0 (`return trim of v` printed 0 where the VM prints the
-            # string).
-            return emit_return of ["double", "aot_num_ck_at(" + vv + ", \"" + (c_escape of (G_CUR_FN[0])) + ": return\")", ind, ""]
-        return emit_return of ["Value*", vv, ind, ""]
+        return emit_return of ["Value*", (emit_val of [node[1], nm, bt]), ind, ""]
     if t == "break":
         if g_cur_try_depth > 0:
             throw of ("AOT: `break` inside a `try` body is not emitted yet -- the handler would stay pushed across the jump (round 153).")
@@ -5038,6 +5663,9 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
             return inner_loop
         if ((obs_name of node[1]) == 1) and ((owns_variable of node) == 1):
             return emit_observed_loop of [node, ind, nm, bt, minits, gf]
+        local counted is emit_number_loop of [node, ind, nm, bt, minits, gf]
+        if counted != "":
+            return counted
         # `for var in iter` — materialize the iterable (a list/buffer; `range of`
         # produces a list) and walk it by index, binding `var` boxed each step.
         # The loop var lives in the env (aot_set/aot_get), so numeric uses in the
@@ -9563,7 +10191,11 @@ define emit_source_args(node, fname, nm, bt) as:
     for k in range of argc:
         local s is ""
         local actual is unwrap of elems[k]
-        if (ptypes[k] != "num") and (actual[0] == "ident") and (((can_be_rebound of actual[1]) == 1) or (g_native_int[actual[1]] == 1)):
+        if ptypes[k] == "int":
+            s is as_int of [elems[k], nm, bt]
+        elif ptypes[k] == "num":
+            s is as_float of [elems[k], nm, bt]
+        elif (actual[0] == "ident") and (((can_be_rebound of actual[1]) == 1) or (g_native_int[actual[1]] == 1)):
             # A sibling argument or the callee can replace a module binding.
             # Keep the originally evaluated value alive through the call.
             # A native integer also needs an owned box at this boundary.
@@ -9590,7 +10222,7 @@ define emit_source_args(node, fname, nm, bt) as:
             else:
                 g_stmt_tmp_used is 1
                 s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
-        elif ((ptypes[k]) == "tensor") or ((ptypes[k]) == "dict") or ((ptypes[k]) == "gen"):
+        else:
             # pass the tensor/dict/generic Value BORROWED (callee doesn't consume
             # it): an ident reads the env without an incref (no per-call leak in
             # the hot path); any other argument is released with the statement.
@@ -9670,11 +10302,6 @@ define emit_source_args(node, fname, nm, bt) as:
                     # parameter: released at the end of the statement.
                     g_stmt_tmp_used is 1
                     s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
-        else:
-            try:
-                s is s + (emit_num of [elems[k], nm, bt, 0])
-            catch e:
-                throw of ("in call to '" + (module_fn_name of fname) + "' arg " + (str of k) + ": " + e)
         argl is (append of [argl, s])
     # The arity check leaves only defaulted slots to fill. Zero is the
     # dummy for both numeric and pointer parameters until the prologue.
@@ -9685,6 +10312,8 @@ define emit_source_args(node, fname, nm, bt) as:
     if argc >= 2:
         for hk in range of argc:
             if (needs_sequence of [elems[hk]]) == 1:
+                hazard is 1
+            elif ((ptypes[hk] == "int") or (ptypes[hk] == "num")) and ((unwrap of elems[hk])[0] != "ident") and ((unwrap of elems[hk])[0] != "num"):
                 hazard is 1
     # (round 193) a callee with defaults takes the static argument count last.
     local argc_sfx is ""
@@ -9703,6 +10332,8 @@ define emit_source_args(node, fname, nm, bt) as:
         local qt is "Value*"
         if (ptypes[qk]) == "num":
             qt is "double"
+        elif (ptypes[qk]) == "int":
+            qt is "int64_t"
         pre is pre + qt + " _sqa" + (str of qk) + " = " + (argl[qk]) + "; "
         if qk > 0:
             names is names + ", "
@@ -10339,6 +10970,10 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # tensor RHS) + tensor/dict params.
     g_dict is {}
     g_genp is {}
+    g_native_int is {}
+    G_KIND_OWN[0] is g_kinds[name]
+    G_KIND_OWN[1] is g_nst_scope[name] == null
+    G_KIND_OWN[2] is (g_kind_units[name]).both
     g_cur_genp_rebound is {}
     g_cur_observed_params is {}
     g_tensor is infer_tensors of [body, params]
@@ -10405,6 +11040,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
         else:
             fnm[params[k]] is 1
             fbt[params[k]] is 0
+            if ptype == "int":
+                g_native_int[params[k]] is 1
     # local buffers created in the body
     local lb is infer_buffers of [body, params]
     local lbn is keys of lb
@@ -10478,12 +11115,20 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # of the env value (a stuck spurious local), as a non-incrementing loop var.
     g_int is {}
     g_btmap is fbt
-    if g_observed == 0:
-        g_int is infer_int of [body, params, fnm, fbt]
-    local excluded is copy_map of g_module_names
-    for p in params:
-        excluded[p] is 1
-    g_native_int is native_counters of [body, ba, excluded, fnm]
+    # A variable that only holds integers, or only floats, is a C variable if
+    # nothing asks about its past and no read can come before its first value.
+    for v in keys of ba:
+        local kind is (g_kinds[name])[v]
+        if (kind != "int") and (kind != "float"):
+            continue
+        if (g_cur_params[v] == 1) or (_ffb[v] == 1) or (fnm[v] == 1) or (g_cur_bound_bit[v] != 1):
+            continue
+        if (fbt[v] == 1) or (g_tensor[v] == 1) or ((obs_name of v) == 1) or ((traced_name of v) == 1) or (g_interrogated_names[v] == 1):
+            continue
+        if (def_before_reads_c of [body, v, G_DBR_EMIT[0]]) == 1:
+            fnm[v] is 1
+            if kind == "int":
+                g_native_int[v] is 1
     for v in keys of g_native_int:
         g_int[v] is 1
     g_int is module_unclassify of g_int
@@ -10610,6 +11255,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
             local dkind is dpk
             if dpk == "buf":
                 dkind is "buffer"
+            elif dpk == "int":
+                dkind is "long"
             elif dpk == "num":
                 dkind is "double"
                 # (#126 follow-up) storage is decided PER NAME, so the dump
@@ -10686,8 +11333,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
         elif (ptypes[k]) == "tensor":
             # Borrowed input. The frame retains its tensor reference at entry.
             sig is sig + "Value* " + (cn of params[k]) + "$v"
-        elif g_int[params[k]] == 1:
-            sig is sig + "long " + (cn of params[k])
+        elif (ptypes[k]) == "int":
+            sig is sig + "int64_t " + (cn of params[k])
         else:
             sig is sig + "double " + (cn of params[k])
     if (fn_has_defaults of name) == 1:
@@ -10782,7 +11429,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
                 decls is decls + "    if (__argc <= " + (str of k) + ") " + (cn of params[k]) + " = make_null();\n"
         for k in range of (len of params):
             if pdefs[k] != null:
-                if (ptypes[k]) != "num":
+                if ((ptypes[k]) != "num") and ((ptypes[k]) != "int"):
                     decls is decls + "    AotForOwned __default_" + (str of k) + " __attribute__((cleanup(aot_owned_close))) = {0};\n"
                 local fill is ["_default", k, params[k], ptypes[k], pdefs[k]]
                 local at_ is G_FN_AT[name]
@@ -10982,7 +11629,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
         tailret is tailret + "    aot_for_owned_end(&__eigs_o.own);\n"
     if g_cur_genp_release != "":
         tailret is tailret + "    " + g_cur_genp_release + "\n"
-    if (finfo["ret"]) == "double":
+    if ((finfo["ret"]) == "double") or ((finfo["ret"]) == "int64_t"):
         tailret is tailret + "    return 0;\n"
     elif (finfo["ret"]) == "Value*":
         tailret is tailret + "    return NULL;\n"
@@ -11007,6 +11654,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
     g_lowerloc is 0
     g_boxshadow is {}
     g_cond_env is {}
+    G_KIND_OWN[0] is {}
+    G_KIND_OWN[1] is 1
     return _result
 
 # ---- the variables of an `unobserved:` block ----
@@ -11138,6 +11787,11 @@ define keep_files_apart(stmts) as:
     local named is names_in of code.texts
     for path in keys of code.files:
         note_file_names of [code.files[path], named]
+    G_TEXT_BINDS is {}
+    for tree in trees_of of code:
+        note_file_names of [tree, G_TEXT_BINDS]
+    if code.other == 1:
+        G_TEXT_BINDS["@any"] is 1
     G_TEXT_NAMES is {}
     for name in keys of (collect_assigns of [stmts, {}]):
         if (code.other == 1) or (named[(source_spelling of name)] == 1):
@@ -11148,6 +11802,8 @@ define keep_files_apart(stmts) as:
 
 # The module's variables that code run by the interpreter can find.
 G_TEXT_NAMES is {}
+# The names that it gives a value. "@any": some of it isn't known.
+G_TEXT_BINDS is {}
 
 # A name that can mean the function's variable or the one outside, the module's
 # or a builtin, and only the run shows which. aot_get_sh looks it up, so both
@@ -13309,6 +13965,8 @@ define return_boxed(name, call) as:
     local ret is (g_funcs[name])["ret"]
     if ret == "double":
         return "return make_float(" + call + "); "
+    if ret == "int64_t":
+        return "return make_int(" + call + "); "
     if ret == "Value*":
         return "return " + call + "; "
     return call + "; return make_null(); "
@@ -15759,6 +16417,8 @@ define emit_program(ast) as:
             # the environment knows about the others.
             if (nm[_bbn] == 1) or (bt[_bbn] == 1):
                 g_bound_bit[_bbn] is read_by_early_function of [_bbn, funcs]
+    find_kinds of [funcs, rest]
+    type_by_kind of funcs
     for k in range of (len of funcs):
         fdefs is fdefs + "\n" + (emit_function of [funcs[k], g_funcs[(funcs[k])[1]], nm, bt])
     local fc is ""
@@ -16041,6 +16701,8 @@ define emit_program(ast) as:
             wpre is wpre + "int __supplied = aot_argc(__a, " + wpc + "); aot_check_arity(__supplied, " + wreq + ", " + wpc + "); "
             if (wi["ret"]) == "double":
                 wraps is wraps + wpre + "double __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_float(__wr); }\n"
+            elif (wi["ret"]) == "int64_t":
+                wraps is wraps + wpre + "int64_t __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return make_int(__wr); }\n"
             elif (wi["ret"]) == "Value*":
                 wraps is wraps + wpre + "Value* __wr = " + wcallm + "; aot_tmp_drain_to(__wtm); return __wr; }\n"
             else:

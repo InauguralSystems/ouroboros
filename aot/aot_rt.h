@@ -22,6 +22,9 @@
 #include <string.h>
 #include <setjmp.h>      /* round 153: try/catch handlers */
 #include <sys/mman.h>
+/* A thread keeps the address of its current line, and no function runs on two
+ * threads: gcc asks once per function. aot_boot comes before the first use. */
+int *trace_current_line_addr(void) __attribute__((const));
 
 /* ---- THE raw number readers ----
  * Numeric contexts that explicitly require a C double (buffers, tensors)
@@ -31,10 +34,16 @@ static void __attribute__((noinline, cold, noreturn)) aot_unproven_number(const 
     fprintf(stderr, "AOT internal error: %s read as a number holds type %d\n", what, type);
     exit(1);
 }
+/* The compiler has worked out that this value is an integer (a float). */
 static inline int64_t aot_unbox_i64_owned(Value *v) {
-    if (!v || v->type != VAL_INT)
-        aot_unproven_number("an int64 assignment", v ? (int)v->type : -1);
-    int64_t value = eigs_number_arg(v, "int64 assignment").value.i64;
+    if (!v || v->type != VAL_INT || v->handle_kind) aot_unproven_number("an integer", v ? (int)v->type : -1);
+    int64_t value = VAL_I64_RAW(v);
+    val_decref(v);
+    return value;
+}
+static inline double aot_unbox_f64_owned(Value *v) {
+    if (!v || v->type != VAL_FLOAT) aot_unproven_number("a float", v ? (int)v->type : -1);
+    double value = VAL_F64_RAW(v);
     val_decref(v);
     return value;
 }
@@ -1852,6 +1861,27 @@ static inline int64_t aot_i64_neg(int64_t x) {
     }
     return -x;
 }
+/* `//` rounds down, and the remainder has the divisor's sign. */
+static inline int64_t aot_i64_div(int64_t a, int64_t b) {
+    if (b == 0) {
+        rt_error(EK_VALUE, g_trace_current_line, "division by zero");
+        return 0;
+    }
+    if (b == -1 && a == INT64_MIN) {
+        rt_error(EK_VALUE, g_trace_current_line, "integer overflow in '//'");
+        return 0;
+    }
+    int64_t rest = a % b;
+    return a / b - (rest != 0 && ((rest < 0) != (b < 0)));
+}
+static inline int64_t aot_i64_mod(int64_t a, int64_t b) {
+    if (b == 0) {
+        rt_error(EK_VALUE, g_trace_current_line, "modulo by zero");
+        return 0;
+    }
+    int64_t rest = b == -1 ? 0 : a % b;
+    return rest != 0 && ((rest < 0) != (b < 0)) ? rest + b : rest;
+}
 
 /* + - * and the comparisons of two integers, by far the commonest operands.
  * Returns 0 for every other operator and on overflow: the runtime does those. */
@@ -1940,6 +1970,13 @@ static inline double aot_ddiv_uf(double a, double b) {
 static inline double aot_dmod(double a, double b) {
     AotErrorSilence silence; aot_error_silence_begin(&silence);
     EigsSlot result = eigs_op_binary(EIGS_OP_MOD, slot_from_f64(a), slot_from_f64(b));
+    aot_error_silence_end(&silence);
+    if (g_has_error) aot_error_exit();
+    return aot_slot_num_proven(result);
+}
+static inline double aot_f64_div(double a, double b) {
+    AotErrorSilence silence; aot_error_silence_begin(&silence);
+    EigsSlot result = eigs_op_binary(EIGS_OP_IDIV, slot_from_f64(a), slot_from_f64(b));
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
     return aot_slot_num_proven(result);
@@ -3059,8 +3096,15 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
     do { if (g_trace_hist) trace_assign_filtered(AOT_KEY(key), slot); } while (0)
 #define aot_trace_own_val(name, val) \
     do { Value *__kept = (val); AOT_RECORD(name, eigs_container_slot(__kept)); } while (0)
+/* The C type of `v` says whether it is an integer or a float. */
 #define aot_trace_own(name, v) \
-    do { double __kept = (v); AOT_RECORD(name, slot_from_f64(__kept)); } while (0)
+    do { \
+        if (g_trace_hist) { \
+            EigsSlot __kept = _Generic((v), int64_t: slot_from_int, default: slot_from_f64)(v); \
+            trace_assign_filtered(AOT_KEY(name), __kept); \
+            slot_decref(__kept); \
+        } \
+    } while (0)
 /* The history of a name holds the assignments of every variable called that,
  * but the count belongs to the module's. Parameters, loop variables and
  * comprehension variables leave it alone. */
@@ -4633,6 +4677,42 @@ static Value *aot_iter_get(Value *v, long k) {   /* owned element k */
     rt_error(EK_TYPE, g_trace_current_line,
              "'for' requires a list or buffer, got %s", val_type_name(v->type));
     return make_null(); /* unreachable */
+}
+
+/* `for i in range of …` that counts in C (#422): how many elements
+ * builtin_range would put into the list. A step of 0 counts as 1 there. What it
+ * refuses, it gets to refuse, with its own error. */
+static __attribute__((noinline, cold)) void aot_range_refused(Env *g, int given, int64_t from, int64_t to, int64_t step) {
+    Value *arg = make_int(to);
+    if (given > 1) {
+        Value *bounds = make_list(given);
+        list_append_owned(bounds, make_int(from));
+        list_append_owned(bounds, arg);
+        if (given > 2) list_append_owned(bounds, make_int(step));
+        arg = bounds;
+    }
+    val_decref(aot_call_name(g, "range", arg));
+}
+static inline int64_t aot_range_count(Env *g, int given, int64_t from, int64_t to, int64_t *step) {
+    int64_t by = *step;
+    if (from == (int)from && to == (int)to && by == (int)by) {
+        if (by == 0) by = *step = 1;
+        int64_t count = by > 0 ? (to - from + by - 1) / by : (from - to - by - 1) / -by;
+        if (count <= 1000000) return count;
+    }
+    aot_range_refused(g, given, from, to, *step);
+    return 0;
+}
+/* The same for bounds whose kind shows only now. Takes `arg` over. */
+static int64_t aot_range_count_of(Env *g, Value *arg, int64_t *from, int64_t *step) {
+    if (arg->type == VAL_INT)
+        return aot_range_count(g, 1, 0, aot_unbox_i64_owned(arg), step);
+    Value *all = aot_call_name(g, "range", arg);
+    int64_t count = all->data.list.count;
+    if (count > 0) *from = aot_unbox_i64_owned(list_get_owned(all, 0));
+    if (count > 1) *step = aot_unbox_i64_owned(list_get_owned(all, 1)) - *from;
+    val_decref(all);
+    return count;
 }
 
 /* Comprehensions retain one lexical slot across iterations. Register the
