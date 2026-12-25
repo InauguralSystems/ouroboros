@@ -1,0 +1,13 @@
+# `when is` in a parameter's default: 1 for a value the caller gave, and one
+# more once the parameter's own default has run.
+define counts(g, p is (when is g), q is [(when is g), (when is p), (when is q)]) as:
+    return [p, q]
+print of (counts of 1)
+print of (counts of [1, 2])
+print of (counts of [1, 2, 3])
+define assigned_later(p, q is (when is p)) as:
+    p is p + q
+    p is p + q
+    return [p, q, (when is p), (when is q)]
+print of (assigned_later of 5)
+print of (assigned_later of [5, 6])

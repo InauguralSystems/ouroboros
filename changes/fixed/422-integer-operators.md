@@ -1,1 +1,1 @@
-- Compiled `+`, `-`, `*` and comparisons of two integers no longer go through the runtime's general operator. The program in #422, `fib of 27`, takes 394 million instructions instead of 922 million.
+- Compiled `+`, `-`, `*` and comparisons of two integers no longer go through the runtime's general operator.

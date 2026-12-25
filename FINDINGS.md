@@ -268,6 +268,11 @@ self-hosted compiler reproduces the bytecode of its front-end, its codegen, and 
 test program byte-for-byte — verified by `test/bootstrap.eigs`. The language
 reproduces its entire toolchain.
 
+*Correction:* until F-OURO-53 the test compared the C-hosted compiler with
+itself. What a descriptor defines ends with it, so the calls after the two
+self-compiled halves reached the original again. Now the self-compiled compiler
+does the work inside its own unit and signs it.
+
 ## Slice 6 (interrogatives + temporal) — DONE
 
 Closed the front-end grammar mismatch with C. The vendored front-end's old
@@ -296,6 +301,9 @@ history flags); ouroboros's codegen tracks `USES_HISTORY` and `ouro_run` calls
 `record_history of 1` before running such a program — mirroring how the C
 compiler auto-enables it. All interrogative and temporal forms now match the C
 evaluator byte-for-byte.
+
+*Superseded:* the runtime now finds the questions in the bytecode it is given
+(`chunk_arm_temporal`), so `USES_HISTORY`, `ouro_run` and that call are gone.
 
 ## AOT tensor-value layer + the flatten-bound finding
 
@@ -1060,6 +1068,8 @@ test/programs/listcomp_interr_boundary.eigs pins the null AND the
 arming-interplay contrast (an outer interrogate name-binds y, after
 which the inside query answers) — oracle-verified, failing at the
 round-2 cut.
+Superseded: since EigenScript#1075 a question inside a comprehension is the
+function's own, the VM answers it, and the fixture pins that (F-OURO-53).
 
 STILL-UNSUPPORTED envelope at the self-host tier, previously untracked:
 `match` (OP_MATCH), `import` (OP_IMPORT) and `unobserved:` (the signature
@@ -3383,7 +3393,16 @@ order was fine.
   before the module has assigned that one (`t1074`: 0.0, or a crash for the
   element of a buffer). Defaults run one after the other: a parameter that has
   no value yet reads as null, also in its own default, and each value is filed
-  under the line where its default stands (`t1087`).
+  under the line of its default (`t1087`), which is the line of the outermost
+  operator, `of`, field or bracket (`t1103`). The VM has one exception, copied
+  here (EigenScript#3322, `t1115_default_line_gap`): the second of two defaults
+  on one line has no line of its own when the caller gives the first one. Until
+  its first call, jump or loop it belongs to the line of the call.
+- *A function has its name once its `define` has run* (#439, `defined_check`).
+  A use before that raises "undefined variable", as in the VM. If the name is
+  also a builtin's, it would mean the builtin until then: such a program is
+  refused when the use is at the top level, and stops when the use is in a
+  function (`late_define_builtin`, in `refuse/` and `rtrefuse/`).
 - *A builtin's name means the builtin* until the program's own variable is there,
   so a module variable of that name that can be read earlier stays in the
   environment (`read_by_early_function`), where the builtin is found. In a
@@ -3414,7 +3433,8 @@ by name (`too_many_variables_asked`).
 
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
 `t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
-`t1084`–`t1088` and `t1093`–`t1100`; `leak/l20_for_left_early`,
+`t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107` and `t1115`;
+`leak/l20_for_left_early`,
 `leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
 are in `t1048`–`t1053`. Up to `t1078`, the compiler before this fix crashes in
@@ -3459,7 +3479,12 @@ print of (prev of x)               VM 2   AOT 1
   that name (`t1065`).
 - *A question in a function of an imported module* asks where a read of the name
   would look: the function's own `local` once there is one, else the module's
-  variable (`t1066`).
+  variable (`t1066`). An assignment to it from outside (`mod.x is v`) counts, but
+  is not in the history (`t1117`).
+- *What a module does counts for the whole program*, whatever its names are called
+  inside the compiler (`mentions_builtin`): threads, `eval`, `load_file`,
+  `state_at`. With a module used as a value (`kept is [mod]`) they went unnoticed
+  (`t1111`–`t1114`).
 - *`state_at` sees every name* (#437), so a program that mentions it records all.
 - *A loaded file that assigns the program's variables* assigns the ones that
   compiled code uses.
@@ -3477,10 +3502,11 @@ no harm (`t1101`).
 variables (#484). A variable that the text makes in a function is still there
 after the call (#507).
 
-**Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`, `t1066`
-and `t1101`. The compiler before this fix gives wrong answers in `t1024`,
-`t1025`, `t1031`, `t1033`, `t1061` and `t1066`, stops with an error in `t1029`,
-passes `t1101` and refuses the others.
+**Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
+`t1066`, `t1101`, `t1111`–`t1114` and `t1117`. Up to `t1101`, the compiler
+before this fix gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`,
+`t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses
+the others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 
@@ -3546,35 +3572,80 @@ them, and most are older than the change that added the first tests here.
 - *`observe of x`* asks about the variable, like the other questions. It was a call
   of the builtin with the value, which always answers the same.
 
-**Refused:** a question about `__loop_iterations__` other than its value. The VM
-counts its assignments, which this compiler makes at other places.
+- *Such a question needs an error handler*, and a call has eight. When the program
+  uses all eight, the question is asked from a function made for it
+  (`cg_ask_elsewhere`).
+- *A question about the past* (`where`, `why` or `how is x at LINE`, `when N`)
+  looks the value up first: without one the answer is null (`cg_ask_past`).
+- *A closure sees names where `compiler.c` looks for them* (`cg_scan_captures`):
+  not in conditions, the list of a `for`, the subject of a `match` or a question.
+  Nothing looks into the patterns of a `case` (`cg_parts_but_patterns`, a gap of
+  the VM: EigenScript#3323).
+- *Parameters and the names of a pattern are not nodes* (`cg_parts`): a variable
+  called `func` or `lambda` used to stop the compiler or hide what followed.
+- *The name of an import is a variable of its own*, not one that a function
+  assigns to.
+- *`dispatch of [table, key, x]`* is one instruction unless the file binds the
+  name, so what another file makes of it changes nothing. The AOT compiler has the
+  same rule (`fix_dispatch`, `t1119`, `t1121`).
+- *A default's line* is the one described in F-OURO-50, with its exception; an
+  error in a lambda names the lambda's line.
+- *A loop or branch over 65535 bytes* is refused with its line.
+- *The front-end's limits* are the parser's (#469): 16 parameters, 64 cases, 63
+  nested levels, 8 nested `try`.
 
-**Not the same yet:** the line of an error in an expression over several lines is
-the statement's (the VM has the operator's), and the file of an error is
-`<native>`.
+**Refused:** a question about `__loop_iterations__` other than its value. The VM
+counts its assignments, which this compiler makes at other places. And a closure
+or default that asks how often a variable was assigned (`when is x`), in a
+program that also asks about the past of that name: only a store that isn't
+recorded leaves that count alone.
+
+**Not the same yet:**
+
+- The line of an error in an expression over several lines is the statement's (the
+  VM has the operator's).
+- The program runs inside a call of `vm_run_bytecode`, below the compiler's own
+  variables. So the file of an error is `<native>`, its frames include the
+  compiler's, an undefined name that the compiler defines (`cg_...`) isn't
+  undefined, `load_file` starts at the compiler's folder and its file doesn't see
+  the program's variables, and `task_join` can't wait. All of it needs a way to
+  run a program from bytecode as the main one (EigenScript#3324).
+- In text that `eval` runs, a question about the past of a variable that the
+  program itself never asks about: null in the VM. Here every assignment is
+  recorded once something asks about any past: the runtime can't tell which names
+  a descriptor asks about, so it keeps them all.
+- `where`, `why` or `how is x at LINE` stops with "observer state of x is
+  unrecorded" when the value in the history belongs to another call or to another
+  variable of that name.
+- Calling a missing field says "cannot call null", without the field's name.
 
 **Fixtures.** `test/programs/leaving_loops`, `nested_loop_counts`,
 `loop_variables`, `loop_rules_upstream` (the four programs of #497),
-`slot_or_name`, `default_lines`, `parameter_questions` and
-`observer_questions`.
+`listcomp_interr_boundary`, `slot_or_name`, `default_lines`,
+`parameter_questions`, `observer_questions`, `closure_questions`, `node_names`,
+`questions_in_try`, `default_counts`, `dispatch_fixed` and `parser_limits`; the
+gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
+for a jump" and "refused by name" in `test/run.sh`.
 
 ## F-OURO-54 — almost every number was a box on the heap — FIXED (#422)
 
 **BUG.** While every number was a double, a parameter that got numbers was a C
 `double`. Since the runtime tells integers from floats (#393), that is wrong
 above 2^53, and such parameters went back to `Value*`: each argument, local and
-`n - 1` was allocated. `fib of 27` took 921 million instructions, before that
+`n - 1` was allocated. `fib of 27` took 922 million instructions, before that
 149 million. The suites compare output, so nothing went red.
 
 **Now.** `find_kinds` works out for each parameter, result, local and module
-variable what it can hold: "int", "float", "buf", "bytes" or "any". It goes over
-all stores, returns, loops and calls of the program until nothing changes and
-starts from "nothing arrives here", so that a recursive function doesn't stand
-in its own way. A name that something else can reach is "any": a function used
-as a value, a captured variable, a module's public name, a name in interpreted
-text. "int" becomes `int64_t`, "float" `double`; `emit_native_int` and
-`emit_native_float` emit the operators with the VM's rules (`aot_i64_add` and
-its siblings raise). `fib of 27` takes 53 million instructions.
+variable what it can hold: "int", "float", "buf", "bytes", "num" (now one kind
+of number, now the other) or "any". It goes over all stores, returns, loops and
+calls of the program until nothing changes and starts from "nothing arrives
+here", so that a recursive function doesn't stand in its own way. A name that
+something else can reach is "any": a function used as a value, a captured
+variable, a module's public name, a name in interpreted text. A parameter,
+result, local or loop variable with "int" becomes an `int64_t`, with "float" a
+`double`; `emit_native_int` and `emit_native_float` emit the operators with the
+VM's rules (`aot_i64_add` and its siblings raise). `fib of 27` takes 53 million
+instructions.
 
 **A wrong kind stays loud.** Everything stored in such a C variable is native
 code of the same kind or goes through `aot_unbox_i64_owned` or
@@ -3584,11 +3655,15 @@ what is walked, not by the kind of the element. (An early version took every
 other integer source for a byte_buffer; DMG ran into it, 400 random programs
 hadn't.)
 
-**What it doesn't reach.** Elements of lists and fields of dicts have no kind:
-one would have to prove it for every store in the program. DMG keeps its state
-in a dict, so its K stays far above `aot/k_budget.txt` (#333).
+**What it doesn't reach.** Variables of the program's top level stay in the
+environment, except loop variables and simple counters, although their kind is
+known: a hot loop belongs in a function. Elements of lists and fields of dicts
+have no kind: one would have to prove it for every store in the program. DMG
+keeps its state in a dict, so its K stays far above `aot/k_budget.txt` (#333).
 
 **Fixtures.** `t1079_number_kinds`, `t1080_number_loops`,
-`t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1083_number_prototypes`
-with `number_kind_emission.py`, which reads the emitted C, and `call_cost.py` with
-`aot/call_budget.txt`, which counts instructions.
+`t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1104_callee_order`,
+`t1105_builtin_name_bound`, `t1108_index_kinds`, `t1109_field_kinds`,
+`t1120_no_result`, `t1083_number_prototypes` with `number_kind_emission.py`,
+which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
+counts instructions.

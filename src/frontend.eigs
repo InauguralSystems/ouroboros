@@ -270,6 +270,7 @@ define _tokenize_at(source, original, offset, nesting) as:
                     # Emit indent/dedent
                     current_indent is indent_stack[(len of indent_stack) - 1]
                     if spaces > current_indent:
+                        _p_limit of [(len of indent_stack), 64, line, "indent too deep (max 64 levels)"]
                         append of [indent_stack, spaces]
                         append of [tokens, ["indent", null, line]]
                     else:
@@ -685,7 +686,9 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["index_assign", target, index, expr]          (5th elem: compound base op)
 #   ["destructure", [names], expr]
 #   ["func", name, [params], body, [defaults], [lines]]
-#                                  (defaults: expr or null per param, and its line)
+#                                  (defaults: expr or null per param; lines:
+#                                  [its own (see _parser_new), 1 = parts of it
+#                                  are on others])
 #   ["lambda", [params], body_expr]
 #   ["match", expr, [[pattern, body, line], ...]]
 #   ["break"]
@@ -696,8 +699,12 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["interrogate", kind, expr]
 #   ["predicate", kind]
 
+# The tokens, the position, and the line of the expression that was parsed last:
+# as in parser.c, the line of its outermost operator, `of`, `[`, field name or
+# bracket, or else of its first token. Parentheses don't count. Last, how many
+# `try` bodies of the same function are open.
 define _parser_new(tokens) as:
-    return [tokens, 0]
+    return [tokens, 0, 0, 0]
 
 define _p_pos(p) as:
     return p[1]
@@ -724,19 +731,25 @@ define _p_op_line(p) as:
         return 0
     return tok[2]
 
-# The line of the expression that starts here; in parentheses, of what they hold.
-define _p_expr_line(p) as:
-    local at is p[1]
-    loop while (at < (len of p[0])) and ((p[0][at])[0] == "lparen"):
-        at is at + 1
-    if at >= (len of p[0]):
-        return 0
-    return (p[0][at])[2]
+# Does a token from `first` up to here give an expression a line other than `line`?
+define _p_spans(p, first, line) as:
+    loop while first < p[1]:
+        local tok is p[0][first]
+        if (tok[2] != line) and (not (has_key of [_no_line, tok[0]])):
+            return 1
+        first is first + 1
+    return 0
+_no_line is {"lparen": 1, "rparen": 1, "rbracket": 1, "rbrace": 1, "comma": 1, "colon": 1}
 
 # The VM restores the line left by the evaluated RHS after a successful
-# operator. Capture the parser cursor after that RHS as the scoped-line end.
+# operator. That is the line of its last token, a bracket that closes aside.
 define _p_finish_binop(node, p) as:
-    append of [node, (_p_cur of p)[2]]
+    local last is p[1] - 1
+    loop while has_key of [_no_line, (p[0][last])[0]]:
+        last is last - 1
+    append of [node, (p[0][last])[2]]
+    if node[4] > 0:
+        set_at of [p, 2, node[4]]
     return node
 
 define _p_peek_at(p, offset) as:
@@ -763,6 +776,12 @@ define _is_reserved_dunder(name) as:
     if n < 5:
         return 0
     return ((char_at of [name, 0]) == "_") and ((char_at of [name, 1]) == "_") and ((char_at of [name, n - 2]) == "_") and ((char_at of [name, n - 1]) == "_")
+
+# The C parser's limits: MAX_INDENT, MAX_PARAMS, MAX_MATCH_CASES. Is there room
+# for one more?
+define _p_limit(count, most, line, what) as:
+    if count >= most:
+        throw of ("ouroboros: Parse error line " + (str of line) + ": " + what)
 
 define _p_dunder_error(tok) as:
     if _is_reserved_dunder of tok[1]:
@@ -958,18 +977,16 @@ define _p_parse_statement(p) as:
                     if ((_p_cur of p)[0]) == "report":
                         _p_report_error of [(_p_cur of p), 0]
                     _p_dunder_error of (_p_cur of p)
+                    _p_limit of [(len of params), 16, (_p_cur of p)[2], "function exceeds 16 parameters"]
                     append of [params, (_p_cur of p)[1]]
                     _p_advance of p
                     has_default is 0
                     if (_p_peek_type of p) == "kw":
                         if (_p_peek_val of p) == "is":
                             _p_advance of p
-                            local dflt_line is _p_expr_line of p
-                            local dflt is _p_parse_expr of p
-                            if (dflt[0] == "binop") and ((len of dflt) > 4) and (dflt[4] > 0):
-                                dflt_line is dflt[4]
-                            append of [default_lines, dflt_line]
-                            append of [param_defaults, dflt]
+                            local dflt_first is p[1]
+                            append of [param_defaults, _p_parse_expr of p]
+                            append of [default_lines, [p[2], _p_spans of [p, dflt_first, p[2]]]]
                             has_default is 1
                             if first_default < 0:
                                 first_default is (len of params) - 1
@@ -990,7 +1007,10 @@ define _p_parse_statement(p) as:
                     _p_advance of p
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
+            local tries is p[3]
+            set_at of [p, 3, 0]
             body is _p_parse_block of p
+            set_at of [p, 3, tries]
             return ["_line", _stmt_line, ["func", name, params, body, param_defaults, default_lines]]
 
         # if
@@ -1062,7 +1082,12 @@ define _p_parse_statement(p) as:
             _p_advance of p
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
+            # compiler.c: a call has eight handlers (MAX_TRY_HANDLERS).
+            if p[3] >= 8:
+                throw of ("Compile error line " + (str of _stmt_line) + ": 'try' nested more than 8 deep (handler stack limit)")
+            set_at of [p, 3, p[3] + 1]
             try_body is _p_parse_block of p
+            set_at of [p, 3, p[3] - 1]
             _p_skip_newlines of p
             local catch_line is (_p_cur of p)[2]
             _p_expect_kw of [p, "catch"]
@@ -1109,6 +1134,7 @@ define _p_parse_statement(p) as:
                 if (_p_peek_val of p) != "case":
                     break
                 local case_line is (_p_cur of p)[2]
+                _p_limit of [(len of cases), 64, case_line, "match exceeds 64 cases"]
                 _p_advance of p
                 # Pattern: _ is wildcard
                 pattern is null
@@ -1244,6 +1270,8 @@ define _p_parse_statement(p) as:
 # The opening `[` is already consumed. `start`/`end` may be omitted (`t[:e]`,
 # `t[s:]`, `t[:]`) -> null, matching the C parser's AST_SLICE (NULL ends).
 define _p_parse_bracket(p, target) as:
+    local line is (_p_cur of p)[2]
+    _p_advance of p
     start is null
     if (_p_peek_type of p) != "colon":
         start is _p_parse_expr of p
@@ -1253,8 +1281,10 @@ define _p_parse_bracket(p, target) as:
         if (_p_peek_type of p) != "rbracket":
             last is _p_parse_expr of p
         _p_expect of [p, "rbracket"]
+        set_at of [p, 2, line]
         return ["slice", target, start, last]
     _p_expect of [p, "rbracket"]
+    set_at of [p, 2, line]
     return ["index", target, start]
 
 # ---- Expression parser (precedence climbing) ----
@@ -1265,10 +1295,12 @@ define _p_parse_expr(p) as:
 define _p_parse_pipe(p) as:
     left is _p_parse_or of p
     loop while (_p_peek_type of p) == "pipe":
+        local line is (_p_cur of p)[2]
         _p_advance of p
         fn is _p_parse_or of p
         # a |> b desugars to b of a
         left is ["call", fn, left]
+        set_at of [p, 2, line]
     return left
 
 define _p_parse_or(p) as:
@@ -1301,8 +1333,7 @@ define _p_parse_and(p) as:
 define _p_parse_not(p) as:
     if (_p_peek_type of p) == "kw":
         if (_p_peek_val of p) == "not":
-            _p_advance of p
-            return ["unary", "not", _p_parse_not of p]
+            return _p_prefix of [p, "not", _p_parse_not]
     return _p_parse_comparison of p
 
 define _p_parse_comparison(p) as:
@@ -1457,13 +1488,17 @@ define _p_parse_mul(p) as:
 # `not` is handled by _p_parse_not above, below comparisons (#307).
 define _p_parse_unary(p) as:
     if (_p_peek_type of p) == "op":
-        if (_p_peek_val of p) == "-":
-            _p_advance of p
-            return ["unary", "-", _p_parse_unary of p]
-        if (_p_peek_val of p) == "~":
-            _p_advance of p
-            return ["unary", "~", _p_parse_unary of p]
+        local op is _p_peek_val of p
+        if (op == "-") or (op == "~"):
+            return _p_prefix of [p, op, _p_parse_unary]
     return _p_parse_call of p
+
+define _p_prefix(p, op, parse) as:
+    local line is (_p_cur of p)[2]
+    _p_advance of p
+    local node is ["unary", op, parse of p]
+    set_at of [p, 2, line]
+    return node
 
 define _p_parse_call(p) as:
     # parse_relation's `callee` snapshot: the token that starts the primary,
@@ -1482,6 +1517,7 @@ define _p_parse_call(p) as:
     loop while parsing == 1:
         if (_p_peek_type of p) == "kw":
             if (_p_peek_val of p) == "of":
+                local line is (_p_cur of p)[2]
                 _p_advance of p
                 # RHS is unary-or-tighter, matching the C parser
                 # (parser.c parse_relation): `of` does not absorb trailing
@@ -1497,6 +1533,7 @@ define _p_parse_call(p) as:
                     if arg[0] != "ident":
                         _p_report_error of [callee_tok, 1]
                 left is ["call", left, arg]
+                set_at of [p, 2, line]
             else:
                 parsing is 0
         else:
@@ -1512,10 +1549,10 @@ define _p_postfix_full(p, node) as:
     loop while chaining == 1:
         if (_p_peek_type of p) == "dot":
             _p_advance of p
+            set_at of [p, 2, (_p_cur of p)[2]]
             local dkey is _p_expect_dot_key of p
             node is ["dot", node, dkey]
         elif (_p_peek_type of p) == "lbracket":
-            _p_advance of p
             node is _p_parse_bracket of [p, node]
         else:
             chaining is 0
@@ -1523,16 +1560,17 @@ define _p_postfix_full(p, node) as:
 
 define _p_postfix_brackets(p, node) as:
     loop while (_p_peek_type of p) == "lbracket":
-        _p_advance of p
         node is _p_parse_bracket of [p, node]
     return node
 
 define _p_parse_primary(p) as:
     tt is _p_peek_type of p
+    local line is (_p_cur of p)[2]
 
     if tt == "num":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
         # C: numeric literals take [idx] postfix only — `1.5.x` / `[1,2].x`
         # style dot-postfix is a parse error at the canonical parser.
         return _p_postfix_brackets of [p, ["num", tok[1]]]
@@ -1540,11 +1578,13 @@ define _p_parse_primary(p) as:
     if tt == "str":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
         # C: string literals take [idx] postfix only.
         return _p_postfix_brackets of [p, ["str", tok[1]]]
 
     if tt == "null":
         _p_advance of p
+        set_at of [p, 2, line]
         return ["null"]
 
     # #1637: `true`/`false` are boolean literals -- keywords in the contiguous
@@ -1555,6 +1595,7 @@ define _p_parse_primary(p) as:
     if (tt == "kw") and (((_p_peek_val of p) == "true") or ((_p_peek_val of p) == "false")):
         local bool_tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
         if bool_tok[1] == "true":
             return ["bool", 1]
         return ["bool", 0]
@@ -1563,7 +1604,6 @@ define _p_parse_primary(p) as:
     # ordinary identifiers (soft keywords), matching the C grammar.
     if tt == "kw":
         if (_p_peek_val of p) == "prev":
-            prev_line is (_p_cur of p)[2]
             _p_advance of p
             is_temporal is 0
             if (_p_peek_type of p) == "kw":
@@ -1577,7 +1617,7 @@ define _p_parse_primary(p) as:
                 # assignment history and used to return null silently.
                 prev_expr is _p_parse_unary of p
                 if prev_expr[0] != "ident":
-                    throw of ("ouroboros: parse error: 'prev of' requires a variable name at line " + (str of prev_line))
+                    throw of ("ouroboros: parse error: 'prev of' requires a variable name at line " + (str of line))
                 prev_at is null
                 prev_when is null
                 if (_p_peek_type of p) == "kw":
@@ -1589,12 +1629,15 @@ define _p_parse_primary(p) as:
                         if (_p_peek_val of p) == "when":
                             _p_advance of p                # #868 qualifier
                             prev_when is _p_parse_expr of p
+                set_at of [p, 2, line]
                 return ["interrogate", 6, prev_expr, prev_at, prev_when]
             # Identifier fallback: takes the FULL dot+bracket postfix chain
             # like a plain ident (upstream #328, in the v0.23.0 pin).
+            set_at of [p, 2, line]
             return _p_postfix_full of [p, ["ident", "prev"]]
         if (_p_peek_val of p) == "at":
             _p_advance of p
+            set_at of [p, 2, line]
             return _p_postfix_full of [p, ["ident", "at"]]
 
     # Interrogatives: `<kw> is x [at <e> | when <e>]` (what/who/when/where/
@@ -1623,10 +1666,12 @@ define _p_parse_primary(p) as:
                         if (_p_peek_val of p) == "when":
                             _p_advance of p
                             when_expr is _p_parse_expr of p
+                set_at of [p, 2, line]
                 return ["interrogate", kind, iexpr, at_expr, when_expr]
         # Not `<kw> is ...` — treat as a plain identifier. Since v0.23.0
         # (#328) the C question-word fallback takes the full dot+bracket
         # postfix chain (verified vs the oracle: `how.k` works).
+        set_at of [p, 2, line]
         return _p_postfix_full of [p, ["ident", tok[1]]]
 
     # Predicates: converged, stable, improving, oscillating, diverging, equilibrium, chaotic
@@ -1634,11 +1679,13 @@ define _p_parse_primary(p) as:
         tok is _p_cur of p
         _p_advance of p
         kind is _predicate_index of tok[1]
+        set_at of [p, 2, line]
         return ["predicate", kind]
 
     if tt == "ident":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
         return _p_postfix_full of [p, ["ident", tok[1]]]
 
     # Reserved observer forms (E005, v0.43.0 pin): mirror parse_primary's
@@ -1654,6 +1701,7 @@ define _p_parse_primary(p) as:
                 _rep_ok is 1
         if _rep_ok == 0:
             _p_report_error of [tok, 0]
+        set_at of [p, 2, line]
         return ["ident", tok[1]]
 
     if tt == "lparen":
@@ -1687,6 +1735,7 @@ define _p_parse_primary(p) as:
                 if ((_p_cur of p)[0]) == "report":
                     _p_report_error of [(_p_cur of p), 0]
                 _p_dunder_error of (_p_cur of p)
+                _p_limit of [(len of params), 16, (_p_cur of p)[2], "lambda exceeds 16 parameters"]
                 append of [params, (_p_cur of p)[1]]
                 _p_advance of p
                 if (_p_peek_type of p) == "comma":
@@ -1696,6 +1745,7 @@ define _p_parse_primary(p) as:
             _p_expect of [p, "rparen"]
             _p_expect of [p, "arrow"]
             body is _p_parse_expr of p
+            set_at of [p, 2, line]
             return ["lambda", params, body]
         # Not a lambda — restore and parse as grouping. Parenthesized
         # expressions (including desugared f-strings) take full postfix.
@@ -1714,11 +1764,11 @@ define _p_parse_primary(p) as:
         return expr
 
     if tt == "lbracket":
-        local bracket_line is (_p_cur of p)[2]
         _p_advance of p
         # Empty list
         if (_p_peek_type of p) == "rbracket":
             _p_advance of p
+            set_at of [p, 2, line]
             return ["list", []]
         first is _p_parse_expr of p
         # List comprehension: [expr for x in iter]
@@ -1734,7 +1784,8 @@ define _p_parse_primary(p) as:
                         _p_advance of p
                         filter_expr is _p_parse_expr of p
                 _p_expect of [p, "rbracket"]
-                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, bracket_line]
+                set_at of [p, 2, line]
+                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, line]
         elems is [first]
         loop while (_p_peek_type of p) == "comma":
             _p_advance of p
@@ -1744,6 +1795,7 @@ define _p_parse_primary(p) as:
         _p_expect of [p, "rbracket"]
         # C: list literals take [idx] postfix only (listcomps take none —
         # that branch returns directly above).
+        set_at of [p, 2, line]
         return _p_postfix_brackets of [p, ["list", elems]]
 
     # Dict literal: {"key": value, ...}
@@ -1764,6 +1816,7 @@ define _p_parse_primary(p) as:
                 val is _p_parse_expr of p
                 append of [pairs, [key, val]]
         _p_expect of [p, "rbrace"]
+        set_at of [p, 2, line]
         return _p_postfix_full of [p, ["dict", pairs]]
 
     throw of f"parse error: unexpected token {tt} '{_p_peek_val of p}'"

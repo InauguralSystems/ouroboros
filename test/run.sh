@@ -263,6 +263,20 @@ reject_one '__plain__ is 1'
 reject_one '__compound__ += 1'
 reject_one 'local __local__ is 1'
 
+# The C parser's limits (#469). test/programs/parser_limits.eigs has the largest
+# programs that are accepted.
+ps="$(seq -s ', ' -f 'p%.0f' 0 16)"
+reject_one "define f($ps) as:
+    return p0" 1 "function exceeds 16 parameters"
+reject_one "f is ($ps) => p0" 1 "lambda exceeds 16 parameters"
+reject_one "match 1:
+$(for k in $(seq 65); do printf '    case %d:\n        print of 1\n' "$k"; done)" 130 "match exceeds 64 cases"
+reject_one "$(for k in $(seq 0 64); do printf "%${k}sif 1:\n" ''; done)
+$(printf '%65s' '')print of 1" 65 "indent too deep"
+reject_one "$(for k in $(seq 0 8); do printf "%${k}stry:\n" ''; done)
+$(printf '%9s' '')print of 1
+$(for k in $(seq 8 -1 0); do printf "%${k}scatch e:\n%${k}s print of 2\n" '' ''; done)" 9 "'try' nested more than 8 deep"
+
 # Inverse-direction rejects (#101): reject_one's population is parse/lex-time
 # errors the FRONT-END must refuse. This tier is the complement — programs the
 # C oracle rejects at RUN time, where a miscompile shows up as ouroboros
@@ -327,12 +341,73 @@ must_reject 'print of (prev of 5)'
 must_reject 'for x of [1, 2]:
     print of x'
 
-# Bootstrap: byte-exact fixed point AND the self-compiled program must RUN
-# (#101). The grep-PASS alone was vacuous against the v0.33.0 operand-width
-# class: garbage bytecode left the originals bound and the bytes trivially
-# equal. Now bootstrap.eigs proves the rebinding executed (sentinels) and
-# executes the self-compiled test program between markers; here we diff that
-# block against the C evaluator running the same file directly.
+# A jump has 16 bits. The C compiler refuses a loop or branch that is longer;
+# the self-hosted one used to keep the low 16 bits and jumped somewhere else.
+echo "--- blocks too long for a jump (both compilers must refuse them) ---"
+long_block() {   # long_block HEAD_LINE STATEMENTS runs|refused
+  { printf 'define f(n) as:\n    s is 0\n    %s\n' "$1"
+    for ((k = 0; k < $2; k++)); do echo '        s is s + n'; done
+    printf '    return s\nprint of (f of 1)\n'; } > "$OURO_TMP"/ouro_long.eigs
+  c_out="$(timeout 60 "$EIGS" "$OURO_TMP"/ouro_long.eigs 2>/dev/null)"; c_rc=$?
+  o_out="$(timeout 60 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_long.eigs 2>"$OURO_TMP"/ouro_long.err)"; o_rc=$?
+  if [ "$3" = runs ]; then
+    if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -n "$c_out" ] && [ "$c_out" = "$o_out" ]; then
+      echo "PASS: $1 with $2 statements runs"
+    else
+      echo "FAIL: $1 with $2 statements (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+    fi
+  elif [ "$c_rc" -eq 1 ] && [ "$o_rc" -eq 1 ] && [ -z "$c_out$o_out" ] &&
+       grep -q "too long for a jump" "$OURO_TMP"/ouro_long.err; then
+    echo "PASS: $1 with $2 statements is refused"
+  else
+    echo "FAIL: $1 with $2 statements must be refused (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+  fi
+  rm -f "$OURO_TMP"/ouro_long.eigs "$OURO_TMP"/ouro_long.err
+}
+long_block 'for i in [1, 2, 3]:' 1000 runs
+long_block 'for i in [1, 2, 3]:' 5000 refused
+long_block 'loop while s < 5:' 5000 refused
+long_block 'if n == 1:' 5000 refused
+
+# Programs that the C evaluator runs and that a descriptor can't express
+# (F-OURO-53). A refusal by name is right here, a wrong answer isn't.
+echo "--- refused by name (the C evaluator runs them) ---"
+refused_by_name() {   # refused_by_name PROGRAM MESSAGE
+  printf '%s\n' "$1" > "$OURO_TMP"/ouro_refused.eigs
+  timeout 20 "$EIGS" "$OURO_TMP"/ouro_refused.eigs >/dev/null 2>&1; c_rc=$?
+  o_out="$(timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_refused.eigs 2>"$OURO_TMP"/ouro_refused.err)"; o_rc=$?
+  if [ "$c_rc" -ne 0 ]; then
+    echo "FAIL: refused_by_name: the C evaluator doesn't run [$(printf '%s' "$1" | tr '\n' ';')] (rc=$c_rc)"; fail=1
+  elif [ "$o_rc" -ne 1 ] || [ -n "$o_out" ] || ! grep -Fq "$2" "$OURO_TMP"/ouro_refused.err; then
+    echo "FAIL: refused_by_name [$(printf '%s' "$1" | tr '\n' ';')] (want '$2'; rc=$o_rc, $(head -n 1 "$OURO_TMP"/ouro_refused.err))"; fail=1
+  else
+    echo "PASS: refused by name [$(printf '%s' "$1" | tr '\n' ';')]"
+  fi
+  rm -f "$OURO_TMP"/ouro_refused.eigs "$OURO_TMP"/ouro_refused.err
+}
+refused_by_name 'define f(p) as:
+    p is p + 1
+    g is (z) => (when is p)
+    return g of 0
+define h(p) as:
+    return prev of p
+print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
+refused_by_name 'define f(n, p is 3, q is (when is p)) as:
+    return q
+define h(p) as:
+    return prev of p
+print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
+refused_by_name 'n is 3
+loop while n > 0:
+    n is n - 1
+print of (when is __loop_iterations__)' "only its value can be asked of __loop_iterations__"
+# Where a variable was at a line, asked while this one has no record, but another
+# one of its name (here the module's) has one there.
+refused_by_name 'p is 5
+define f(p) as:
+    return where is p at 1
+print of (f of 1)' "observer state of p is unrecorded"
+
 echo "--- driver-input tier (missing/dir/empty vs the C oracle) ---"
 # Round 53 planted the file_exists guard out and BOTH suites stayed green: the
 # round-45/51/52/53 driver-input adjudications lived only in comments. Probes
@@ -360,6 +435,11 @@ timeout 60 "$EIGS" aot/compile.eigs "$OURO_TMP"/ouro_di_empty.eigs . >/dev/null 
 rm -f "$OURO_TMP"/ouro_di_empty.eigs
 if [ "$di_fail" -eq 0 ]; then echo "PASS: driver-input tier (6 probes)"; else fail=1; fi
 
+# Bootstrap: byte-exact fixed point AND the self-compiled program must RUN
+# (#101). bootstrap.eigs lets the self-compiled compiler compile both halves and
+# a test program, compares that with what the C-hosted one makes, and runs the
+# program between markers; here we diff that block against the C evaluator
+# running the same file directly.
 echo "--- bootstrap (full self-host: front-end + codegen, byte-exact fixed point) ---"
 # timeout + hang-fails-by-name, the same discipline the parity and reject
 # tiers got one round earlier; this was the last frontend invocation without it

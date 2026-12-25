@@ -1,0 +1,57 @@
+# The variables of a call that something asks about are kept by name. A loop over
+# the name of a function or a builtin, and calls of closures that ask themselves,
+# work on them as well.
+define plain(x) as:
+    return ["plain", x]
+define over_function(n) as:
+    local fn is (x) => "local"
+    out is []
+    for fn in [plain]:
+        append of [out, fn of 1]
+    append of [out, fn of 2]
+    return [out, stable]
+print of (over_function of 1)
+define over_builtin(n) as:
+    out is []
+    for min in [plain, (x) => x]:
+        append of [out, [(min of [n, 3]), (min of n)]]
+    append of [out, min of [n, 3]]
+    return [out, stable]
+print of (over_builtin of 1)
+define settle(x) as:
+    v is x * 1.0
+    loop while not converged:
+        v is v * 0.5
+    return v < 1
+define run_all(fs) as:
+    for f in fs:
+        print of (f of 1)
+run_all of [(x) => x + 1, settle, plain]
+define make(n) as:
+    v is n * 1.0
+    v is v + 1
+    define add(y) as:
+        w is y * 1.0
+        return [y + n, stable]
+    if stable:
+        return null
+    return add
+define many(n) as:
+    kept is []
+    t is 0
+    for i in range of 40:
+        f is make of i
+        if i % 10 == 0:
+            append of [kept, f]
+        r is f of 1
+        t is t + r[0]
+    s is 0
+    for f in kept:
+        r is f of 0
+        s is s + r[0]
+    return [t, s, stable]
+print of (many of 1)
+workers is [(spawn of [many, k]) for k in range of 3]
+for w in workers:
+    print of (thread_join of w)
+print of (many of 1)

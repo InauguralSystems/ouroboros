@@ -1,0 +1,40 @@
+# Names that are also the names of the compiler's own nodes, of its variables or
+# of an imported module: in patterns, parameters and loops.
+define in_a_pattern(n) as:
+    if n == 1:
+        [destructure, x] is [1, 2]
+        return [destructure, x]
+    [func, call] is [3, 4]
+    return [func, call]
+print of [in_a_pattern of 1, in_a_pattern of 2]
+
+define in_parameters(func, call) as:
+    y is 1
+    g is (z) => ((ident, y) => [ident, y])
+    local sums is []
+    for y in [3, 4]:
+        define h(assign) as:
+            return assign + call + y
+        append of [sums, h of func]
+    inner is g of 0
+    return [y, sums, inner of [7, 8]]
+print of (in_parameters of [5, 6])
+
+import math
+define module_name(n) as:
+    math is n * 2
+    return math
+print of [module_name of 3, math.clamp of [5, 0, 3], type of math]
+
+define nobodys(x) as:
+    return argv
+try:
+    print of (nobodys of 1)
+catch e:
+    print of e.message
+try:
+    print of source
+catch e:
+    print of e.message
+source is 1
+print of [source, when is source]

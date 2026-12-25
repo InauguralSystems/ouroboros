@@ -1,1 +1,2 @@
 - A compiled function with hundreds of variables can be called as deep as on the VM, in the main program and in workers (#466). It crashed when the C stack was full, long before the limit of 4096 calls.
+- When the C stack does run out, because a frame is bigger than 24 KB or the stack can't grow, a compiled program ends with "call stack overflow" and no longer crashes.

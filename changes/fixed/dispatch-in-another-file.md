@@ -1,0 +1,1 @@
+- `dispatch of [table, key, x]` stays the builtin in a file that doesn't bind the name, also when another file of the program does. That holds in compiled programs and in programs run by the self-hosting compiler.

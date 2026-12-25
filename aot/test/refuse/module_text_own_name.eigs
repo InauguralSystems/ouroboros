@@ -1,0 +1,6 @@
+# EXPECT: AOT: eval code in 'go' names 'x', which belongs to that function
+# VM: 3
+# As in the main program: compiled code can't show the text the function's `x`.
+import _module_text
+kept is [_module_text]
+print of (_module_text.go of 3)

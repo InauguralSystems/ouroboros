@@ -240,23 +240,16 @@ arithmetic**: computing `i*Din+d` in floating point and converting double→long
 on every access. Replacing only that — integer counters *and* dimensions — was
 2.1×; raw pointers added nothing.
 
-So the AOT now infers an **integer subtype**: a name is `long` (not `double`)
-when it's a **loop counter** (constant-step induction: `i is 0` / `i is i + 1`)
-or an **index-dimension param** (a param that appears inside an `index`/`slice`
-position — a valid program's index must be an exact integer, so a dimension
-multiplied into one is integer too). Index expressions over integer names emit
-as native `long` math (no `num_guard`, no per-access conversion) and read/write
-through `aot_buf_get_i`/`aot_buf_set_i` (skip the float integer-check). The
-**bound is load-bearing**: "integer-valued" is *not* sufficient — an accumulator
-`s is s + s` is integer-valued but grows past 2⁶³, where a C `long` wraps and the
-VM's `num_guard(double)` clamps at 1e308. Only counters (small, loop-bounded) and
-index dimensions (bounded by buffer length) stay where `long == num_guard(double)`
-exactly, so only those are typed `long`; accumulators stay `double`.
-(This is about module-level code. In functions the kinds of *Functions over
-numbers* below decide, and an accumulator of integers is an `int64_t` whose `+`
-raises on overflow, as on the VM.)
+That is why a counter, an index and a dimension have to be integers in C. Today
+*Functions over numbers* below decides it: whatever only ever holds integers is
+an `int64_t`, an accumulator included, since its `+` raises on overflow, as on
+the VM.
 
 ### Output-axis SIMD matmul
+
+(Since integers are exact (#393), the recognizers of this section, the next one
+and *Row-wise element-wise maps* reject most of the loops they were written for,
+`bench/matmul.eigs` included: #508. The figures are from before.)
 
 The matmul's *output column* `o` then vectorizes byte-exactly. Instead of
 vectorizing the reduction (which reorders the FP sum — needs the tolerance
@@ -641,11 +634,12 @@ program or over a buffer counts in C and doesn't build the list. What comes out
 of a box is checked on the way into a C variable, so a wrong kind would stop the
 program with an internal error and never give a wrong number.
 
-These stay boxed: the parameters of a function that is also used as a value, of
-a nested function and of a lambda; variables that a nested function shares, that
-interpreted code or another file can reach, or that the program observes; and
-everything read from a list or a dict. `--dump-inference` prints what each
-variable became.
+These stay boxed: the variables at the program's top level, except loop variables
+and simple counters (so put a hot loop in a function); the parameters of a
+function that is also used as a value, of a nested function and of a lambda;
+variables that a nested function shares, that interpreted code or another file
+can reach, or that the program observes; and everything read from a list or a
+dict. `--dump-inference` prints what each variable became.
 
 `fib(32)` runs **~@@@× over the VM**. `call_budget.txt` declares what a call, a
 scan of a buffer and a `range` loop cost in instructions, and

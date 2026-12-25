@@ -1,0 +1,8 @@
+# EXPECT: AOT: 'abs' is used at the top level before the program's function of that name is defined. In the VM the name means the builtin there
+# VM: 3
+# VM: 0.5
+# Up to its `define` the name is the builtin (#439).
+print of (abs of (0 - 3))
+define abs(x) as:
+    return 0.5
+print of (abs of 1)

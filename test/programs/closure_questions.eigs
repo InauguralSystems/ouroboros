@@ -1,0 +1,59 @@
+# Closures and the questions about variables: which loop passes a closure keeps
+# apart, what a closure's `when is` counts, and the line of its errors.
+define keep_each(fns, i, n) as:
+    for i in [2, 3]:
+        if (sort_by of [[1, 2], (x) => n - x])[0] == 2:
+            append of [fns, (z) => i]
+        print of i
+    return i
+made is []
+print of (keep_each of [made, 7, 10])
+print of [made[0] of 0, made[1] of 0]
+
+define conditions(i, n) as:
+    local out is []
+    for i in [2, 3]:
+        loop while (apply of [(q) => q + n, i]) < 3:
+            n is n + 1
+        match apply of [(q) => q + n, i]:
+            case 3:
+                append of [out, ["three", i]]
+            case _:
+                append of [out, ["other", i]]
+        for j in (sort_by of [[1, 2], (x) => n - x]):
+            append of [out, [i, j]]
+    return [out, i]
+define apply(fn, x) as:
+    return fn of x
+print of (conditions of [9, 0])
+
+define in_a_question(i, n) as:
+    local kept is []
+    for i in [1, 2]:
+        t is what is (append of [kept, (z) => [i, n]])
+    return [i, kept[0] of 0, kept[1] of 0]
+print of (in_a_question of [7, 8])
+
+# A program that asks about the past of one name counts the others as before.
+define nested(p) as:
+    p is p + 1
+    define g(z) as:
+        return when is p
+    return [g of 0, when is p]
+print of (nested of 5)
+define with_lambda(p) as:
+    p is p + 1
+    p is p + 1
+    g is (z) => (when is p)
+    return g of 0
+print of (with_lambda of 5)
+y is 1
+y is 2
+print of [(prev of y), (prev of nested), (when is y)]
+
+# An error in a lambda has the lambda's line.
+adds is (q) => q + nosuch
+try:
+    print of (adds of 1)
+catch e:
+    print of [e.message, e.line]

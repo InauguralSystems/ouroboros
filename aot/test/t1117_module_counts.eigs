@@ -1,0 +1,28 @@
+# Assignments to a module's variable from outside count like those inside it, but
+# leave nothing in the history.
+import _counted_module
+m is _counted_module
+print of (m.count of [])
+m.total is 7
+print of (m.count of [])
+m["total"] is 7
+dict_set of [m, "total", 8]
+print of (m.count of [])
+m.bump of []
+print of (m.count of [])
+key is "other"
+m[key] is 9
+_counted_module.total += 1
+print of (m.count of [])
+print of [m.third of [], m.count of [], m.past of []]
+define set_it(module, v) as:
+    module.total is v
+set_it of [m, 11]
+print of (m.count of [])
+d is {"total": 1}
+d.total is 5
+print of (m.count of [])
+for i in range of 3:
+    m.total += i
+    m.bump of []
+print of [m.count of [], m.past of []]

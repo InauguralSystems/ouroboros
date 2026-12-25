@@ -1,0 +1,13 @@
+# `dispatch of [table, key, x]` is an instruction of its own in a file that doesn't
+# bind the name. What another file assigns to it changes nothing there.
+define add(x) as:
+    return x + 1
+define run(n) as:
+    return dispatch of [[add], 0, n]
+print of (run of 1)
+load_file of "_dispatch_lambda.eigs"
+print of [run of 2, dispatch of [[add], 0, 5], go of 1]
+try:
+    print of (dispatch of [[add], 3, 5])
+catch e:
+    print of e.message

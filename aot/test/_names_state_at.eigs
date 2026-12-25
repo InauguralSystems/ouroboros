@@ -1,0 +1,5 @@
+x is 1
+x is 2
+define go(n) as:
+    r is state_at of n
+    return r.x

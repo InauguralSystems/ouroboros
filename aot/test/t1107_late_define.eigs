@@ -1,0 +1,40 @@
+# A function has its name from the moment its `define` runs (#439). Before that the
+# name is undefined, whoever uses it.
+define calls(c) as:
+    return later of c
+define value(c) as:
+    return [later, c]
+define early(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.kind, e.message, e.line]
+print of (early of [calls, 1])
+print of (early of [value, 1])
+try:
+    print of (later of (print of "the name is looked up first"))
+catch e:
+    print of [e.kind, e.message, e.line]
+try:
+    held is later
+catch e:
+    print of [e.kind, e.message, e.line]
+for i in range of 2:
+    if i == 1:
+        print of (early of [calls, i])
+define later(x) as:
+    return x * 2
+print of [(calls of 2), (value of 3)[1], later of 4, early of [calls, 5]]
+held is later
+print of (held of 6)
+define even(n) as:
+    if n == 0:
+        return 1
+    return odd of (n - 1)
+define odd(n) as:
+    if n == 0:
+        return 0
+    return even of (n - 1)
+print of [even of 10, odd of 7]
+import _late_define
+print of (_late_define.get of 2)

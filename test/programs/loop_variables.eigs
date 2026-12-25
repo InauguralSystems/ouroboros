@@ -87,3 +87,11 @@ try:
         k is 0
 catch e:
     print of [e.message, e.line]
+define list_first(p) as:                    # the list, then the old value is kept
+    define change(z) as:
+        p is z
+        return [8, 9]
+    for p in change of 3:
+        print of p
+    return p
+print of (list_first of 1)

@@ -1,0 +1,5 @@
+# As t1111, with a module that runs text, which assigns a variable that is asked
+# about.
+import _names_eval
+kept is [_names_eval]
+print of [_names_eval.go of 3, _names_eval.go of 3]

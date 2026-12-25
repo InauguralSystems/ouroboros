@@ -1,0 +1,1 @@
+- A compiled function that assigns a module's variable and has a `local` of that name further down, in a loop or a `catch`, no longer crashes.

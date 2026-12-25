@@ -1,0 +1,2 @@
+- A compiled program notices that an imported module starts threads, runs text, loads a file or calls `state_at` also when it uses the module as a value (`kept is [mod]`, `keys of mod`). A thread could write into another thread's list, and questions about the past got wrong answers.
+- `when is x` in an imported module counts assignments from outside as well (`mod.x is 1`, `mod["x"] is 1`, `mod.x += 1`).

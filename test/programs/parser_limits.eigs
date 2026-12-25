@@ -1,0 +1,258 @@
+# The largest programs that the C parser accepts: 16 parameters, 64 cases, 63
+# levels of indentation, 8 open `try` in a call. One more is an error, see the
+# rejects in test/run.sh (#469).
+define sixteen(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15) as:
+    return [p0, p15]
+print of (sixteen of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+also is (p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15) => [p1, p14]
+print of (also of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+define which(n) as:
+    match n:
+        case 0:
+            return "case 0"
+        case 1:
+            return "case 1"
+        case 2:
+            return "case 2"
+        case 3:
+            return "case 3"
+        case 4:
+            return "case 4"
+        case 5:
+            return "case 5"
+        case 6:
+            return "case 6"
+        case 7:
+            return "case 7"
+        case 8:
+            return "case 8"
+        case 9:
+            return "case 9"
+        case 10:
+            return "case 10"
+        case 11:
+            return "case 11"
+        case 12:
+            return "case 12"
+        case 13:
+            return "case 13"
+        case 14:
+            return "case 14"
+        case 15:
+            return "case 15"
+        case 16:
+            return "case 16"
+        case 17:
+            return "case 17"
+        case 18:
+            return "case 18"
+        case 19:
+            return "case 19"
+        case 20:
+            return "case 20"
+        case 21:
+            return "case 21"
+        case 22:
+            return "case 22"
+        case 23:
+            return "case 23"
+        case 24:
+            return "case 24"
+        case 25:
+            return "case 25"
+        case 26:
+            return "case 26"
+        case 27:
+            return "case 27"
+        case 28:
+            return "case 28"
+        case 29:
+            return "case 29"
+        case 30:
+            return "case 30"
+        case 31:
+            return "case 31"
+        case 32:
+            return "case 32"
+        case 33:
+            return "case 33"
+        case 34:
+            return "case 34"
+        case 35:
+            return "case 35"
+        case 36:
+            return "case 36"
+        case 37:
+            return "case 37"
+        case 38:
+            return "case 38"
+        case 39:
+            return "case 39"
+        case 40:
+            return "case 40"
+        case 41:
+            return "case 41"
+        case 42:
+            return "case 42"
+        case 43:
+            return "case 43"
+        case 44:
+            return "case 44"
+        case 45:
+            return "case 45"
+        case 46:
+            return "case 46"
+        case 47:
+            return "case 47"
+        case 48:
+            return "case 48"
+        case 49:
+            return "case 49"
+        case 50:
+            return "case 50"
+        case 51:
+            return "case 51"
+        case 52:
+            return "case 52"
+        case 53:
+            return "case 53"
+        case 54:
+            return "case 54"
+        case 55:
+            return "case 55"
+        case 56:
+            return "case 56"
+        case 57:
+            return "case 57"
+        case 58:
+            return "case 58"
+        case 59:
+            return "case 59"
+        case 60:
+            return "case 60"
+        case 61:
+            return "case 61"
+        case 62:
+            return "case 62"
+        case _:
+            return "none"
+print of [which of 0, which of 62, which of 63]
+deep is 0
+if deep == 0:
+ if deep == 0:
+  if deep == 0:
+   if deep == 0:
+    if deep == 0:
+     if deep == 0:
+      if deep == 0:
+       if deep == 0:
+        if deep == 0:
+         if deep == 0:
+          if deep == 0:
+           if deep == 0:
+            if deep == 0:
+             if deep == 0:
+              if deep == 0:
+               if deep == 0:
+                if deep == 0:
+                 if deep == 0:
+                  if deep == 0:
+                   if deep == 0:
+                    if deep == 0:
+                     if deep == 0:
+                      if deep == 0:
+                       if deep == 0:
+                        if deep == 0:
+                         if deep == 0:
+                          if deep == 0:
+                           if deep == 0:
+                            if deep == 0:
+                             if deep == 0:
+                              if deep == 0:
+                               if deep == 0:
+                                if deep == 0:
+                                 if deep == 0:
+                                  if deep == 0:
+                                   if deep == 0:
+                                    if deep == 0:
+                                     if deep == 0:
+                                      if deep == 0:
+                                       if deep == 0:
+                                        if deep == 0:
+                                         if deep == 0:
+                                          if deep == 0:
+                                           if deep == 0:
+                                            if deep == 0:
+                                             if deep == 0:
+                                              if deep == 0:
+                                               if deep == 0:
+                                                if deep == 0:
+                                                 if deep == 0:
+                                                  if deep == 0:
+                                                   if deep == 0:
+                                                    if deep == 0:
+                                                     if deep == 0:
+                                                      if deep == 0:
+                                                       if deep == 0:
+                                                        if deep == 0:
+                                                         if deep == 0:
+                                                          if deep == 0:
+                                                           if deep == 0:
+                                                            if deep == 0:
+                                                             if deep == 0:
+                                                              if 1:
+                                                               deep is 1
+print of deep
+define tries(n) as:
+ try:
+  try:
+   try:
+    try:
+     try:
+      try:
+       try:
+        try:
+         define inner(m) as:
+          try:
+           try:
+            try:
+             try:
+              try:
+               try:
+                try:
+                 try:
+                  return m[1]
+                 catch e7:
+                  throw of [7, e7.message]
+                catch e6:
+                 throw of ([6, e6])
+               catch e5:
+                throw of ([5, e5])
+              catch e4:
+               throw of ([4, e4])
+             catch e3:
+              throw of ([3, e3])
+            catch e2:
+             throw of ([2, e2])
+           catch e1:
+            throw of ([1, e1])
+          catch e0:
+           return e0
+         return inner of n
+        catch f7:
+         return 7
+       catch f6:
+        return 6
+      catch f5:
+       return 5
+     catch f4:
+      return 4
+    catch f3:
+     return 3
+   catch f2:
+    return 2
+  catch f1:
+   return 1
+ catch f0:
+  return 0
+print of (tries of 5)

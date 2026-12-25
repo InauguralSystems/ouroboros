@@ -1,58 +1,71 @@
 # Bootstrap fixed-point test — the FULL self-host (front-end + codegen).
 #
-# ouroboros compiles its own front-end and codegen, runs them so BOTH halves are
-# self-hosted, then re-compiles its own two source files and a test program. The
-# self-hosted compiler must produce byte-identical bytecode to the C-hosted
-# original for all three — the serpent eats its tail and the bytes don't move.
+# ouroboros compiles its own front-end and codegen. The compiler that this
+# makes then compiles the same two files and a test program, and has to produce
+# what the C-hosted original produces, byte for byte — the serpent eats its tail
+# and the bytes don't move.
 #
-# Byte-equality alone is NOT enough (#101): when v0.33.0 widened OP_LINE's
-# operand, every chunk we emitted ran as garbage at rc=0, the rebinding below
-# was a no-op, and the "fixed point" compared the C-hosted compiler against
-# itself — trivially green (#630 lesson). So this gate also (a) proves the
-# rebinding took effect via sentinels compiled INTO the self-compiled units,
-# and (b) executes the self-compiled test program; test/run.sh diffs the marked
-# output block against the C evaluator running test/bootstrap_prog.eigs.
+# What a descriptor defines lives in a scope of the descriptor and ends with it
+# (vm_run_bytecode). So the self-compiled compiler does its work in the unit
+# that defines it. This test used to run the two halves as units of their own
+# and to call `ouro_compile` afterwards: that was the C-hosted one again, and it
+# always agreed with itself. To show who did the work, the self-compiled
+# compiler signs: it names a program "<self>" where the original has "<module>".
+#
+# Equal bytes alone are not enough (#101): when v0.33.0 widened OP_LINE's
+# operand, every chunk we emitted ran as garbage at rc=0. So the test also runs
+# the program that the self-compiled compiler has compiled; test/run.sh compares
+# the marked block of output with the C evaluator running
+# test/bootstrap_prog.eigs.
 
 load_file of "src/frontend.eigs"
 load_file of "src/codegen.eigs"
 
-# The sentinels ride inside the compiled units: garbage bytecode that the VM
-# runs as a misaligned no-op never reaches the trailing assignment, so a stale
-# sentinel is a hard FAIL instead of a trivially-equal pass.
-FE is (read_text of "src/frontend.eigs") + "\nouro_fe_rebound is 424242\n"
-CG is (read_text of "src/codegen.eigs") + "\nouro_cg_rebound is 424243\n"
+FE is read_text of "src/frontend.eigs"
+CG is read_text of "src/codegen.eigs"
 P is read_text of "test/bootstrap_prog.eigs"
+by_c is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P]
 
-# Compile all three with the C-hosted ouroboros.
-fe_c is ouro_compile of FE
-cg_c is ouro_compile of CG
-p_c is ouro_compile of P
+signed is str_replace of [CG, "\"<module>\"", "\"<self>\""]
+work is "by_self is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P]\n"
+by_self is null
+vm_run_bytecode of (ouro_compile of (FE + "\n" + signed + "\n" + work))
 
-# Self-host BOTH halves (run the self-compiled front-end, then codegen), and
-# require the rebinding to have actually executed.
-ouro_fe_rebound is 0
-ouro_cg_rebound is 0
-vm_run_bytecode of fe_c
-vm_run_bytecode of cg_c
-if (ouro_fe_rebound == 424242) and (ouro_cg_rebound == 424243):
-    print of "bootstrap: rebinding took effect (both halves now self-compiled)"
-else:
-    print of ("bootstrap: FAIL — self-compiled halves did not execute (fe sentinel: " + (str of ouro_fe_rebound) + ", cg sentinel: " + (str of ouro_cg_rebound) + ")")
+if by_self == null:
+    print of "bootstrap: FAIL — the self-compiled compiler did not run"
     exit of 1
+for unit in by_self:
+    if unit[5] != "<self>":
+        print of ("bootstrap: FAIL — compiled by another compiler (signature: " + (str of unit[5]) + ")")
+        exit of 1
+    unit[5] is "<module>"
+print of "bootstrap: the self-compiled compiler did the work (both halves)"
 
-# Re-compile all three with the now fully self-hosted compiler.
-fe_s is ouro_compile of FE
-cg_s is ouro_compile of CG
-p_s is ouro_compile of P
+# 1 == 1.0, but a program can tell them apart.
+define same(a, b) as:
+    if (type of a) != (type of b):
+        return false
+    if (type of a) == "list":
+        if (len of a) != (len of b):
+            return false
+        for i in range of (len of a):
+            if not (same of [a[i], b[i]]):
+                return false
+        return true
+    if (type of a) == "num":
+        if (num_type of a) != (num_type of b):
+            return false
+    return a == b
 
-if (fe_c == fe_s) and ((cg_c == cg_s) and (p_c == p_s)):
-    print of "bootstrap: full self-host (front-end + codegen) is a byte-exact fixed point (PASS)"
-else:
-    print of ("bootstrap: FAIL — fe:" + (str of (fe_c == fe_s)) + " cg:" + (str of (cg_c == cg_s)) + " p:" + (str of (p_c == p_s)))
-    exit of 1
+names is ["front-end", "codegen", "test program"]
+for i in range of 3:
+    if not (same of [by_c[i], by_self[i]]):
+        print of ("bootstrap: FAIL — the two compilers disagree about the " + names[i])
+        exit of 1
+print of "bootstrap: full self-host (front-end + codegen) is a byte-exact fixed point (PASS)"
 
 # Execute the self-compiled compiler's output. A chunk that is byte-exact but
 # runs as garbage goes red HERE, in run.sh's diff against the C evaluator.
 print of "== bootstrap-prog-begin =="
-vm_run_bytecode of p_s
+vm_run_bytecode of by_self[2]
 print of "== bootstrap-prog-end =="

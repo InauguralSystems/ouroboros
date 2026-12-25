@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The C types that number kinds give to parameters and results (#422)."""
+"""The C that number kinds give to parameters, results and loops over lists (#422)."""
 import os
 from pathlib import Path
 import re
@@ -21,6 +21,13 @@ BOXED = {
     'maybe': ('Value*', ['int64_t']),
     'late': ('Value*', ['Value*', 'int64_t']),
 }
+# Where the numbers of a loop over a list are. Long lists on the C stack would end
+# a deep recursion early (#466).
+LISTS = {
+    'literals': 'static const int64_t _v_item[5]',
+    'few': '{ int64_t _v_item[3];',
+    'many': 'make_list(33)',
+}
 BOX = r'\b(make_int|make_float|make_num|aot_get|aot_lv_get|aot_add|aot_sub|aot_lt)\b'
 
 def check(rc, stdout, stderr):
@@ -41,11 +48,20 @@ def check(rc, stdout, stderr):
         if boxes:
             raise ValueError(f'{name}: the body calls {sorted(set(boxes))}')
 
+    for name, want in LISTS.items():
+        body = re.search(r'^static \S+ \(eig_' + name + r'\)\([^)]*\) \{\n(.*?)^\}', code, flags=re.M | re.S)
+        if not body:
+            raise ValueError(f'{name}: no body')
+        if want not in body.group(1).replace('_v_eig_', '_v_'):
+            raise ValueError(f'{name}: no {want}')
+
 def sample():
     out = []
     for name, (result, params) in {**UNBOXED, **BOXED}.items():
         head = f'static {result} (eig_{name})(' + ', '.join(f'{p} eig_p{i}' for i, p in enumerate(params)) + ')'
         out.append(head + ';\n' + head + ' {\n    return 0;\n}\n')
+    for name, text in LISTS.items():
+        out.append(f'static int64_t (eig_{name})(int64_t eig_k) {{\n    {text}\n}}\n')
     return ''.join(out)
 
 def selftest():
@@ -57,6 +73,9 @@ def selftest():
         faults.append((0, good.replace(f'static {result} (eig_{name})', f'static {other} (eig_{name})'), b''))
         first = 'Value*' if params[0] != 'Value*' else 'int64_t'
         faults.append((0, good.replace(f'(eig_{name})({params[0]} ', f'(eig_{name})({first} '), b''))
+    for name, text in LISTS.items():
+        faults.append((0, good.replace(text, '{ int64_t _v_item[33];'), b''))
+        faults.append((0, good.replace(f'static int64_t (eig_{name})', f'static int64_t (eig_other_{name})'), b''))
     for name in UNBOXED:
         i = good.index('{\n', good.index(f'(eig_{name})')) + 2
         faults.append((0, good[:i] + '    make_int(1);\n' + good[i:], b''))
@@ -83,7 +102,7 @@ def main():
         eig = str((aot / eig).resolve())
     result = subprocess.run([eig, str(aot / 'compile.eigs'), str(aot / 'test' / FIXTURE), str(rt)], cwd=aot.parent, capture_output=True, timeout=60)
     check(result.returncode, result.stdout, result.stderr)
-    print(f'PASS: number kind emission functions={len(UNBOXED) + len(BOXED)}')
+    print(f'PASS: number kind emission functions={len(UNBOXED) + len(BOXED) + len(LISTS)}')
 
 if __name__ == '__main__':
     try:

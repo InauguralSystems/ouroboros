@@ -1,0 +1,9 @@
+define get(a) as:
+    return _own of a
+try:
+    print of (get of 1)
+catch e:
+    print of [e.kind, e.message]
+define _own(a) as:
+    return [a, "own"]
+print of (get of 1)

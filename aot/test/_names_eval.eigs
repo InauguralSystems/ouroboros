@@ -1,0 +1,4 @@
+total is 0
+define go(n) as:
+    eval of "total is total + 1"
+    return [total, when is total]

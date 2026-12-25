@@ -1,0 +1,92 @@
+# A question about something that has no record gives a neutral answer, also with
+# all of a frame's eight error handlers in use; other errors still go to the
+# program's own handler.
+define deep(p, q) as:
+    local r is []
+    q is 4
+    q is 5
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    append of [r, [(report of p), (report_value of q), (stable of p), (observe of p)]]
+                                    append of [r, [(trajectory of q), (where is p), (how is q), (when is q), (prev of q)]]
+                                    append of [r, [(why is q at 7), (how is p at 2), (where is q when 1)]]
+                                    report of nothing_there
+                                catch e:
+                                    append of [r, [7, e.message, e.line]]
+                            catch a:
+                                append of [r, 6]
+                        catch b:
+                            append of [r, 5]
+                    catch c:
+                        append of [r, 4]
+                catch d:
+                    append of [r, 3]
+            catch f:
+                append of [r, 2]
+        catch g:
+            append of [r, 1]
+    catch h:
+        append of [r, 0]
+    return r
+for row in deep of [5, 1]:
+    print of row
+
+p is 5
+try:
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                print of [(report of p), (where is p at 40), (when is p)]
+                                throw of "out"
+                            catch a:
+                                print of ["a", a, (report of a)]
+                        catch b:
+                            print of "b"
+                    catch c:
+                        print of "c"
+                catch d:
+                    print of "d"
+            catch f:
+                print of "f"
+        catch g:
+            print of "g"
+    catch h:
+        print of "h"
+catch i:
+    print of "i"
+
+# A question about an earlier line, with a line or number that is none.
+define past(m, k) as:
+    local out is [(where is m at 1), (why is m at 69), (how is m when 1), (how is m when 7)]
+    for l in ["x", 1.5, null]:
+        try:
+            append of [out, where is m at l]
+        catch e:
+            append of [out, [e.message, e.line]]
+        try:
+            append of [out, why is m when l]
+        catch e:
+            append of [out, [e.message, e.line]]
+    k is 2
+    k is 3
+    append of [out, [(where is k at 81), (how is k when 2), (what is k when 2), (when is k)]]
+    return out
+for row in past of [1, 1]:
+    print of row
+define assigned(p) as:
+    p is p + 1
+    return [(where is p at 87), (what is p at 87), (what is p when 1), (when is p)]
+print of (assigned of 5)
+z is 1
+z is 2
+print of [(where is z at 91), (how is z when 2), (why is z at 1), (where is z at (1 + 90))]

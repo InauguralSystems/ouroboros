@@ -1,0 +1,5 @@
+# As t1111, with a module whose function loads a file, which assigns a variable of
+# the module.
+import _names_load
+kept is [_names_load]
+print of [_names_load.go of 3, _names_load.go of 3]

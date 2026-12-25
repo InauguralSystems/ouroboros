@@ -279,9 +279,8 @@ static void __attribute__((noinline, cold, noreturn)) aot_owned_error(const char
 })
 /* A parameter's default value. The callee made it, so the callee lets go of
  * it: when it returns, or when an error passes by (then the cleanup has
- * nothing left to do). A function that ends without `return` gives NULL. */
+ * nothing left to do). */
 static inline Value *aot_default(AotForOwned *r, Value *v) {
-    if (!v) v = make_null();
     aot_for_owned_begin(r, NULL, v);
     return v;
 }
@@ -710,10 +709,19 @@ static inline void aot_destructure_check(Value *v, int n) {
 static void __attribute__((noinline, cold)) aot_depth_overflow(void) {
     rt_error(EK_LIMIT, g_trace_current_line, "call stack overflow");
 }
+/* A call that starts below this address raises the same error: the stack has
+ * run out first. That takes frames bigger than aot_deep_stacks makes room for,
+ * or less room than it asks for. 0: not known, so nobody looks. */
+static _Thread_local uintptr_t aot_stack_floor = 0;
+#if defined(__GNUC__) && defined(__x86_64__)
+register uintptr_t aot_stack_pointer __asm__("rsp");
+#else
+#define aot_stack_pointer ((uintptr_t)__builtin_frame_address(0))
+#endif
 static inline int aot_depth_enter(void) {
-    /* inc / cmp / jcc on the hot path; the raise is out of line and cold
-     * (the inlined rt_error cost 4.5% on the DMG canary, n=5 vs n=5). */
-    if (__builtin_expect(++aot_depth >= AOT_FRAMES_MAX, 0)) { AOT_APART(); aot_depth_overflow(); }
+    /* inc / cmp / jcc / cmp / jcc on the hot path; the raise is out of line and
+     * cold (the inlined rt_error cost 4.5% on the DMG canary, n=5 vs n=5). */
+    if (__builtin_expect(++aot_depth >= AOT_FRAMES_MAX, 0) || __builtin_expect(aot_stack_pointer < aot_stack_floor, 0)) { AOT_APART(); aot_depth_overflow(); }
     return 0;
 }
 static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
@@ -851,11 +859,37 @@ static inline aot_vec aot_vprobe(aot_vec x) { return isfinite(x) ? x : NAN; }
 /* The VM limits how many calls can be open, not what their variables take. The
  * C frame of a function with hundreds of them has several KB, and 4096 of those
  * don't fit into the 8 MB of stack that a process usually gets (#466). This
- * makes room for 16 KB a call. Only the pages that are used take memory, but
- * all of them count where the address space is limited (`ulimit -v`): there the
- * workers keep the usual size, so that as many as before can start. */
+ * makes room for 24 KB a call, 97 MB in all: Linux keeps 128 MB free for the
+ * stack of a program. Only the pages that are used take memory, but all of them
+ * count where the address space is limited (`ulimit -v`): there the workers
+ * keep the usual size, so that as many as before can start. */
+#define AOT_STACK_ROOM ((size_t)AOT_FRAMES_MAX * (24 << 10) + (1 << 20))
+#define AOT_STACK_LEFT (256 << 10)      /* for the runtime, and to raise the error */
+extern char **environ;
+static void aot_know_stack(int worker) {
+#ifdef __linux__
+    if (!worker) {
+        /* The strings of the environment lie above everything else. */
+        uintptr_t top = (uintptr_t)&worker;
+        struct rlimit limit;
+        for (char **e = environ; e && *e; e++)
+            if ((uintptr_t)*e > top) top = (uintptr_t)*e + strlen(*e);
+        if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < top)
+            aot_stack_floor = top - limit.rlim_cur + AOT_STACK_LEFT;
+        return;
+    }
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) != 0) return;
+    void *lowest; size_t size, guard;
+    if (pthread_attr_getstack(&attr, &lowest, &size) == 0 && pthread_attr_getguardsize(&attr, &guard) == 0)
+        aot_stack_floor = (uintptr_t)lowest + guard + AOT_STACK_LEFT;
+    pthread_attr_destroy(&attr);
+#else
+    (void)worker;
+#endif
+}
 static void aot_deep_stacks(void) {
-    const rlim_t room = ((rlim_t)AOT_FRAMES_MAX << 14) + (1 << 20);
+    const rlim_t room = AOT_STACK_ROOM;
     struct rlimit limit;
     if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < room) {
         limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || limit.rlim_max > room ? room : limit.rlim_max;
@@ -868,6 +902,7 @@ static void aot_deep_stacks(void) {
         pthread_attr_destroy(&attr);
     }
 #endif
+    aot_know_stack(0);
 }
 
 /* ---- lifecycle ---- */
@@ -2000,15 +2035,6 @@ static inline double aot_f64_div(double a, double b) {
     aot_error_silence_end(&silence);
     if (g_has_error) aot_error_exit();
     return aot_slot_num_proven(result);
-}
-/* Int-classified modulo: raw C `%` is UB on zero (measured: gcc -O3 emitted
- * ud2 -- rc 132 SIGILL, no diagnostic). Negative operands keep C truncated
- * semantics, which match the VM's (probed both paths). */
-static inline long aot_imod(long a, long b) {
-    if (b == 0)
-        rt_error(EK_VALUE, g_trace_current_line, "modulo by zero");
-    long r = b == -1 ? 0 : a % b;
-    return r && ((r < 0) != (b < 0)) ? r + b : r;
 }
 
 static const char *aot_cmp_type_name(Value *v) {
@@ -3883,7 +3909,10 @@ static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     cb.single_list = wrapper == aot_single_list_target;
     aot_single_list_target = NULL;
     /* A worker has no `<module>` frame, so it can go one call deeper. */
-    if (!cb.prev && value_owner()) aot_depth = -1;
+    if (!cb.prev && value_owner()) {
+        aot_depth = -1;
+        if (!aot_stack_floor) aot_know_stack(1);
+    }
     int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
     long tensor_mark = aot_tframe_enter();
     int runtime_try_depth = g_try_depth;

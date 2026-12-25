@@ -130,8 +130,9 @@ stub checks; the same command runs those checks alone from the repository root.
   misaligned. Every chunk we produced ran as garbage — empty output, exit 0,
   all 44 parity programs — while `bootstrap fixed point` still PASSED, because
   back then self-host-compiling ourselves compared bytes and never executed
-  the result. That exact hole is closed (#102: rebinding sentinels + the
-  self-compiled program is executed and diffed), but the lesson stands:
+  the result. That exact hole is closed (#102: the self-compiled compiler signs
+  its work, and the program it compiled is executed and diffed), but the lesson
+  stands:
   **a green check that never executes its subject is not evidence.** At every pin bump,
   diff `src/vm.h`'s enum comments for operand-width changes, and treat an
   emitter change as landing WITH the `EIGS_REF` bump (the deferred-mirror

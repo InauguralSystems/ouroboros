@@ -1,0 +1,1 @@
+- In compiled programs a function has its name once its `define` has run (#439). A use before that raises "undefined variable", as in the interpreter: from another function it ran the later definition, and at the top level it was refused. If the name is a builtin's as well, the program is still refused, or stops at the use.

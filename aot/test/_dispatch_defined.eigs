@@ -1,0 +1,4 @@
+define dispatch(x) as:
+    return "loaded"
+define own(n) as:
+    return dispatch of [[(x) => x], 0, 5]

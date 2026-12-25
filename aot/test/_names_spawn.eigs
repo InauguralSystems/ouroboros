@@ -1,0 +1,18 @@
+define make(k) as:
+    xs is [1, 2, k]
+    define poke(n) as:
+        xs[0] is n
+        return xs[0]
+    define show(n) as:
+        return xs
+    return [poke, show]
+define safe(f) as:
+    try:
+        return f of 9
+    catch e:
+        return e.message
+define go(n) as:
+    fs is make of n
+    t is spawn of [safe, fs[0]]
+    r is thread_join of t
+    return [r, (fs[1]) of 0]

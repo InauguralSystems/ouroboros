@@ -1,0 +1,1 @@
+- Both compilers refuse what the interpreter's parser refuses: more than 16 parameters, a `match` with more than 64 cases, more than 63 levels of indentation, and more than eight `try` inside one another in a function (#469).

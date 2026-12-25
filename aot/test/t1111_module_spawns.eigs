@@ -1,0 +1,6 @@
+# Whether anything in the program starts threads, runs text or asks about the past
+# changes what the compiler does for all of it. A module that does counts, too,
+# although its names have other names inside the compiler. Here: a thread.
+import _names_spawn
+kept is [_names_spawn]
+print of (_names_spawn.go of 3)

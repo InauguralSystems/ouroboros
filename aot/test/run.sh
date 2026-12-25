@@ -359,6 +359,7 @@ fi
 # both sides from the SHADOWING cwd (test/load_file_shadow.sh).
 if EIGS="$EIG" bash test/load_file_shadow.sh; then :; else fail=1; fi
 if EIGS="$EIG" bash test/path_macro_escape.sh; then :; else fail=1; fi
+if bash test/small_stack.sh; then :; else fail=1; fi
 # ---- --dump-inference agreement gate (#126 follow-up) ---------------------
 # The tiers above adjudicate what a fixture PRINTS. The compiler's own storage
 # report (--dump-inference, #65) prints nothing at run time and had no test at

@@ -1,0 +1,33 @@
+# Whatever is called, the argument runs first, and then comes the error that this
+# can't be called. That holds for a number, too, which compiled code keeps as a
+# plain C number.
+n is 0
+define bump(d) as:
+    n is n + d
+    return n
+define on_int(m) as:
+    return m of (bump of 1)
+define on_float(m) as:
+    return m of (bump of 10)
+define on_local(x) as:
+    local size is len of x
+    return size of (bump of 100)
+define on_pipe(m) as:
+    return (bump of 1000) |> m
+rate is 2.5
+count is 3
+define on_module(x) as:
+    return rate of (bump of 10000)
+for go in [() => on_int of 5, () => on_float of 0.5, () => on_local of "abc", () => on_pipe of 7, () => on_module of 0]:
+    try:
+        print of (go of [])
+    catch e:
+        print of [e.kind, e.message, e.line, n]
+try:
+    print of (count of [(bump of 100000), 2])
+catch e:
+    print of [e.kind, e.message, e.line, n]
+try:
+    print of ((count + 1) of (bump of 1000000))
+catch e:
+    print of [e.kind, e.message, e.line, n]

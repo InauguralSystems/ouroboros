@@ -1,0 +1,11 @@
+# EXPECT: 'floor' is used before the program's function of that name is defined
+# VM: 2
+# VM: [2.5, "mine"]
+# Until the `define` runs, `floor` is the builtin (#439). Which one a call in a
+# function means depends on when that runs, so the program stops there.
+define g(n) as:
+    return floor of n
+print of (g of 2.5)
+define floor(n) as:
+    return [n, "mine"]
+print of (g of 2.5)

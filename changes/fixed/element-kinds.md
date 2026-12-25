@@ -1,0 +1,3 @@
+- In a compiled function `xs[i]` takes a whole float as index (`xs[1.0]`) for a list, a text and a `byte_buffer`, not only for a buffer. A program that did arithmetic with the element could get a float for an integer, or stop.
+- A compiled function can give a parameter that it has indexed the result of another function. That crashed, or was refused.
+- A compiled program may store a variable in a dictionary under a computed key and later assign that variable from another one that is stored there. It was refused with an internal error.

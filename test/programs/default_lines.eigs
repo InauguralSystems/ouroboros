@@ -40,3 +40,43 @@ try:
     print of (body of 1)
 catch e:
     print of [e.message, e.line]
+
+# The line is that of the operator, `of`, `|>`, the field's name or the bracket of
+# the outermost part, not that of the first token. Parentheses don't count.
+define whole(x) as:
+    return x
+define broken(p, a is (p
+        + 1), b is (p +
+        1), c is (whole
+        of p), d is (whole of
+        p), f is (p
+        |> whole), g is ([p]
+        [0]), h is ({"k": p}.
+        k), i is (
+        not p), j is ((p
+        )), k is ([
+        p][0]), l is (p + 1
+        < 9)) as:
+    local out is []
+    for line in range of [48, 60]:
+        append of [out, [line - 48, [(what is a at line), (what is b at line), (what is c at line), (what is d at line), (what is f at line), (what is g at line)], [(what is h at line), (what is i at line), (what is j at line), (what is k at line), (what is l at line)]]]
+    return out
+for row in broken of 1:
+    print of row
+define bad_sum(p, a is (p
+        + 1)) as:
+    return a
+define bad_call(p, a is (sqrt
+        of p)) as:
+    return a
+define bad_field(p, a is (p
+        .name)) as:
+    return a
+define bad_index(p, a is ([p]
+        [7])) as:
+    return a
+for bad in [bad_sum, bad_call, bad_field, bad_index]:
+    try:
+        print of (bad of "x")
+    catch e:
+        print of [e.message, e.line - 66]

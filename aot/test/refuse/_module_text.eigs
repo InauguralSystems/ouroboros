@@ -1,0 +1,6 @@
+x is 1
+define go(n) as:
+    local x is n
+    define inner(y) as:
+        return x
+    return eval of "x"

@@ -1,0 +1,4 @@
+# As t1111, with a module that asks for the state at a line.
+import _names_state_at
+kept is [_names_state_at]
+print of [_names_state_at.go of 1, _names_state_at.go of 2, _names_state_at.go of 99]

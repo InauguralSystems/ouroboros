@@ -48,8 +48,8 @@ comprehensions**; and the **observer opcodes** — `OBSERVE_ASSIGN` on every `is
 the six `PREDICATE`s, and the `LOOP_STALL_CHECK`/`LOOP_CAP_CHECK` classifier;
 **interrogatives + temporal** (`what`/`who`/`when`/… `is x [at line]`, `prev of
 x`), **bitwise + compound assignment**, **destructuring**, **parameter
-defaults**, and **hex literals**. All 43 programs in `test/programs/` are at
-byte-identical parity with the C evaluator (plus 14 `reject_one` cases and the
+defaults**, and **hex literals**. Every program in `test/programs/` is at
+byte-identical parity with the C evaluator (plus the `reject_one` cases and the
 byte-exact bootstrap fixed point; incl. factorial, fibonacci, and firing
 observer predicates over full windows).
 
