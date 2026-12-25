@@ -2157,8 +2157,9 @@ define infer_numeric_excl(stmts, bt, excl) as:
 # `len of <list>`, value-returning calls). Used by emit_function so locals are
 # typed like the body actually computes them, not by a blanket "assigned ->
 # numeric" rule.
-# `known`: the module's variables that a function writes, with 1 for those that
-# always hold a number. What the function assigns says nothing about the others.
+# `known`: names that also get a value outside `stmts`, with 1 for those that
+# always hold a number (parameters_in, written_outside). What is assigned here
+# says nothing about the others.
 define infer_numeric_seeded(stmts, bt, seed, known is null) as:
     local assigns is collect_assigns of [stmts, {}]
     local names is keys of assigns
@@ -2192,10 +2193,20 @@ define infer_numeric_seeded(stmts, bt, seed, known is null) as:
                     changed is 1
     return module_unclassify of nm
 
-# The variables of the module that the function `fn` writes, for
-# infer_numeric_seeded. `mnm`: the module's numeric names.
-define written_outside(fn, assigned, mnm) as:
+# The parameters of the function `fn`, for infer_numeric_seeded. `seed` has 1 for
+# those that only ever get numbers.
+define parameters_in(fn, seed) as:
     local out is {}
+    for name in fn[2]:
+        out[name] is 0
+        if seed[name] == 1:
+            out[name] is 1
+    return out
+
+# ...and the variables of the module that it writes. `mnm`: the module's numeric
+# names.
+define written_outside(fn, assigned, mnm, seed) as:
+    local out is parameters_in of [fn, seed]
     local declared is null
     for name in keys of assigned:
         if g_module_names[name] == 1:
@@ -2384,6 +2395,23 @@ define dispatch_goes_on(fn, call) as:
     if (g_cur_quiet == 1) and (starts_with of [fn, "aot_dispatch"]):
         return "AOT_GOES_ON(" + call + ")"
     return call
+
+# Does `other`, the index or the value of an access to buffer `name`, have to
+# wait until the buffer has been looked at? C leaves the order open, and an
+# error in both names the buffer.
+define buffer_first(name, other, nm, bt) as:
+    if (needs_sequence of other) == 1:
+        return 1
+    if ((unset_buffer of name) == 0) and ((needs_local_check of name) == 0):
+        return 0
+    if (has_checked_num_read of [other, nm, bt]) == 1:
+        return 1
+    local names is {}
+    da_idents of [other, names]
+    for read in keys of names:
+        if (bound_bit_read_of of [read, nm]) == 1:
+            return 1
+    return 0
 
 define seq_buftgt(fn, tgtc, idx, val, rty) as:
     # (round 94) TARGET-FIRST for the C-buffer index arms. The VM pushes
@@ -2717,10 +2745,10 @@ define emit_num(node, nm, bt, raw) as:
                 return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get_i", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_num of [node[2], nm, bt, 0]), (needs_sequence of node[2])]], ["Value*", "double"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
             return "aot_num_ck_at(" + (seq_call3 of ["aot_index_get", [[(emit_val of [node[1], nm, bt]), (needs_sequence of node[1])], [(emit_val of [node[2], nm, bt]), (needs_sequence of node[2])]], ["Value*", "Value*"]]) + ", " + ("\"" + (c_escape of (G_CUR_FN[0])) + ": index read\"") + ")"
         if (is_int_expr of node[2]) == 1:
-            if (needs_sequence of node[2]) == 1:
+            if (buffer_first of [tgt[1], node[2], nm, bt]) == 1:
                 return seq_buftgt_i of ["aot_buf_get_i", (read_cvar of tgt[1]), (emit_int of node[2]), ""]
             return "aot_buf_get_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ")"
-        if (needs_sequence of node[2]) == 1:
+        if (buffer_first of [tgt[1], node[2], nm, bt]) == 1:
             return seq_buftgt of ["aot_buf_get", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]
         return "aot_buf_get(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ")"
     if t == "interrogate":
@@ -3015,7 +3043,7 @@ define emit_val(node, nm, bt) as:
         # aot_buf_get double instead (same VM index semantics, loud on error).
         local itgt is unwrap of node[1]
         if (itgt[0] == "ident") and (bt[itgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1):
-            if (needs_sequence of node[2]) == 1:
+            if (buffer_first of [itgt[1], node[2], nm, bt]) == 1:
                 return "make_float(" + (seq_buftgt of ["aot_buf_get", (read_cvar of itgt[1]), (emit_num of [node[2], nm, bt, 0]), "", "double"]) + ")"
             return "make_float(aot_buf_get(" + (read_cvar of itgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + "))"
         if (num_store_ok of [node[2], nm, bt]) == 1:
@@ -3460,7 +3488,7 @@ define borrowable_cvar(node, nm, bt) as:
         return ""
     if n[0] != "ident":
         return ""
-    if (module_public of n[1]) == 1:
+    if ((module_public of n[1]) == 1) or ((unset_buffer of n[1]) == 1):
         return ""
     if bt[n[1]] == 1:
         return cn of n[1]
@@ -4631,10 +4659,10 @@ define emit_stmt_inner(node, ind, nm, bt, minits, gf) as:
                 if (is_int_expr of node[2]) == 1:
                     # (round 91) index before value, VM order (the boxed
                     # twins got this in round 88; this arm did not).
-                    if ((needs_sequence of node[2]) == 1) or ((needs_sequence of node[3]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
+                    if ((buffer_first of [tgt[1], node[2], nm, bt]) == 1) or ((buffer_first of [tgt[1], node[3], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
                         return ind + (seq_buftgt_i of ["aot_buf_set_i", (read_cvar of tgt[1]), (emit_int of node[2]), (emit_num of [node[3], nm, bt, 0])]) + "\n"
                     return ind + "aot_buf_set_i(" + (read_cvar of tgt[1]) + ", " + (emit_int of node[2]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
-                if ((needs_sequence of node[2]) == 1) or ((needs_sequence of node[3]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
+                if ((buffer_first of [tgt[1], node[2], nm, bt]) == 1) or ((buffer_first of [tgt[1], node[3], nm, bt]) == 1) or ((has_checked_num_read of [node[2], nm, bt]) == 1) or ((has_checked_num_read of [node[3], nm, bt]) == 1):
                     return ind + (seq_buftgt of ["aot_buf_set", (read_cvar of tgt[1]), (emit_num of [node[2], nm, bt, 0]), (emit_num of [node[3], nm, bt, 0]), "double"]) + "\n"
                 return ind + "aot_buf_set(" + (read_cvar of tgt[1]) + ", " + (emit_num of [node[2], nm, bt, 0]) + ", " + (emit_num of [node[3], nm, bt, 0]) + ");\n"
         # general boxed index-assign (#86): list / dict / buffer target as a
@@ -5866,6 +5894,8 @@ define vec_loop(loopnode, nm, bt) as:
     for wchk in range of (len of wbk79):
         if (reads_buf_any of [bound, wbk79[wchk]]) == 1:
             return null
+    if (kernel_can_read of [loopnode, bt]) == 0:
+        return null
     return {"ctr": ctr, "bound": bound, "assigns": assigns, "bufs": keys of bufs}
 
 # Speculative packed loops mark each nonfinite read or intermediate result
@@ -5941,6 +5971,7 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
     local ctr is vinfo["ctr"]
     local bufs is vinfo["bufs"]
     local assigns is vinfo["assigns"]
+    local bits is without_bits of [node, nm, {}]
     local boundc is emit_num of [vinfo["bound"], nm, bt, 0]
     # offset range across all reads (write is at offset 0)
     local offs is []
@@ -5980,7 +6011,7 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
     # an in-envelope program the scalar branch runs byte-exactly. The &&
     # chain short-circuits, so the type checks license every later
     # aot_buf_data; the hoists moved inside the guarded branch.
-    local guard is (cn of ctr) + " == 0.0 && _bd <= 9.2e18"
+    local guard is (cn of ctr) + " == 0.0 && _bd <= 9.2e18" + bits[0]
     for k in range of (len of bufs):
         guard is guard + " && " + (cn of bufs[k]) + " && " + (cn of bufs[k]) + "->type == VAL_BUFFER"
     for k in range of (len of bufs):
@@ -6087,6 +6118,7 @@ define emit_vectorized(node, vinfo, ind, nm, bt, minits) as:
     s is s + i3 + "}\n"
     s is s + i3 + (cn of ctr) + " = (double)_n;\n"
     s is s + i2 + "} else {\n"
+    with_bits of bits[1]
     local lg is loop_gf of [node, minits]
     s is s + i3 + "while (" + (emit_cond of [node[1], nm, bt]) + ") {\n"
     s is s + (emit_stmts of [node[2], i3 + "    ", nm, bt, minits, lg])
@@ -6499,29 +6531,60 @@ define outvec_loop(node, nm, bt) as:
             return null
         if (is_affine_in of [r85b, D]) == 0:
             return null
+    if (kernel_can_read of [node, bt]) == 0:
+        return null
     return {"O": O, "OBOUND": OBOUND, "ACC": ACC, "D": D, "IBOUND": IBOUND, "RES": RES, "SIDX": SIDX, "SBASE": SBASE, "TERM": TERM, "ACCLINE": ACCLINE, "ovbufs": (keys of ovb), "node": node}
 
-# (round 117) see the recognizers' heads: every NAME in a recognized shape is
-# bound by construction on each path the lowering emits. Recurses one level
-# for matmul's nested "ov" descriptor.
-define drop_recog_bits(desc) as:
-    local _rbk is keys of desc
-    for _rbi in range of (len of _rbk):
-        local _rbv is desc[(_rbk[_rbi])]
-        if (type of _rbv) == "str":
-            g_bound_bit[_rbv] is null
-        elif (type of _rbv) == "dict":
-            drop_recog_bits of _rbv
+# May this loop become a vector kernel? One reads its buffers through C
+# variables, and it evaluates its other expressions in another order than the
+# VM and not as often, so that a call other than `len` would show.
+define kernel_can_read(node, bt) as:
+    if (type of node) != "list":
+        return 1
+    if (len of node) == 0:
+        return 1
+    if (node[0] == "ident") and (g_cur_shadowbit[node[1]] == 1):
+        return 0
+    if node[0] == "call":
+        local callee is unwrap of node[1]
+        if (callee[0] != "ident") or (callee[1] != "len"):
+            return 0
+    if (node[0] == "index") or (node[0] == "index_assign"):
+        local target is unwrap of node[1]
+        if (target[0] != "ident") or (bt[target[1]] != 1):
+            return 0
+    for part in node:
+        if (kernel_can_read of [part, bt]) == 0:
+            return 0
+    return 1
+
+# The names in a vector kernel are read without asking whether they have a value
+# yet. Returns the C test for that, to be made before the loop (the plain loop
+# then raises where the VM does), and what with_bits needs to ask again. `own`:
+# the names that the loop itself assigns before it reads them.
+define without_bits(node, nm, own) as:
+    local names is {}
+    da_idents of [node, names]
+    local test is ""
+    local kept is {}
+    for name in keys of names:
+        if g_bound_bit[name] == 1:
+            if ((bound_bit_of of [name, nm]) == 1) and (own[name] != 1):
+                test is test + " && " + (cn of name) + "$b"
+            kept[name] is 1
+    for name in keys of kept:
+        g_bound_bit[name] is null
+    return [test, kept]
+define with_bits(kept) as:
+    for name in keys of kept:
+        g_bound_bit[name] is 1
     return 0
 
 define emit_outvec(d, ind, nm, bt, guard, minits) as:
-    # (round 117) every NAME in the recognized shape -- counters, the
-    # accumulator, the buffers -- is bound by construction on each path this
-    # lowering emits (it re-inits the inner counter itself for the vector
-    # and scalar-tail passes, outside the assign arm that sets a boundness
-    # bit), so their bits are dropped here: reads inside stay raw, and the
-    # gate's t141/t145/t154/t155 died "undefined variable 'd'" before this.
-    drop_recog_bits of d
+    local own is {}
+    own[d["ACC"]] is 1
+    own[d["D"]] is 1
+    local bits is without_bits of [d["node"], nm, own]
     local O is d["O"]
     local OB is emit_num of [d["OBOUND"], nm, bt, 0]
     local IB is emit_num of [d["IBOUND"], nm, bt, 0]
@@ -6557,12 +6620,11 @@ define emit_outvec(d, ind, nm, bt, guard, minits) as:
     # in this grammar, so the endpoints bound the range); O nonnegative;
     # bounds representable (the round-80 rule). Any failure demotes to
     # the faithful scalar while below, which dies byte-exactly.
-    s is s + i2 + "int _ovok = 1;\n"
+    s is s + i2 + "int _ovok = 1" + bits[0] + ";\n"
     s is s + i2 + "double _obd = (" + OB + "); double _ibd = (" + IB + ");\n"
     s is s + i2 + "long _obn = 0; if (_obd > 0 && _obd <= 9.2e18) _obn = (long)ceil(_obd); else if (_obd > 9.2e18) _ovok = 0;\n"
     s is s + i2 + "long _ibn = 0; if (_ibd > 0 && _ibd <= 9.2e18) _ibn = (long)ceil(_ibd); else if (_ibd > 9.2e18) _ovok = 0;\n"
     s is s + i2 + "if (" + cO + " < 0) _ovok = 0;\n"
-    s is s + i2 + "{ long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _obn, (long)aot_buf_len(" + cRES + "))) _ovok = 0; }\n"
     # (round 87) pointer distinctness -- see the vec guard note: aliasing
     # is a runtime fact the by-name bails cannot see (a helper reading a
     # param while writing the module global it aliases diverged rc 0).
@@ -6572,6 +6634,7 @@ define emit_outvec(d, ind, nm, bt, guard, minits) as:
     s is s + i2 + "if (!(" + cRES + ") || (" + cRES + ")->type != VAL_BUFFER) _ovok = 0;\n"
     for pk in range of (len of ovbufs):
         s is s + i2 + "if (!(" + (cn of ovbufs[pk]) + ") || (" + (cn of ovbufs[pk]) + ")->type != VAL_BUFFER) _ovok = 0;\n"
+    s is s + i2 + "if (_ovok) { long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _obn, (long)aot_buf_len(" + cRES + "))) _ovok = 0; }\n"
     for pk in range of (len of ovbufs):
         if (ovbufs[pk]) != RES:
             s is s + i2 + "if (_ovok && aot_buf_data(" + cRES + ") == aot_buf_data(" + (cn of ovbufs[pk]) + ")) _ovok = 0;\n"
@@ -6581,6 +6644,9 @@ define emit_outvec(d, ind, nm, bt, guard, minits) as:
         local sbase is emit_int of ((ovsites[sk])["base"])
         s is s + i2 + "if (_ovok && _ibn > 0) { long _dsv = " + cD + "; " + cD + " = 0; long _b0 = (" + sbase + "); " + cD + " = _ibn - 1; long _b1 = (" + sbase + "); " + cD + " = _dsv; long _blo = _b0 < _b1 ? _b0 : _b1; long _bhi = _b0 > _b1 ? _b0 : _b1; if (_blo < 0 || !aot_buf_reach_ok(_bhi, _obn, (long)aot_buf_len(" + sbuf + "))) _ovok = 0; }\n"
     s is s + i2 + "if (_ovok) {\n"
+    for name in keys of own:
+        if (bits[1])[name] == 1:
+            s is s + i2 + "if (" + cO + " < _obn) " + (cn of name) + "$b = 1;\n"
     s is s + i2 + "double* _pv_" + cRES + " = aot_buf_data(" + cRES + ");\n"
     for k in range of (len of ovbufs):
         s is s + i2 + "double* _pv_" + (cn of ovbufs[k]) + " = aot_buf_data(" + (cn of ovbufs[k]) + ");\n"
@@ -6645,6 +6711,7 @@ define emit_outvec(d, ind, nm, bt, guard, minits) as:
     # loop through the plain path, checked accesses, dies exactly as the
     # VM does.
     local ovnode is d["node"]
+    with_bits of bits[1]
     local ovlg is loop_gf of [ovnode, minits]
     s is s + i3 + "while (" + (emit_cond of [ovnode[1], nm, bt]) + ") {\n"
     s is s + (emit_stmts of [ovnode[2], i3 + "    ", nm, bt, minits, ovlg])
@@ -6715,18 +6782,16 @@ define matmul_loop(node, nm, bt) as:
         return null
     if tb[0] != "index":
         return null
+    if (kernel_can_read of [node[1], bt]) == 0:
+        return null
     return {"icond": node[1], "oinit": raw[0], "iincr": raw[2], "ov": ov, "bufA": (unwrap of ta[1])[1], "bufB": (unwrap of tb[1])[1]}
 
 define emit_matmul(d, ind, nm, bt, minits) as:
-    # (round 117) every NAME in the recognized shape -- counters, the
-    # accumulator, the buffers -- is bound by construction on each path this
-    # lowering emits (it re-inits the inner counter itself for the vector
-    # and scalar-tail passes, outside the assign arm that sets a boundness
-    # bit), so their bits are dropped here: reads inside stay raw, and the
-    # gate's t141/t145/t154/t155 died "undefined variable 'd'" before this.
-    drop_recog_bits of d
     local ov is d["ov"]
+    # Only an estimate: emit_outvec tests the names.
+    local kept is (without_bits of [ov["IBOUND"], nm, {}])[1]
     local IB is emit_num of [(ov["IBOUND"]), nm, bt, 0]
+    with_bits of kept
     local i2 is ind + "    "
     local i3 is i2 + "    "
     local s is ind + "{\n"
@@ -6828,16 +6893,12 @@ define rowmap_loop(node, nm, bt) as:
     local RMLINE is 0
     if (raw[0])[0] == "_line":
         RMLINE is (raw[0])[1]
+    if (kernel_can_read of [node, bt]) == 0:
+        return null
     return {"D": D, "BOUND": BOUND, "RES": RES, "SBASE": SBASE, "SIDX": SIDX, "VEXPR": VEXPR, "vbufs": vbufs, "node": node, "LINE": RMLINE}
 
 define emit_rowmap(d, ind, nm, bt, minits) as:
-    # (round 117) every NAME in the recognized shape -- counters, the
-    # accumulator, the buffers -- is bound by construction on each path this
-    # lowering emits (it re-inits the inner counter itself for the vector
-    # and scalar-tail passes, outside the assign arm that sets a boundness
-    # bit), so their bits are dropped here: reads inside stay raw, and the
-    # gate's t141/t145/t154/t155 died "undefined variable 'd'" before this.
-    drop_recog_bits of d
+    local bits is without_bits of [d["node"], nm, {}]
     local D is d["D"]
     local OB is emit_num of [d["BOUND"], nm, bt, 0]
     local RES is d["RES"]
@@ -6853,17 +6914,17 @@ define emit_rowmap(d, ind, nm, bt, minits) as:
     # Rowmap bases are loop-invariant (no inner counter), so reaches are
     # directly evaluable. Any failure demotes to the faithful scalar
     # while, which dies byte-exactly.
-    s is s + i2 + "int _rmok = 1;\n"
+    s is s + i2 + "int _rmok = 1" + bits[0] + ";\n"
     s is s + i2 + "double _rbd = (" + OB + ");\n"
     s is s + i2 + "long _rbn = 0; if (_rbd > 0 && _rbd <= 9.2e18) _rbn = (long)ceil(_rbd); else if (_rbd > 9.2e18) _rmok = 0;\n"
     s is s + i2 + "if (" + cD + " < 0) _rmok = 0;\n"
-    s is s + i2 + "{ long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _rbn, (long)aot_buf_len(" + cRES + "))) _rmok = 0; }\n"
     # (round 87) pointer distinctness -- see the vec guard note.
     # (round 88) type checks first; see the outvec note.
     local rmvb is d["vbufs"]
     s is s + i2 + "if (!(" + cRES + ") || (" + cRES + ")->type != VAL_BUFFER) _rmok = 0;\n"
     for pk in range of (len of rmvb):
         s is s + i2 + "if (!(" + (cn of rmvb[pk]) + ") || (" + (cn of rmvb[pk]) + ")->type != VAL_BUFFER) _rmok = 0;\n"
+    s is s + i2 + "if (_rmok) { long _sb = (" + SBASE + "); if (!aot_buf_reach_ok(_sb, _rbn, (long)aot_buf_len(" + cRES + "))) _rmok = 0; }\n"
     for pk in range of (len of rmvb):
         if (rmvb[pk]) != RES:
             s is s + i2 + "if (_rmok && aot_buf_data(" + cRES + ") == aot_buf_data(" + (cn of rmvb[pk]) + ")) _rmok = 0;\n"
@@ -6871,7 +6932,7 @@ define emit_rowmap(d, ind, nm, bt, minits) as:
     for sk in range of (len of rmsites):
         local sbuf is cn of ((rmsites[sk])["buf"])
         local sbase is emit_int of ((rmsites[sk])["base"])
-        s is s + i2 + "{ long _b = (" + sbase + "); if (!aot_buf_reach_ok(_b, _rbn, (long)aot_buf_len(" + sbuf + "))) _rmok = 0; }\n"
+        s is s + i2 + "if (_rmok) { long _b = (" + sbase + "); if (!aot_buf_reach_ok(_b, _rbn, (long)aot_buf_len(" + sbuf + "))) _rmok = 0; }\n"
     s is s + i2 + "if (_rmok) {\n"
     s is s + i2 + "double* _pv_" + cRES + " = aot_buf_data(" + cRES + ");\n"
     local vbufs is d["vbufs"]
@@ -6898,6 +6959,7 @@ define emit_rowmap(d, ind, nm, bt, minits) as:
     s is s + i2 + "}\n"
     s is s + i2 + "} else {\n"
     local rmnode is d["node"]
+    with_bits of bits[1]
     local rmlg is loop_gf of [rmnode, minits]
     s is s + i3 + "while (" + (emit_cond of [rmnode[1], nm, bt]) + ") {\n"
     s is s + (emit_stmts of [rmnode[2], i3 + "    ", nm, bt, minits, rmlg])
@@ -8297,7 +8359,7 @@ define fn_body_nm(fn, pt, mnm, mbt) as:
     for q in range of (len of params):
         g_cur_params[(params[q])] is 1
     g_tensor_buf is {}
-    local nm is infer_numeric_seeded of [stmts, bt, seed, (written_outside of [fn, ba, mnm])]
+    local nm is infer_numeric_seeded of [stmts, bt, seed, (written_outside of [fn, ba, mnm, seed])]
     g_cur_fmap is _sfm
     g_cur_params is _scp
     g_tensor_buf is _stb
@@ -9820,21 +9882,7 @@ define aot_is_builtin_name(name) as:
 # for a `try` with its handler; loops: the body is walked from the pre-loop state and its
 # assignments do not count after the loop (it may run zero times); a `for`
 # binder counts as assigned inside its body only; nested defines are
-# opaque (their own scope). Returns 1 if every read is definitely preceded.
-define da_reads_in(node, name) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    if node[0] == "func":
-        return 0
-    if (node[0] == "ident") and (node[1] == name):
-        return 1
-    for k in range of (len of node):
-        if (da_reads_in of [node[k], name]) == 1:
-            return 1
-    return 0
-
+# opaque (their own scope).
 # (round 181, #186) per-function caches of the answer. The return
 # classifier calls it once per IDENT VISIT while walking a name's
 # assignment chain (N visits x a whole-body walk = N^2 per function; 8.9 s
@@ -10322,7 +10370,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # fnm) are the seed; a local is numeric iff every assignment is numeric. This
     # correctly demotes boxed values, `len of <list>`, and value-returning calls.
     g_tensor_buf is infer_tensor_buf of [body, fbt]
-    local lnm is infer_numeric_seeded of [body, fbt, fnm, (written_outside of [fn, ba, gnm])]
+    local lnm is infer_numeric_seeded of [body, fbt, fnm, (written_outside of [fn, ba, gnm, fnm])]
     local lnk is keys of lnm
     G_DBR_EMIT[0] is def_before_reads_all of [body, (keys of g_cur_bound_bit)]
     for k in range of (len of lnk):
@@ -14566,7 +14614,7 @@ define elem_maps_census(funcs, rest) as:
         local _emf is fmap_for_fn of efn
         local _emf0 is g_cur_fmap
         g_cur_fmap is _emf
-        g_em_nm is infer_numeric_seeded of [efn[3], elb, eseed]
+        g_em_nm is infer_numeric_seeded of [efn[3], elb, eseed, (parameters_in of [efn, eseed])]
         # fmap_for_fn contains locals/parameters only. mod_fmap is the
         # fallback for a module record such as `cpu` stored by the function.
         em_walk of [efn[3], _emf, mod_fmap, acc]
@@ -15371,7 +15419,7 @@ define emit_program(ast) as:
         local _pff is fmap_for_fn of pfn
         local _pff0 is g_cur_fmap
         g_cur_fmap is _pff
-        G_PF_NM[0] is infer_numeric_seeded of [pfn[3], _pbt, _pseed]
+        G_PF_NM[0] is infer_numeric_seeded of [pfn[3], _pbt, _pseed, (parameters_in of [pfn, _pseed])]
         G_PF_BT[0] is _pbt
         pf_scan of [pfn[3], _pff]
         g_cur_fmap is _pff0

@@ -2224,6 +2224,7 @@ static void   aot_buf_set_i_at(Value *b, long idx, double v, const char *site) {
    exceed 1e308, so num_guard is identity over the whole reduction and the
    unguarded (faster) accumulation is byte-identical to the VM's guarded one. */
 static double aot_buf_maxabs(Value *b) {
+    if (!b || b->type != VAL_BUFFER) return INFINITY;   /* emit_outvec looks again */
     double *d = b->data.buffer.data; long n = b->data.buffer.count, i;
     double m = 0.0;
     /* A NaN element fails every `>` and leaves m finite, which admits the

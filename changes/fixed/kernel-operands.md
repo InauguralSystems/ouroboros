@@ -1,0 +1,3 @@
+- A loop over buffers that reads a module variable before it has a value raises "undefined variable", as on the VM. The vectorised form took 0 for a number and stopped the program for a buffer.
+- A loop that fills a buffer from a module-level list, dictionary or byte_buffer compiles. The C had an undeclared variable.
+- A function call in the bound of such a loop runs on every pass, and not once.
