@@ -1,0 +1,98 @@
+# `prev of x` and `what is x at 7` read a history that is kept by name for
+# the whole program, and defining a function adds the function to it. Each
+# case below has a name of its own.
+import _definition_history
+
+# A nested function and a variable of the program.
+a is 5
+define nested_a(n) as:
+    define a(x) as:
+        return x
+    return a of n
+print of [nested_a of 1, prev of a]
+a is 6
+print of (type of (prev of a))
+nested_a of 1
+print of [prev of a, type of (what is a at 10), type of (what is a at 9)]
+define asks_a(n) as:
+    return prev of a
+print of (asks_a of 1)
+
+# A nested function and a variable of another function.
+define nested_b(n) as:
+    define b(x) as:
+        return x
+    return b of n
+define two_writes(n) as:
+    local b is 5
+    b is 6
+    nested_b of 1
+    return prev of b
+define one_write(n) as:
+    local b is 7
+    nested_b of 1
+    return [prev of b, type of (what is b at 23)]
+print of [two_writes of 1, one_write of 1]
+
+# Defined in a loop: every definition counts.
+define many_c(n) as:
+    local out is []
+    for i in range of 3:
+        define c(x) as:
+            return x + i
+        append of [out, c of 1]
+    return out
+c is 1
+print of [many_c of 1, (prev of c) of 10]
+c is 2
+print of ((prev of c) of 10)
+print of [what is c when 1, (what is c when 3) of 10, type of (what is c when 5), when is c]
+
+# A top-level function and a variable, parameter or loop variable that hides it.
+define d(xs) as:
+    return xs
+define hides_d(v) as:
+    local d is v
+    return [prev of d, type of (what is d at 52)]
+print of (hides_d of 5)
+define e(xs) as:
+    return xs
+define parameter_e(e) as:
+    e is e + 1
+    return prev of e
+print of (parameter_e of 5)
+define f(xs) as:
+    return xs
+define loop_f(v) as:
+    local out is []
+    for f in [1, 2]:
+        append of [out, prev of f]
+    return out
+print of (loop_f of 5)
+
+# The history does not stop at the module that defines the function.
+width is 1
+width is 2
+print of (prev of width)
+print of [_definition_history.ask of 1, _definition_history.use of 1, _definition_history.ask of 1]
+print of (prev of width)
+print of (_definition_history.ask_own of 3)
+
+# In a function, `prev of` the name of a top-level function.
+define g(xs) as:
+    return xs
+define asks_g(v) as:
+    return [prev of g, g of v]
+print of (asks_g of 5)
+define loop_g(v) as:
+    for g in [7, 8]:
+        print of g
+    return [prev of g, g of v]
+print of (loop_g of 5)
+define h(v) as:
+    for h in [7, 8]:
+        print of h
+    print of [prev of h, h]
+    local h is v
+    return [prev of h, h]
+print of (h of 3)

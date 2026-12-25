@@ -1,0 +1,15 @@
+# EXPECT: Another file binds 'total' at module level, but this one doesn't
+# On the VM `total` belongs to each call of `adder`, because this file has no
+# `total` of its own: 2, 3, 100. Compiled code has one variable of that name for
+# all files (#453), and both functions read it.
+load_file of "_nested_other_file.eigs"
+define adder(v) as:
+    total is v
+    define add(q) as:
+        return q + total
+    return add
+first is adder of 1
+second is adder of 2
+print of (first of 1)
+print of (second of 1)
+print of total

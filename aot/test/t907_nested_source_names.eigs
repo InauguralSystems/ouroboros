@@ -1,0 +1,24 @@
+# ouroboros#424: a nested function, which has another name inside the compiler,
+# keeps its source name in values, undefined-name messages and error frames.
+define e(a) as:
+    define g(i) as:
+        return i - a
+    return g
+define h(a) as:
+    if a > 0:
+        define g(i) as:
+            return i * a
+    return g
+print of (e of 1)
+print of (h of 5)
+z is h of 5
+try:
+    z of null
+catch err:
+    print of err.message
+    for f in err.frames:
+        print of f.function
+try:
+    h of 0
+catch err:
+    print of err.message

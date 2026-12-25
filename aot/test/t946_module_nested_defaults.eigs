@@ -1,0 +1,13 @@
+# t938 in an imported module: a default that does not see the enclosing
+# function's variable means the module's name, the builtin, or nothing. The
+# program's own `b` is out of reach.
+import _module_nested_defaults
+b is "the program's"
+try:
+    print of (_module_nested_defaults.unseen of 1)
+catch e:
+    print of (starts_with of [e.message, "undefined variable 'b' in imported module"])
+print of (_module_nested_defaults.builtin of 5)
+print of (_module_nested_defaults.module_name of 5)
+print of (_module_nested_defaults.seen of 5)
+print of (_module_nested_defaults.comprehension of 5)

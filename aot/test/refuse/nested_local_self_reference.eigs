@@ -1,4 +1,4 @@
-# EXPECT: assigns enclosing name
+# EXPECT: its own `local x` may not have run
 #
 # `local x is x + 1` — the declaration's own initializer reads the ENCLOSING x.
 #
@@ -15,7 +15,8 @@
 # captured, so the increment runs against a zero-initialised C local.
 #
 # The three fixtures in this family are one rule seen from three sides:
-#   nested_conditional_local   a declaration inside `if` dominates nothing
+#   nested_conditional_local   a declaration inside `if` does not dominate
+#                              what follows the `if`
 #   nested_local_after_use     a declaration does not dominate what precedes it
 #   nested_local_self_reference a declaration does not dominate ITSELF
 #

@@ -1,0 +1,1 @@
+- `dispatch of [table, key, xs]` hands a list `xs` to the function as one argument, so a function with several parameters raises the interpreter's error. The compiled program spread the list over the parameters.

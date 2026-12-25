@@ -1,0 +1,17 @@
+# What a handler catches is in its variable's history under the line of the
+# `catch`, not the line that raised it (EigenScript#1381).
+define f(n) as:
+    try:
+        throw of [n, "x"]
+
+    catch m:
+
+        print of m
+        m is "later"
+    return [what is m at 5, what is m at 6, what is m at 7, what is m at 8, what is m at 10]
+print of (f of 1)
+try:
+    f of (missing + 1)
+catch m:
+    print of (prev of m)
+print of [(what is m at 14) == null, type of (what is m at 15)]

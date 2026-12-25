@@ -1,0 +1,41 @@
+# Text given to `eval` in a function can use names that only look like the
+# function's own: fields, names in a string, and names the text binds itself.
+box is {"n": 41}
+total is 5
+define field(n) as:
+    return eval of "box.n + 1"
+define quoted(n) as:
+    return eval of "\"n\""
+define own_binding(k, x) as:
+    return [eval of "len of [k for k in [1, 2, 3]]", (eval of "(x) => x + 1") of 4]
+define own_function(x, y) as:
+    return (eval of "define _plus(x, y is 2) as:\n    return x + y\n_plus") of 5
+define module_name(a) as:
+    total is a
+    return eval of "total * 2"
+define broken(n) as:
+    try:
+        return eval of "n +"
+    catch e:
+        return "caught"
+# A handler's variable is out of the way after the handler.
+define after(n) as:
+    local code is "total + 1"
+    try:
+        throw of "boom"
+    catch e:
+        code is "total + 2"
+    return eval of code
+# Variables the VM keeps in slots are out of reach for the text, which gets its
+# own (EigenScript#3315).
+define slot(n) as:
+    subtotal is n
+    local mine is eval of "subtotal is 4\nsubtotal * 10"
+    return [mine, subtotal]
+define loop_slot(n) as:
+    local seen is []
+    for item in [1, 2]:
+        append of [seen, [eval of "item is \"text\"\nitem", item]]
+    return seen
+for v in [slot of 1, loop_slot of 1, field of 1, quoted of 2, own_binding of [3, 4], own_function of [5, 6], module_name of 4, total, after of 1]:
+    print of v

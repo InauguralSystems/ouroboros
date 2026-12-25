@@ -1,0 +1,106 @@
+# ouroboros#424: a function's plain `x is v` writes the module's `x` once the
+# module has bound it. A nested function or lambda then reads the module's
+# variable, as it is at the call.
+x is 1
+define reads(v) as:
+    x is v
+    define g(d) as:
+        return x + d
+    return g
+g is reads of 5
+print of [g of 0, x]
+x is 100
+print of (g of 0)
+# A type the function never gave it.
+x is "text"
+print of (g of "!")
+# The enclosing function writes it again after the definition.
+count is 0
+define tally(n) as:
+    count is n
+    define shown(label) as:
+        return label + (str of count)
+    count is count + 1
+    local before is shown of "a"
+    count is count + 1
+    return [before, shown of "b", shown]
+r is tally of 3
+print of [r[0], r[1], count]
+count is 40
+print of ((r[2]) of "c")
+# Lambdas.
+total is 0
+define ordered(n) as:
+    total is total + n
+    return sort_by of [[1, 3, 2], (v) => v * total]
+print of (ordered of -5)
+print of (ordered of 10)
+define scaled(n) as:
+    total is n
+    return (v) => v * total
+f is scaled of 5
+print of (f of 2)
+total is 100
+print of (f of 2)
+define inner_lambda(n) as:
+    total is n
+    define apply(v) as:
+        local h is (w) => w + total
+        return h of v
+    return [apply of 1, apply]
+r is inner_lambda of 7
+total is 9
+print of [r[0], (r[1]) of 1]
+# One nested function's own `local` is not the enclosing function's.
+size is 1
+define own_local(v) as:
+    size is v
+    define a(d) as:
+        local size is 50
+        return size + d
+    define b(d) as:
+        return size + d
+    print of (a of 1)
+    return b
+h is own_local of 2
+size is 3
+print of (h of 0)
+# Other statements that always bind.
+[w, k] is [640, 480]
+define area(v) as:
+    w is v
+    define of_height(d) as:
+        return w * k + d
+    return of_height
+h is area of 2
+w is 3
+print of (h of 0)
+if (len of [1, 2]) == 2:
+    mode is "two"
+else:
+    mode is "other"
+define named(v) as:
+    mode is v
+    define show(d) as:
+        return mode + d
+    return show
+h is named of "first"
+mode is "second"
+print of (h of "!")
+unobserved:
+    level is 4
+define deeper(v) as:
+    level is v
+    define up(d) as:
+        return level + d
+    return up
+h is deeper of 2
+level is 3
+print of (h of 0)
+# A name the module never binds stays the function's.
+define private_name(v) as:
+    here is v
+    define g(d) as:
+        return here + d
+    return g
+print of [(private_name of 1) of 0, (private_name of 2) of 0]

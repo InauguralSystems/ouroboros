@@ -1,0 +1,1 @@
+- A compiled function that returns its argument, or an element of it, no longer leaks that value when it is called through a variable, a list or `dispatch` (#432).

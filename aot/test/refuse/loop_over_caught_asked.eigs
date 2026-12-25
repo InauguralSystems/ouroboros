@@ -1,0 +1,15 @@
+# EXPECT: 'f' loops over 'v' and asks a question about it
+# VM: [9, 9, 9, "equilibrium"]
+# In the VM `v` is the caught value in the body of this loop, which has no scope
+# of its own (EigenScript#3305).
+define f(z) as:
+    local out is []
+    try:
+        throw of 9
+    catch v:
+        for v in [1, 2]:
+            append of [out, v]
+        append of [out, v]
+        append of [out, report of v]
+    return out
+print of (f of 7)

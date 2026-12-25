@@ -1,4 +1,4 @@
-# EXPECT: assigns enclosing name
+# EXPECT: its own `local x` may not have run
 #
 # A `local` declaration that comes AFTER a READ of the same name.
 #
@@ -17,13 +17,7 @@
 # hints that a capture decision depends on it.
 #
 # WHICH GUARD FIRES: the bug was a suppressed CAPTURE, but the refusal that
-# catches it is the OUTWARD-MUTATION one — once the declaration no longer
-# dominates, `local x is 7` is just an assignment to an enclosing name, and that
-# check runs first. The first version of this header asserted a capture refusal
-# and the refusal tier's substring contract FAILED it — the gate catching a
-# false claim about its own subject. The correction was then lost once, because
-# it rode in the same compound command as a cd that failed, and the suite
-# failed on it a second time before it landed.
+# catches it is the one for names a nested define assigns, which runs first.
 
 define f(y) as:
     local x is 100

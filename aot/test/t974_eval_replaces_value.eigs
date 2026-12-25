@@ -1,0 +1,48 @@
+# `eval` text can replace a variable while the statement around it still uses
+# the old value. Compiled code only looked at assignments in the program's own
+# functions, borrowed the value and read freed memory: the caught value, and a
+# module variable that nothing but the text assigns.
+w is "first"
+v is [1, 2, 3]
+define Pair(a, b) as:
+    return [a, b]
+define Module(t) as:
+    local out is []
+    append of [out, Pair of [w, eval of t]]
+    append of [out, w]
+    append of [out, v[eval of "v is [7, 8, 9]\n1"]]
+    append of [out, (len of v) + (eval of "v is [4]\nlen of v")]
+    append of [out, concat of [v, eval of "v is [5]\nv"]]
+    return out
+for r in Module of "w is \"second\"\nw":
+    print of r
+print of (Pair of [w, eval of "w is \"third\"\nw"])
+print of (Pair of [v[0], eval of "v is [[6]]\nv"])
+print of (Pair of [v[0], eval of "v is [[7]]\nv"])
+define Caught(t) as:
+    local out is []
+    try:
+        throw of "first"
+    catch e:
+        append of [out, Pair of [e, eval of t]]
+        append of [out, e]
+    try:
+        throw of ([1, 2, 3])
+    catch e:
+        append of [out, e[eval of "e is [7, 8, 9]\n1"]]
+        append of [out, (len of e) + (eval of "e is [4]\nlen of e")]
+        append of [out, [e, eval of "e is \"x\"\n0", e]]
+        append of [out, concat of [[e], eval of "e is \"longer text\"\n[e]"]]
+    try:
+        throw of {"k": [1, 2]}
+    catch e:
+        append of [out, e.k[eval of "e is null\n0"]]
+        append of [out, e]
+    try:
+        throw of "abc"
+    catch e:
+        append of [out, e + (eval of "e is \"de\"\ne") + e]
+        append of [out, (e == "de") and ((eval of "e is 5\n1") == 1) and (e == 5)]
+    return out
+for r in Caught of "e is \"second\"\ne":
+    print of r

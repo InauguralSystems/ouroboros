@@ -1,0 +1,3 @@
+- A file that a function loads can use names of the program for variables of its own functions. The program was refused because the file seemed to assign the program's variable.
+- A file loaded by a function of an imported module uses the variables of that module. It used the main program's. It is refused when it names a private one (`_name`).
+- A parameter with the name of a module variable is no longer stored in that variable when the function loads a file.

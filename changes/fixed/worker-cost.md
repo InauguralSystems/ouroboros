@@ -1,0 +1,1 @@
+- A worker thread of a compiled program uses the memory it needs. Each one cleared 13 MB for its error reports: 100 workers at once took 1.3 GB, now 22 MB, and 1,000 short ones 0.9 s of CPU, now 0.04 s.

@@ -1,0 +1,55 @@
+# Parameter defaults that hold a comprehension or a lambda, at top level and in
+# nested functions.
+k is 10
+define some(n, xs is [i * n for i in range of 4 if i > 1]) as:
+    return xs
+print of [some of 3, some of [3, 7]]
+define apply_to(n, fn is (x) => x + k) as:
+    return fn of n
+print of [apply_to of 3, apply_to of [3, (x) => x * 2]]
+define both(n, xs is [a for a in [n, n + 1]], ys is [[b, b] for b in xs]) as:
+    return [xs, ys]
+print of [both of 1, both of [1, [5]], both of [1, [5], 6]]
+define sorted(xs, key is (p) => p[1]) as:
+    return sort_by of [xs, key]
+print of (sorted of ([[1, 3], [2, 1], [3, 2]]))
+
+define nested(m) as:
+    local base is m
+    define dbl(x) as:
+        return x * 2 + m
+    define all(n, xs is [i * n for i in range of 4 if i > 1]) as:
+        return [xs, base]
+    define called(n, xs is [dbl of i for i in range of n]) as:
+        return xs
+    define through(n, fn is (x) => dbl of (x + k)) as:
+        return (fn of n) + base
+    return [all of 3, all of [3, 7], called of 2, through of 3, through of [3, (x) => x]]
+print of (nested of 100)
+k is 20
+print of [nested of 100, apply_to of 3]
+
+# An error in a default names the line of the definition.
+define broken(a, b is nope) as:
+    return a + b
+define outer(n) as:
+    define inner(a, b is n + nope) as:
+        return a + b
+    return inner of 1
+define caught(f) as:
+    try:
+        return f of 1
+    catch e:
+        return [e.message, e.line]
+print of [caught of broken, caught of outer]
+
+# A default that reads a parameter without a value yet sees null.
+define ahead(a is b, b is 2) as:
+    return [a, b]
+define around(a, b is c, c is a) as:
+    return [a, b, c]
+define itself(a, b is b) as:
+    return [a, b]
+for i in range of 2:
+    print of [ahead of [], ahead of 5, ahead of [5, 6]]
+    print of [around of 1, around of [1, 2], itself of 1]

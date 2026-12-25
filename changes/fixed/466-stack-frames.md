@@ -1,0 +1,1 @@
+- A call takes less stack when the function has many variables, so recursion in it can go deeper (part of #466). gcc gave each loop, list value and boxed number its own place for the whole call. With 40 number variables a call takes 448 bytes instead of 2,992, and a function with several `try` blocks takes up to 46% less.

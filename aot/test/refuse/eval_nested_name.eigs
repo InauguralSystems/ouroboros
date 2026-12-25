@@ -1,0 +1,10 @@
+# EXPECT: eval code in 'enclosing' names 'gee', which belongs to that function
+# Text given to `eval` in a function sees the functions nested in it. Compiled
+# code would find the module's `gee`.
+# VM: 8
+gee is "text"
+define enclosing(n) as:
+    define gee(x) as:
+        return x + n
+    return (eval of "gee") of 1
+print of (enclosing of 7)

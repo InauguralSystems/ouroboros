@@ -1,0 +1,12 @@
+# EXPECT: is defined more than once in
+# ouroboros#424: two definitions of one name in one scope. Which body a call
+# reaches is known only at run time.
+define f(n) as:
+    if n > 5:
+        define h(x) as:
+            return x + 1
+    else:
+        define h(x) as:
+            return x * 2
+    return h of n
+print of [f of 7, f of 2]

@@ -1,0 +1,56 @@
+# leak tier fixture (#432): functions that return their argument, an element
+# of it or one of two parameters, called through a variable, `dispatch` and a
+# worker, and functions the interpreter defines. The result has a reference of
+# its own, unlike a builtin's, which may be the argument itself: `append`,
+# `coalesce` and `dict_set` are here to show that theirs stays valid. A
+# worker's own allocation is its stack of temporaries, which nothing frees
+# yet.
+define same(xs) as:
+    return xs
+define first(xs) as:
+    return xs[0]
+define tenth(xs) as:
+    return xs[9]
+define second(a, b) as:
+    return b
+eval of "define interpreted(xs) as:\n    return xs"
+eval of "define interpreted_head(xs) as:\n    return xs[0]"
+define run(n) as:
+    local by_same is same
+    local by_first is first
+    local by_tenth is tenth
+    local by_second is second
+    local by_interpreted is interpreted
+    local table is [same, first, interpreted, coalesce]
+    local push is append
+    local pick is coalesce
+    local put is dict_set
+    local total is 0
+    local i is 0
+    loop while i < n:
+        local a is by_same of ([i, 1])
+        local b is by_first of ([[i, 2], 0])
+        local c is by_tenth of ([0, 1, 2, 3, 4, 5, 6, 7, 8, [i, 3]])
+        local d is by_second of [0, [i, 4]]
+        total is total + a[1] + b[1] + c[1] + d[1]
+        local e is dispatch of [table, 0, [i, 5]]
+        local g is dispatch of [table, 1, [[i, 6], 0]]
+        local h is dispatch of [table, 2, [i, 7]]
+        local u is dispatch of [table, 3, [[i, 21], null]]
+        total is total + e[1] + g[1] + h[1] + u[1]
+        local j is interpreted of ([i, 8])
+        local k is by_interpreted of ([i, 9])
+        local l is interpreted_head of ([[i, 10], 0])
+        total is total + j[1] + k[1] + l[1]
+        local m is append of [[[i, 11]], [i, 12]]
+        local o is push of [[[i, 13]], [i, 14]]
+        local p is coalesce of [null, [i, 15]]
+        local q is pick of [[i, 16], null]
+        local r is dict_set of [{"a": [i, 17]}, "b", [i, 18]]
+        local s is put of [{"a": [i, 19]}, "b", [i, 20]]
+        total is total + m[0][1] + m[1][1] + o[0][1] + o[1][1] + p[1] + q[1]
+        i is i + 1
+    return total
+print of (run of 2000)
+print of (thread_join of (spawn of [same, [1, [2, 3]]]))
+print of (thread_join of (spawn of [run, 200]))

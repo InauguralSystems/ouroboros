@@ -1,0 +1,7 @@
+define setter(q) as:
+    y is q
+    return y
+define pick(q) as:
+    [first, y] is q
+    return first
+print of [setter of 5, pick of ([5, 6])]

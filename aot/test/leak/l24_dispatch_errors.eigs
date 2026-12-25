@@ -1,0 +1,15 @@
+# An error that leaves `dispatch` through a compiled function: the key and the
+# argument that were made for the call are freed. (The function has no variable
+# of its own that would stay, see #444.)
+define late(v) as:
+    throw of "late"
+define key_of(n) as:
+    return n - 1
+table is [late]
+caught is 0
+for i in range of 200:
+    try:
+        dispatch of [table, key_of of 1, i + 0.5]
+    catch e:
+        caught is caught + 1
+print of caught

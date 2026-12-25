@@ -1,0 +1,9 @@
+name is "module"
+state is "module"
+show is (t) => eval of t
+change is (t) => eval of t
+define look(t) as:
+    try:
+        throw of "caught in the module"
+    catch e:
+        return [eval of t, dispatch of [[eval], 0, t]]

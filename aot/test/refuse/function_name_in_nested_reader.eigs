@@ -1,0 +1,12 @@
+# EXPECT: `total is ...` inside function 'f' assigns the name of a compiled module function
+# The nested function that reads the name came first and got an advice about
+# `local` that doesn't fit: `total` is a function of the program.
+# VM: 5
+define total(xs) as:
+    return 0
+define f(v) as:
+    total is v
+    define g(d) as:
+        return total + d
+    return g of 0
+print of (f of 5)

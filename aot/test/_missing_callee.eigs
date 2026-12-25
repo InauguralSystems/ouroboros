@@ -1,0 +1,16 @@
+box is {"run": null}
+define call_box(x) as:
+    return box.run of x
+define call_own(p) as:
+    define nested(q) as:
+        return p.run of q
+    return nested of 1
+for b in [box]:
+    try:
+        b.run of 1
+    catch e:
+        print of e.message
+define unbound(n) as:
+    if n > 1:
+        local k is n
+    return k

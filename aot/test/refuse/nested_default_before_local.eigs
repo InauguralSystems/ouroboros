@@ -1,0 +1,16 @@
+# EXPECT: nested define 'g' captures 'total', which the enclosing function rebinds after this definition
+# The same for a default of the nested function, which runs at each call.
+# Compiled code kept the program's function there and printed "fn" twice.
+# VM: fn
+# VM: num
+# VM: 5
+define total(xs) as:
+    return sum of xs
+define a(k) as:
+    define g(q, f is total) as:
+        return type of f
+    print of (g of 1)
+    local total is 5
+    print of (g of 1)
+    return total
+print of (a of 1)

@@ -1,0 +1,2 @@
+- Calling an empty or missing field says which one, as the interpreter does: `cannot call null (box.run)`. Compiled programs left the name out.
+- An undefined variable in an imported module's function is reported under its own name and with the module's file. Compiled programs printed the compiler's name for it, such as `m__bnd__x`, and so did `who is x` there.

@@ -1,0 +1,8 @@
+seen is 5
+total is 1
+define reads(q) as:
+    load_file of "_loaded_by_functions_a.eigs"
+    return seen
+define change(q) as:
+    total is total + q
+    return total

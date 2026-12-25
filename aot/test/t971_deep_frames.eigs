@@ -1,0 +1,103 @@
+# A call takes stack space for the variables that are in use at the same time,
+# not for every loop and value of the function: gcc must be able to give their
+# variables the same place (AOT_APART in aot_rt.h, #466).
+define loops(n) as:
+    if n == 0:
+        return 0
+    for i0 in [0]:
+        if n < 0:
+            define g0(a) as:
+                return a + i0
+            print of (g0 of 1)
+    for i1 in [1]:
+        if n < 0:
+            define g1(a) as:
+                return a + i1
+            print of (g1 of 1)
+    for i2 in [2]:
+        if n < 0:
+            define g2(a) as:
+                return a + i2
+            print of (g2 of 1)
+    for i3 in [3]:
+        if n < 0:
+            define g3(a) as:
+                return a + i3
+            print of (g3 of 1)
+    for i4 in [4]:
+        if n < 0:
+            define g4(a) as:
+                return a + i4
+            print of (g4 of 1)
+    for i5 in [5]:
+        if n < 0:
+            define g5(a) as:
+                return a + i5
+            print of (g5 of 1)
+    for i6 in [6]:
+        if n < 0:
+            define g6(a) as:
+                return a + i6
+            print of (g6 of 1)
+    for i7 in [7]:
+        if n < 0:
+            define g7(a) as:
+                return a + i7
+            print of (g7 of 1)
+    for i8 in [8]:
+        if n < 0:
+            define g8(a) as:
+                return a + i8
+            print of (g8 of 1)
+    for i9 in [9]:
+        if n < 0:
+            define g9(a) as:
+                return a + i9
+            print of (g9 of 1)
+    for i10 in [10]:
+        if n < 0:
+            define g10(a) as:
+                return a + i10
+            print of (g10 of 1)
+    for i11 in [11]:
+        if n < 0:
+            define g11(a) as:
+                return a + i11
+            print of (g11 of 1)
+    return 1 + (loops of (n - 1))
+
+define values(n) as:
+    if n == 0:
+        return 0
+    local v0 is [n + 0, (len of "abc") + n, n * 0]
+    local v1 is [n + 1, (len of "abc") + n, n * 1]
+    local v2 is [n + 2, (len of "abc") + n, n * 2]
+    local v3 is [n + 3, (len of "abc") + n, n * 3]
+    local v4 is [n + 4, (len of "abc") + n, n * 4]
+    local v5 is [n + 5, (len of "abc") + n, n * 5]
+    local v6 is [n + 6, (len of "abc") + n, n * 6]
+    local v7 is [n + 7, (len of "abc") + n, n * 7]
+    local v8 is [n + 8, (len of "abc") + n, n * 8]
+    local v9 is [n + 9, (len of "abc") + n, n * 9]
+    local v10 is [n + 10, (len of "abc") + n, n * 10]
+    local v11 is [n + 11, (len of "abc") + n, n * 11]
+    local v12 is [n + 12, (len of "abc") + n, n * 12]
+    local v13 is [n + 13, (len of "abc") + n, n * 13]
+    local v14 is [n + 14, (len of "abc") + n, n * 14]
+    local v15 is [n + 15, (len of "abc") + n, n * 15]
+    local v16 is [n + 16, (len of "abc") + n, n * 16]
+    local v17 is [n + 17, (len of "abc") + n, n * 17]
+    local v18 is [n + 18, (len of "abc") + n, n * 18]
+    local v19 is [n + 19, (len of "abc") + n, n * 19]
+    local v20 is [n + 20, (len of "abc") + n, n * 20]
+    local v21 is [n + 21, (len of "abc") + n, n * 21]
+    local v22 is [n + 22, (len of "abc") + n, n * 22]
+    local v23 is [n + 23, (len of "abc") + n, n * 23]
+    local r is values of (n - 1)
+    return r + v3[0] - n
+
+for n in [10, 4000]:
+    print of (loops of n)
+    print of (values of n)
+    print of (thread_join of (spawn of [loops, n]))
+    print of (thread_join of (spawn of [values, n]))

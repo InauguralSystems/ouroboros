@@ -1,0 +1,39 @@
+# Questions about a function, also when another function uses its name for a
+# variable. `when is f` answered 0 (#440).
+define one(x) as:
+    return x
+print of (when is one)
+print of (type of (prev of one))
+
+# A `local` and a loop use the name of a function for a variable.
+define total(xs) as:
+    return sum of xs
+define with_local(q) as:
+    local total is q
+    total is total + 1
+    return [total, when is total, prev of total]
+define with_loop(q) as:
+    for total in [q, 7]:
+        q is q + total
+    return q
+define count(q) as:
+    return when is total
+print of [with_local of 3, with_loop of 3]
+print of [when is total, count of 0, who is total]
+print of (total of ([1, 2]))
+
+# A nested function of the same name has a binding of its own.
+define nested(q) as:
+    define one(x) as:
+        return x + 1
+    return one of q
+print of [nested of 3, nested of 4, when is one]
+
+define mark(x) as:
+    return x
+define with_catch(q) as:
+    try:
+        throw of q
+    catch mark:
+        return mark
+print of [with_catch of 3, when is mark, type of (prev of mark)]

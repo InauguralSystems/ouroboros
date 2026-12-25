@@ -1,0 +1,83 @@
+# Every pass of a loop has a variable of its own: `when is` counts its assignments
+# anew, and the element is recorded under the line of the `for`.
+for c in [4, 5]:
+    print of (when is c)
+    c is c + 1
+    print of [when is c, c]
+c is 9
+for c in [4, 5]:
+    for c in [1, 2]:
+        c is c + 1
+        c is c + 1
+        print of [when is c, c]
+    print of [when is c, c]
+print of [when is c, c]
+
+define counts(q) as:
+    local out is []
+    local v is 3
+    v is 4
+    for v in [6, 7]:
+        append of [out, when is v]
+    append of [out, when is v]
+    for v in [6, 7]:
+        v is v + 1
+        for v in [1, 2]:
+            append of [out, when is v]
+        append of [out, [when is v, v]]
+        if (when is v) == 2:
+            continue
+        append of [out, "never"]
+    return out
+print of (counts of 1)
+print of (counts of 1)
+
+for i in [4, 5, 6]:
+    print of [what is i at 35, prev of i]
+    i is i * 2
+    print of [what is i at 35, what is i at 37]
+define f(q) as:
+    local out is []
+    for j in [4, 5, 6]:
+        append of [out, [what is j at 41, prev of j]]
+        j is j * 2
+        append of [out, [what is j at 41, what is j at 43]]
+    return out
+print of (f of 1)
+define g(j) as:
+    local out is []
+    for j in [4, 5, 6]:
+        append of [out, [what is j at 49, prev of j]]
+        j is j * 2
+        append of [out, [what is j at 49, what is j at 51]]
+    append of [out, j]
+    return out
+print of (g of 1)
+
+define make(a) as:
+    define pair(q) as:
+        local out is []
+        for i in [4, 5]:
+            append of [out, [when is i, what is i, prev of i]]
+            i is i + 1
+            append of [out, [when is i, what is i, prev of i]]
+        return out
+    return pair
+run is make of 1
+print of (run of 1)
+print of (run of 2)
+define make_h(a) as:
+    define h(i) as:
+        local out is [when is i]
+        for i in [4, 5]:
+            append of [out, when is i]
+            i is i * 2
+            i is i * 2
+            append of [out, [when is i, prev of i, what is i at 73]]
+        append of [out, [when is i, i, prev of i]]
+        for i in ["a", "b"]:
+            append of [out, 0]
+        return out
+    return h
+run_h is make_h of 1
+print of (run_h of 1)

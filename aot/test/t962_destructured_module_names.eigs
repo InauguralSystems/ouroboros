@@ -1,0 +1,79 @@
+# `[a, b] is …` in a function assigns module variables like `a is …`: a number
+# must reach the variable, any other value too, and an argument taken from a
+# variable the call replaces stays alive.
+count is 40
+define advance(n) as:
+    [count, last] is [count + n, n]
+    return last
+print of (advance of 2)
+print of count
+print of (count / 4)
+
+total is 0.5
+steps is 0
+define add(x) as:
+    [total, steps] is [total + x, steps + 1]
+    return total
+for i in range of 4:
+    add of i
+print of [total, steps]
+define reset(note) as:
+    [total, steps] is [note, null]
+    return 0
+reset of "text"
+print of [total, steps]
+
+name is "a" + "b"
+define renamed(old) as:
+    [name, size] is ["c" + "d", len of old]
+    local other is "x" + "y"
+    return [old, other, size]
+print of (renamed of name)
+print of name
+
+items is [1, 2]
+define replaced(old) as:
+    [items, first] is [[old[1]], old[0]]
+    local other is [7, 8]
+    return [old, other, first]
+print of (replaced of items)
+print of (replaced of ([4, items]))
+print of items
+
+mark is 40
+define boxed(value) as:
+    [mark, kind] is [value, "k"]
+    str of mark
+    local other is [100.5, 200.5]
+    return [value, value, kind, other]
+print of (boxed of mark)
+print of (boxed of 2)
+print of mark
+
+# A name that only this function knows is its own.
+define own(n) as:
+    [left, right] is [n, n + 1]
+    if n > 0:
+        own of (n - 1)
+    return [left, right]
+print of (own of 2)
+
+# A later loop over a destructured name gives it back.
+define loops(n) as:
+    [acc, val] is [n, 1]
+    for acc in [1, 2]:
+        if acc == 1:
+            break
+    for val in [7]:
+        [val, extra] is [val + 1, val]
+        print of [val, extra]
+    return [acc, val]
+print of (loops of 5)
+define skipped(n) as:
+    if n > 0:
+        [acc, val] is [[n], 1]
+    if n > 100:
+        for acc in [[1], [2]]:
+            print of acc
+    return acc
+print of (skipped of 5)

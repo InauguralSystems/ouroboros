@@ -1,0 +1,4 @@
+- In compiled programs a lambda made in a module-level loop or in a `catch` can be passed to `spawn`. It stopped with `list belongs to owner thread 0` (#442).
+- In compiled programs a lambda can read the parameters of the lambda around it. It used to read a module variable of that name, or stop with `undefined variable` when there was none.
+- An error inside a compiled lambda names the lambda's line. It named the line of the call when the lambda captured nothing (#481).
+- `what is x` and `who is x` answer for a captured `catch` variable and for the variable of a module-level loop, and a function or lambda can use a `catch` variable that the program asks observer questions about. Both were refused.

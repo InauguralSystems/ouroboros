@@ -1,0 +1,18 @@
+# Loaded by t972 and imported by it.
+define total(xs) as:
+    return sum of xs
+define key(x) as:
+    return 0 - x
+define uses(xs) as:
+    local total is len of xs
+    return total
+define nested(n) as:
+    define total(x) as:
+        return n + x
+    return total of 1
+define looped(n) as:
+    for i in [1, 2]:
+        define total(x) as:
+            return x + i
+        n is n + (total of 1)
+    return [n, total of 3]

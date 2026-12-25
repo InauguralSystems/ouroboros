@@ -1,0 +1,14 @@
+# EXPECT: `total is ...` in function 'f' can run before `local total` has
+# ouroboros#441: where the `local` hasn't run, the write rebinds the program's
+# function, for every caller (VM: "w fn w str").
+define total(xs) as:
+    return sum of xs
+define f(v) as:
+    if v > 0:
+        local total is 1
+    total is "w"
+    return total
+print of (f of 1)
+print of (type of total)
+print of (f of 0)
+print of (type of total)

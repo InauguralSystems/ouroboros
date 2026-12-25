@@ -1,0 +1,44 @@
+# A program that asks about a variable's past, but observes none.
+define asked(n) as:
+    try:
+        throw of [n, "one"]
+    catch m:
+        print of m
+    try:
+        throw of [n, "two"]
+    catch m:
+        print of [m, prev of m, when is m]
+        m is "changed"
+        print of [m, prev of m, when is m, what is m at 13]
+    return n
+print of [asked of 1, asked of 2]
+define others(m) as:
+    m is m + 1
+    try:
+        throw of "z"
+    catch m:
+        m is [m, prev of m]
+        print of [m, when is m]
+        for i in range of 2:
+            m is i
+        print of [m, prev of m, when is m]
+    return [m, prev of m, when is m]
+print of [others of 1, others of 5]
+# What was caught is filed under the line of the `catch`.
+define raises(n) as:
+    throw of [n, "raised"]
+define line_of_catch(n) as:
+    try:
+        raises of n
+
+    catch m:
+
+        m is "later"
+    return [what is m at 32, what is m at 33, what is m at 34, what is m at 35, what is m at 36]
+print of (line_of_catch of 3)
+total is 1
+try:
+    throw of 2
+catch total:
+    print of [total, prev of total, when is total]
+print of [total, prev of total, when is total]

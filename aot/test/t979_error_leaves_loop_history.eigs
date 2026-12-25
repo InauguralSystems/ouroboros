@@ -1,0 +1,106 @@
+# The same in a program that asks history questions. `when is v` counts the
+# variable's own assignments: those of an inner loop over the same name don't
+# count, whether it ends or an error leaves it.
+define asked(n) as:
+    local j is 25
+    local before is prev of n
+    try:
+        for j in [1]:
+            throw of "out"
+    catch e:
+        return [before, j]
+print of (asked of 5)
+define after_inner_loop(z) as:
+    for v in [1]:
+        for v in [10]:
+            v is 11
+        return [v, when is v]
+print of (after_inner_loop of 5)
+define after_loop(z) as:
+    local v is 1
+    for v in [10]:
+        v is 11
+    return [v, when is v]
+print of (after_loop of 5)
+define local_(z) as:
+    local v is 5
+    try:
+        for v in [10, 20]:
+            if v == 20:
+                throw of "out"
+    catch e:
+        return [v, what is v, when is v]
+print of (local_ of 0)
+define parameter(v) as:
+    try:
+        for v in [10, 20]:
+            local w is what is v
+            if v == 20:
+                throw of w
+    catch e:
+        return [v, e]
+print of (parameter of 5)
+define loop_variable(z) as:
+    local out is []
+    for v in [1, 2]:
+        try:
+            for v in [10, 20]:
+                v is v + 1
+                if v == 21:
+                    throw of "out"
+        catch e:
+            append of [out, [v, prev of v]]
+        v is [v]
+        append of [out, [v, when is v]]
+    return out
+print of (loop_variable of 0)
+define nested(cap) as:
+    define caught(z) as:
+        local out is [cap]
+        try:
+            throw of 7
+        catch v:
+            try:
+                for v in [10, 20, 30]:
+                    v is v + 1
+                    if v == 21:
+                        throw of [v]
+            catch e:
+                append of [out, [e, v]]
+            try:
+                for w in [1, 2]:
+                    for v in ["a", "b"]:
+                        if v == "b":
+                            throw of v
+            catch v:
+                append of [out, v]
+                v is [v]
+            append of [out, v]
+            try:
+                try:
+                    throw of "in"
+                catch v:
+                    v is [v, 1]
+                    throw of v
+            catch g:
+                append of [out, [g, v]]
+            for v in [10, 20, 30]:
+                if v == 20:
+                    break
+            append of [out, v]
+            append of [out, when is v]
+        return out
+    return caught
+print of ((nested of "cap") of 0)
+q is 1
+q is 2
+for q in [5, 6]:
+    try:
+        for q in [10, 20]:
+            q is q + 1
+            throw of q
+    catch e:
+        print of [q, e]
+    q is q * 2
+    print of [q, when is q]
+print of [q, prev of q]

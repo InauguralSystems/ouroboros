@@ -1,0 +1,120 @@
+# ouroboros#424: each nested function runs with the captures of the activation
+# that defined it, however it is reached. The AOT kept one "current" capture
+# environment, the last one defined, so a callback or call of any other
+# closure died on its captures or silently read another closure's.
+# A builtin callback that is not the last definition, among siblings.
+define pick(xs, state) as:
+    if state.mode == "a":
+        define ka(i) as:
+            return (0 - state.b[i]) * 10 + state.w[i]
+        return sort_by of [xs, ka]
+    define act(i) as:
+        return state.w[i]
+    define lbd(i) as:
+        return 0 - state.b[i]
+    local first is sort_by of [xs, act]
+    return sort_by of [first, lbd]
+st is {"w": [3, 1, 2], "b": [1, 1, 2], "mode": "b"}
+print of (pick of [[0, 1, 2], st])
+st.mode is "a"
+print of (pick of [[0, 1, 2], st])
+# Direct calls: an earlier sibling, and one after an unrelated definition.
+define other(z) as:
+    define k(i) as:
+        return i - z
+    return k of 1
+define direct(a) as:
+    define g(i) as:
+        return i + a
+    define h(i) as:
+        return i * a
+    print of [g of 1, h of 3, g of 2]
+    local t is other of 5
+    return g of t
+print of (direct of 10)
+# Recursion of the enclosing function between definition and use.
+define rec(n) as:
+    define add(i) as:
+        return i + n
+    local sub is 0
+    if n > 0:
+        sub is rec of (n - 1)
+    return [add of 100, sort_by of [[1, 2], add], add, sub]
+r is rec of 2
+print of [r[0], r[1], (r[2]) of 100, ((r[3])[2]) of 100]
+# Several closures of one definition: calls, sort keys, fields, dispatch.
+define mk(k) as:
+    define key(i) as:
+        return i * k
+    return key
+define plain(i) as:
+    return 0 - i
+up is mk of 1
+down is mk of -1
+print of (sort_by of [[2, 3, 1], up])
+print of (sort_by of [[2, 3, 1], down])
+print of (sort_by of [[2, 3, 1], up])
+d is {"a": mk of 100}
+print of (d.a of 2)
+fs is [mk of 2, plain, mk of 10]
+for i in range of 3:
+    print of (dispatch of [fs, i, 5])
+dd is dispatch
+print of (dd of [fs, 2, 7])
+# A callback that itself calls back.
+define nest(k) as:
+    define outer(i) as:
+        local z is sort_by of [[1, 2, 3], down]
+        return z[0] * k * i
+    return sort_by of [[1, 2, 3], outer]
+print of (nest of -1)
+print of (nest of 1)
+# Self-recursion and a sibling called from a closure that has escaped.
+define fam(a) as:
+    define fact(i) as:
+        if i < 1:
+            return a
+        return i * (fact of (i - 1))
+    define twice(i) as:
+        return (fact of i) * 2
+    return [fact, twice]
+f2 is fam of 2
+f3 is fam of 3
+print of [(f2[0]) of 3, (f3[0]) of 3, (f2[1]) of 3, (f3[1]) of 3]
+# A throw out of a callback leaves no trace on later calls.
+define thr(a) as:
+    define bad(i) as:
+        if i == 0:
+            throw of f"bad {a}"
+        return i + a
+    define good(i) as:
+        return i * a + 1
+    try:
+        local q is sort_by of [[1, 0], bad]
+    catch e:
+        print of e
+    print of [good of 3, bad of 3]
+    return good
+z is thr of 7
+y is thr of 8
+try:
+    y of "x"
+catch e:
+    print of "caught"
+print of (z of 3)
+# Two parameters, none, and a definition that did not run.
+define cond(a) as:
+    if a > 5:
+        define g(i) as:
+            return i + a
+    define two(x, w) as:
+        return x * a + w
+    define none() as:
+        return a
+    print of [two of [1, 2], none of []]
+    return g of 1
+print of (cond of 10)
+try:
+    print of (cond of 1)
+catch e:
+    print of e.message

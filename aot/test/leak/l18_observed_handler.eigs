@@ -1,0 +1,38 @@
+# The same with an observed caught value; and a loop variable that gets its old
+# value back when an error leaves the loop. (Such an error leaks one reference
+# to the loop's list, #444: here to `rows` and `words`, 14 allocations at the
+# end of the program however often it happens.)
+define seen(n) as:
+    local out is 0
+    try:
+        throw of ([n])
+    catch e:
+        local look is (z) => e
+        e is [n, n + 1]
+        if (report of e) != "none":
+            out is out + (len of (look of 0))
+    try:
+        try:
+            throw of ([n])
+        catch e:
+            e is [e, 2]
+            throw of e
+    catch other:
+        out is out + (len of other)
+    return out
+rows is [[1], [2, 3], [4]]
+words is ["a", "bc"]
+define left(n) as:
+    local v is [n]
+    local w is "text " + (str of n)
+    try:
+        for v in rows:
+            for w in words:
+                if (len of v) == 2:
+                    throw of ([v, w])
+    catch e:
+        return (len of v) + (len of w) + (len of e)
+total is 0
+for i in range of 500:
+    total is total + (seen of i) + (left of i)
+print of total

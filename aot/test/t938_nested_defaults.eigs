@@ -1,0 +1,141 @@
+# A default of a nested function runs inside the call it belongs to. There it
+# sees a variable of the enclosing function only when the VM keeps that
+# variable by name, which depends on what else the function and its own source
+# file do with the name. A default that does not see it means the name outside.
+load_file of "_nested_defaults.eigs"
+near is "outside"
+
+define try_call(f) as:
+    try:
+        return f of 1
+    catch e:
+        return e.message
+
+# Kept in a slot: not seen.
+define slot(n) as:
+    local b is n
+    define g(x, d is b) as:
+        return [x, d]
+    return g of 0
+print of (try_call of slot)
+
+# A closure's body mentions it.
+define in_a_body(n) as:
+    local b is n
+    define g(x, d is b) as:
+        return [x, d]
+    define other(x) as:
+        return b
+    return [g of 0, other of 0]
+print of (try_call of in_a_body)
+
+# Something else in the function binds the name too.
+define comprehension(n) as:
+    local b is n
+    local squares is [b * b for b in [2, 3]]
+    define g(x, d is b) as:
+        return [x, d]
+    return [g of 0, squares]
+print of (try_call of comprehension)
+define loop_variable(n) as:
+    local b is n
+    local sum_ is 0
+    for b in [2, 3]:
+        sum_ is sum_ + b
+    define g(x, d is b) as:
+        return [x, d]
+    return [g of 0, sum_]
+print of (try_call of loop_variable)
+
+# An arm of an `if` assigns it: seen, unless a statement of the function's own
+# body did so before.
+define both_arms(n) as:
+    if n > 0:
+        b is 5
+    else:
+        b is 6
+    define g(x, d is b) as:
+        return [x, d]
+    return g of 0
+print of (try_call of both_arms)
+define arm_after(n) as:
+    b is 6
+    if n > 0:
+        b is 5
+    define g(x, d is b) as:
+        return [x, d]
+    return g of 0
+print of (try_call of arm_after)
+define arm_after_block(n) as:
+    unobserved:
+        b is 6
+    if n > 0:
+        b is 5
+    define g(x, d is b) as:
+        return [x, d]
+    return g of 0
+print of (try_call of arm_after_block)
+
+# A builtin's name: seen in the main file, not in one it loads.
+define builtin_name(n) as:
+    local keys is n
+    define g(x, d is keys) as:
+        return [x, d]
+    return g of 0
+print of (try_call of builtin_name)
+print of (loaded_builtin of 1)
+
+# A loop variable: seen when the loop's body has a scope of its own.
+define loop_scope(n) as:
+    local out is []
+    for b in [n]:
+        define g(x, d is b) as:
+            return [x, d, n]
+        append of [out, g of 0]
+    return out
+print of (try_call of loop_scope)
+define loop_slot(n) as:
+    local out is []
+    for b in [n]:
+        define g(x, d is b) as:
+            return [x, d]
+        append of [out, g of 0]
+    return out
+print of (try_call of loop_slot)
+define loop_parameter(n) as:
+    local out is []
+    for n in [2, 3]:
+        define g(x, d is n) as:
+            return [x, d]
+        append of [out, g of 0]
+    return [out, n]
+print of (try_call of loop_parameter)
+
+# This file binds `near`, the loaded one does not, so a default over there
+# means this one.
+print of [loaded_local of 1, loaded_loop of 1]
+
+# A loop over a name the module binds has a scope of its own.
+define loop_module(n) as:
+    local out is []
+    for near in range of 2:
+        define g(a, b is near) as:
+            return [a, b]
+        append of [out, g of 1]
+    return out
+print of [loop_module of 4, near]
+
+# Each call of the enclosing function has a variable of its own.
+define maker(n) as:
+    local b is [n]
+    define g(x, d is b) as:
+        append of [d, x]
+        return d
+    define peek(x) as:
+        return b
+    return [g, peek]
+one is maker of 1
+two is maker of 2
+one[0] of 10
+two[0] of 20
+print of [one[1] of 0, two[1] of 0]

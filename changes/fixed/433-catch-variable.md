@@ -1,0 +1,2 @@
+- A `catch` variable belongs to one run of its handler in compiled programs. It was one variable per name for the whole program, so a caught error could replace the program's own variable, the variable of the handler around it, or the one of another call or thread, and closures made in a handler read whatever was caught last. Many handlers in functions did not compile at all (#433).
+- What a handler caught is in the variable's history under the line of its `catch`, in compiled programs and in programs run by the self-hosting compiler (EigenScript#1381).

@@ -1,0 +1,165 @@
+# A `for` inside a nested function. Its variable belongs to the loop: afterwards
+# the name means what it meant before, whether that was a captured variable, a
+# local, a module variable or nothing.
+x is 50
+
+define sum_above(n) as:
+    define total(xs) as:
+        local s is 0
+        for x in xs:
+            s is s + x
+        return [s + n, x]
+    return total of ([1, 2, 3])
+print of (sum_above of 4)
+print of x
+
+# The captured name is hidden inside the loop only.
+define captured(n) as:
+    local v is n * 10
+    define g(xs) as:
+        local out is [v]
+        for v in xs:
+            append of [out, v]
+        append of [out, v]
+        return out
+    local r is g of ([1, 2])
+    return [r, v]
+print of (captured of 4)
+
+# The loop runs over the variable it hides.
+define over_itself(n) as:
+    local v is [n, n + 1]
+    define g(q) as:
+        local out is []
+        for v in v:
+            append of [out, v * q]
+        return [out, v]
+    return g of 2
+print of (over_itself of 4)
+
+# The function's own local, bound before or after, and its parameter.
+define own_names(n) as:
+    define before(k) as:
+        local w is 7
+        for w in [1, 2]:
+            k is k + w
+        return [k, w]
+    define plain(k) as:
+        w is 7
+        for w in [1, 2]:
+            k is k + w
+        return [k, w]
+    define after(k) as:
+        for w in [1, 2]:
+            k is k + w
+        local w is 7
+        return [k, w]
+    define param(k) as:
+        local seen is []
+        for k in [n, 2]:
+            append of [seen, k]
+        return [seen, k]
+    return [before of 5, plain of 5, after of 5, param of 5]
+print of (own_names of 1)
+
+# The enclosing function loops with the same name, around the definition and
+# around the call.
+define same_name(n) as:
+    local out is []
+    for x in [1, 2]:
+        define g(xs) as:
+            local s is x
+            for x in xs:
+                s is s * 10 + x
+            return [s, x]
+        append of [out, g of ([3, 4])]
+        append of [out, x]
+    return out
+print of (same_name of 4)
+
+# Leaving the loop early, and loops in loops.
+define leave(n) as:
+    define find(xs, w) as:
+        for x in xs:
+            if x == w:
+                return ["found", x, n]
+        return null
+    define some(xs) as:
+        local out is []
+        for x in xs:
+            if x == 1:
+                continue
+            if x == n:
+                break
+            for y in range of x:
+                append of [out, x * 10 + y]
+        return out
+    return [find of [[1, 2, 3], 2], find of [[1, 2, 3], 7], some of ([1, 2, 3, 4, 5])]
+print of (leave of 4)
+
+# Recursion, strings, and an error caught in the loop.
+define kinds(sep) as:
+    define walk(t) as:
+        local s is t[0]
+        for c in t[1]:
+            s is s + (walk of c)
+        return s
+    define joined(parts) as:
+        local out is ""
+        local first is 1
+        for p in parts:
+            if first == 0:
+                out is out + sep
+            out is out + p
+            first is 0
+        return out
+    define guarded(xs) as:
+        local s is ""
+        for x in xs:
+            try:
+                if x == 2:
+                    throw of "two"
+                s is s + (str of x)
+            catch e:
+                s is s + sep + e
+        return s
+    return [walk of ([1, [[2, []], [3, [[4, []]]]]]), joined of (["a", "b", "c"]), joined of (["d"]), guarded of ([1, 2, 3])]
+print of (kinds of "-")
+print of (kinds of "+")
+
+# A sibling's name used as the loop variable.
+define sibling(n) as:
+    define h(a) as:
+        return a + n
+    define g(xs) as:
+        local out is [h of 1]
+        for h in xs:
+            append of [out, h]
+        append of [out, h of 2]
+        return out
+    return g of ([5, 6])
+print of (sibling of 4)
+
+# On other threads.
+define worker(n) as:
+    define g(xs) as:
+        local s is 0
+        for x in xs:
+            s is s + x * n
+        return s
+    return spawn of [g, [1, 2, 3]]
+hs is [worker of 1, worker of 2, worker of 3]
+for h in hs:
+    print of (thread_join of h)
+
+# Nothing outside binds the name, so after the loop it is unknown again.
+define gone(n) as:
+    define g(xs) as:
+        for fresh in xs:
+            print of fresh
+        return fresh
+    return g of ([n])
+try:
+    print of (gone of 1)
+catch e:
+    print of e.message

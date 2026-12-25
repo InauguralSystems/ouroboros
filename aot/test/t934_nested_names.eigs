@@ -1,0 +1,106 @@
+# Which of two things a name means inside a nested function, where that is
+# known before the program runs.
+
+# A `local` counts wherever every use comes after it: in a loop, in both
+# branches, in the branch that uses it.
+define in_loop(xs) as:
+    local out is []
+    local k is 100
+    define g(ys) as:
+        for y in ys:
+            local k is y * 2
+            append of [out, k]
+        return 0
+    g of xs
+    return [out, k]
+print of (in_loop of ([1, 2, 3]))
+
+define in_while(n) as:
+    local k is 100
+    define g(m) as:
+        local out is []
+        local i is 0
+        loop while i < m:
+            local k is i * i
+            append of [out, k]
+            i is i + 1
+        return out
+    return [g of n, k]
+print of (in_while of 4)
+
+define in_branches(n) as:
+    local k is 100
+    define both(v) as:
+        if v > 0:
+            local k is "pos"
+        else:
+            local k is "neg"
+        return k + "!"
+    define one(v) as:
+        if v > 0:
+            local k is v * 2
+            return k
+        return v
+    define arms(v) as:
+        match v:
+            case 1:
+                local k is "one"
+                return k
+            case 2:
+                local k is [v]
+                return k
+        return null
+    define guarded(v) as:
+        try:
+            local k is "in"
+            if v == 1:
+                throw of k
+        catch e:
+            return "caught " + e
+        return "ok"
+    local seen is [both of n, both of (0 - n), one of n, one of (0 - n)]
+    return [seen, arms of 1, arms of 2, arms of 3, guarded of 1, guarded of 2, k]
+print of (in_branches of 5)
+
+# The same for the name of another nested function.
+define sibling_name(n) as:
+    define g(d) as:
+        return d + n
+    define h(v) as:
+        if v > 0:
+            local g is v * 2
+            return g + 1
+        return v
+    define each(xs) as:
+        local out is []
+        for x in xs:
+            local g is x * 3
+            append of [out, g]
+        return out
+    return [g of 3, h of 4, h of 0, each of ([1, 2])]
+print of (sibling_name of 10)
+
+# Functions defined one after another see each other, also when the later one
+# has a builtin's name.
+define neighbours(n) as:
+    define up(x) as:
+        return floor of x
+    define both(x, y is (floor of n)) as:
+        return [up of x, y]
+    define floor(x) as:
+        return ["floor", x, n]
+    return [up of 1.5, both of 2.5]
+print of (neighbours of 7)
+print of (floor of 1.5)
+
+# Nothing calls this one, so it doesn't matter whether `maybe` is bound.
+if (len of "ab") == 3:
+    maybe is 1
+define unused(v) as:
+    maybe is v
+    define g(d) as:
+        return maybe + d
+    return g of 1
+define also_unused(v) as:
+    return unused of v
+print of "done"

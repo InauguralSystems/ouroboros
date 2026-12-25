@@ -1,0 +1,57 @@
+# An error that ends a worker is raised again by thread_join: it has the line of
+# the join and the frames around it, unless the worker threw a value itself.
+# (`_die` because compiled workers do not print their errors: ouroboros#431.)
+define show(f, x) as:
+    local h is spawn of [f, x]
+    try:
+        local r is thread_join of h
+        print of r
+    catch e:
+        if (type of e) == "dict":
+            print of [e.kind, e.message, e.line, [[fr.function, fr.line] for fr in e.frames]]
+        else:
+            print of ["thrown", e]
+define plain(x) as:
+    return [1, 2][x + 5]
+define key_fails(x) as:
+    return sort_by of [[3, 1], plain]
+define make(n) as:
+    define element(z) as:
+        return [1, 2][z + n]
+    return element
+define closure_key(x) as:
+    return sort_by of [[3, 1], make of 9]
+define text(x) as:
+    return eval of "[1, 2][7]"
+define rethrow(x) as:
+    try:
+        return plain of x
+    catch e:
+        throw of e
+define wraps(x) as:
+    try:
+        return plain of x
+    catch e:
+        throw of {"kind": "mine", "message": "wrapped", "cause": e}
+define own(x) as:
+    throw of ([x, "own"])
+define caught(x) as:
+    try:
+        return closure_key of x
+    catch e:
+        return [e.line, [[fr.function, fr.line] for fr in e.frames]]
+define nested_worker(x) as:
+    return thread_join of (spawn of [plain, x])
+define join_caught(x) as:
+    try:
+        return thread_join of (spawn of [plain, x])
+    catch e:
+        return [e.message, e.line]
+for f in [plain, key_fails, make of 9, closure_key, text, own, caught, nested_worker, join_caught]:
+    show of [f, 1]
+show of [(q) => plain of q, 1]
+show of [(q) => sort_by of [[3, 1], make of 7], 1]
+show of [rethrow, 1]
+show of [wraps, 1]
+show of [index_of, 1]
+print of (thread_join of (spawn of [plain, 1]))

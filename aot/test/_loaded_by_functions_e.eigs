@@ -1,0 +1,3 @@
+define replaces(q) as:
+    eval of "w is \"second value\""
+    return w

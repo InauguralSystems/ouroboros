@@ -1,0 +1,62 @@
+# A parameter that is called, and elsewhere indexed, read with a field or used
+# as a matrix, or never called at all. A function passed to it, and the call
+# itself, were looked up by name in the module and died with "undefined
+# variable".
+define apply(work, kind) as:
+    if kind == "index":
+        return work[0]
+    if kind == "call":
+        return work of 5
+    return kind
+define with_field(d) as:
+    if (type of d) == "fn":
+        return d of 1
+    d.b is d.a
+    return d.b
+define with_matrix(m) as:
+    if (type of m) == "fn":
+        return m of 2
+    return matmul of [m, m]
+define top(a) as:
+    return [a, "top"]
+define f(k) as:
+    define g(a) as:
+        return [a, k]
+    local held is g
+    local out is [apply of [g, "call"], apply of [held, "call"], apply of [g, "unused"]]
+    append of [out, apply of [top, "call"]]
+    append of [out, apply of [abs, "call"]]
+    append of [out, apply of [(x) => x + 1, "call"]]
+    append of [out, apply of [[1, 2], "index"]]
+    append of [out, apply of ["xy", "index"]]
+    append of [out, [with_field of g, with_field of top, with_field of {"a": 7}]]
+    append of [out, [with_matrix of g, with_matrix of top, with_matrix of ([[1, 2], [3, 4]])]]
+    try:
+        apply of [g, "index"]
+    catch e:
+        append of [out, e.message]
+    return out
+print of (f of 1)
+
+# What can't be called says so, wherever it is kept.
+b is buffer of 3
+print of (apply of [b, "index"])
+define message_of(thing) as:
+    try:
+        return apply of [thing, "call"]
+    catch e:
+        return e.message
+print of [message_of of b, message_of of ([1, 2]), message_of of "s", message_of of null]
+define call_buffers(n) as:
+    local own is buffer of n
+    local out is []
+    try:
+        own of 1
+    catch e:
+        append of [out, e.message]
+    try:
+        b of 1
+    catch e:
+        append of [out, e.message]
+    return out
+print of (call_buffers of 2)

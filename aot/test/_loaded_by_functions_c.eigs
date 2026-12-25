@@ -1,0 +1,9 @@
+define columns(xs) as:
+    local item is 0
+    for item in xs:
+        print of item
+    return item
+columns of [1, 2]
+rows is ["a", "b"]
+for item in rows:
+    print of item

@@ -1,0 +1,8 @@
+# Companion module of nested_module_early_use.
+define helper(d) as:
+    return d + 1
+define early(x) as:
+    local first is helper of x
+    define helper(d) as:
+        return d * 2
+    return [first, helper of x]

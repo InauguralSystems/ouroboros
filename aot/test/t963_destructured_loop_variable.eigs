@@ -1,0 +1,10 @@
+# In a program with observer questions, destructuring onto the variable of a
+# loop at module level stays in the loop. It overwrote the module's variable.
+v is "module"
+x is 1
+for v in [1, 2]:
+    [v, w] is [v * 10, v]
+    print of [v, w]
+print of v
+x is 2
+print of (report of x)

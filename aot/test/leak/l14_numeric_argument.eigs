@@ -1,0 +1,23 @@
+# leak tier fixture (#286): a variable kept as a C double and passed to a
+# parameter that takes any value. The value made for the call was never
+# released.
+define sink(v) as:
+    local w is [v]
+    return len of w
+define pair(a, b) as:
+    return [a, b]
+define run(i) as:
+    local x is 0.5
+    if i > 5:
+        x is 2.5
+    if (sink of x) > 1:
+        return 0
+    local p is pair of [x, i]
+    return p[0] + (sink of x)
+sink of "text"
+total is 0
+i is 0
+loop while i < 2000:
+    total is total + (run of i)
+    i is i + 1
+print of total

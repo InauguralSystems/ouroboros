@@ -1,0 +1,60 @@
+# Every way out of a handler releases the caught value: the end, `return`,
+# `break`, `continue` and another error (#433).
+define ends(n) as:
+    try:
+        throw of [n, "a"]
+    catch e:
+        e is [e, e]
+    return n
+define returns(n) as:
+    try:
+        throw of [n, "b"]
+    catch e:
+        return e
+define jumps(n) as:
+    for i in range of 4:
+        try:
+            throw of [n, i]
+        catch e:
+            if i == 1:
+                continue
+            if i == 2:
+                break
+    return n
+define raises(n) as:
+    try:
+        throw of [n, "c"]
+    catch e:
+        throw of e
+define inner(n) as:
+    try:
+        throw of [n, "d"]
+    catch e:
+        try:
+            throw of [e, "e"]
+        catch e:
+            return e
+define functions(n) as:
+    try:
+        throw of [n, "f"]
+    catch e:
+        define g(x) as:
+            return [x, e]
+        return g
+define lambdas(n) as:
+    try:
+        throw of [n, "g"]
+    catch e:
+        local f is (x) => [x, e]
+        e is [e]
+        return f
+total is 0
+for k in range of 200:
+    ends of k
+    total is total + (len of (returns of k)) + (jumps of k)
+    try:
+        raises of k
+    catch e:
+        total is total + e[0]
+    total is total + (len of (inner of k)) + (len of ((functions of k) of 1)) + (len of ((lambdas of k) of 1))
+print of total

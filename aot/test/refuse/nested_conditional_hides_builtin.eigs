@@ -1,0 +1,9 @@
+# EXPECT: may not have run
+# ouroboros#424: on the path that skips the definition, `round` is the builtin
+# (VM 11.6, then 3). The lifted function used to answer on both.
+define f(a) as:
+    if a > 5:
+        define round(x) as:
+            return x + a
+    return round of 2.6
+print of [f of 9, f of 1]

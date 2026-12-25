@@ -364,6 +364,9 @@ if EIGS="$EIG" bash test/dump_inference_gate.sh; then :; else fail=1; fi
 #      the wrong reason is not a passing guard;
 #   3. the VM must RUN it (rc 0). Otherwise the program is simply invalid and
 #      proves nothing about the AOT's envelope.
+# A program may also say what the VM prints, in lines `# VM: <text>`. A refusal
+# that only exists because of a VM bug needs them: with the bug fixed the VM
+# prints something else, and the refusal has to be looked at again.
 # Zero matches is a FAIL, as in the bench tier: a moved directory must go red,
 # never green-by-absence.
 # EIG may be a relative path, and the VM check below runs from the test's own
@@ -401,10 +404,17 @@ for prog in test/refuse/*.eigs; do
   fi
   # (3) the VM must accept it, from the program's own directory so its
   # load_file/import resolution matches what the AOT sees.
-  ( cd "$(dirname "$prog")" && timeout 60 "$EIG_ABS" "$(basename "$prog")" ) >/dev/null 2>&1
+  vm_out=$( cd "$(dirname "$prog")" && timeout 60 "$EIG_ABS" "$(basename "$prog")" 2>/dev/null )
   vm_rc=$?
   if [ "$vm_rc" -ne 0 ]; then
     echo "FAIL: refuse $name (the VM does not run it, rc=$vm_rc — this tests a broken program, not the envelope)"
+    fail=1; continue
+  fi
+  vm_want=$(sed -n 's/^# VM:[[:space:]]\{0,1\}//p' "$prog")
+  if grep -q '^# VM:' "$prog" && [ "$vm_out" != "$vm_want" ]; then
+    echo "FAIL: refuse $name (the VM doesn't print its '# VM:' lines; if the VM changed, check whether the refusal is still needed)"
+    echo "  want: $(printf '%s' "$vm_want" | tr '\n' '|' | cut -c1-200)"
+    echo "  got : $(printf '%s' "$vm_out" | tr '\n' '|' | cut -c1-200)"
     fail=1; continue
   fi
   EIGS_DIR="${EIGS_DIR:-../../EigenScript}" timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" >/dev/null 2>/tmp/aot_refuse.log

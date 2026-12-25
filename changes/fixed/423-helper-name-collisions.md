@@ -1,0 +1,2 @@
+- Compiled programs can use a variable named like one of the compiler's own helpers, such as `x_b` or `x__own` beside `x`, or `__aot_destructure_1`. The C build used to fail, or the variable was overwritten (#423).
+- Inside a compiled function, a variable with the name of a top-level function or a module variable is read as that variable (#423).
