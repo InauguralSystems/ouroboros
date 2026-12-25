@@ -8,3 +8,4 @@
 - Programs run by the self-hosting compiler can ask an observer question about a function's variable inside eight `try`.
 - In programs run by the self-hosting compiler, an error in a lambda names the lambda's line, and a loop or branch that is too long for the interpreter's jumps is refused with its line.
 - Programs run by the self-hosting compiler no longer see its variables `argv` and `source`.
+- In programs run by the self-hosting compiler, what a loop over a parameter assigns to that parameter stays after the loop when the function asks about it and the body makes a closure, as in the interpreter.

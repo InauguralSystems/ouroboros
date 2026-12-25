@@ -1,0 +1,110 @@
+# A nested function assigns a variable that `eval` text made in the function around
+# it: in the VM the assignment walks outwards and finds it (#507). When no text has
+# made the name, it makes a variable of its own.
+define make(t) as:
+    eval of t
+    define up(k) as:
+        cnt += k
+        return cnt
+    define reset(k) as:
+        cnt is k
+    return [up, reset, () => cnt]
+a is make of "cnt is 0"
+b is make of "cnt is 10"
+print of [(a[0]) of 1, (a[0]) of 2, (b[0]) of 5]
+(a[1]) of 100
+print of [(a[2]) of [], (b[2]) of []]
+# The name means nothing outside: the function's own.
+c is make of "1"
+(c[1]) of 5
+try:
+    print of ((c[2]) of [])
+catch e:
+    print of e.message
+define own(t) as:
+    eval of t
+    define work(n) as:
+        total is 0
+        for i in range of n:
+            total is total + i
+        label is "sum"
+        return [label, total]
+    return work of 10
+print of (own of "1")
+print of (own of "total is 5\nlabel is 1")
+# In loops, handlers and branches of the nested function.
+define outer(t) as:
+    eval of t
+    define inner(n) as:
+        for q in range of n:
+            q is q + 1
+            last is q
+        try:
+            throw of "x"
+        catch q:
+            q is [q, n]
+        if n > 1:
+            part is n
+        else:
+            part is "small"
+        return [last, part]
+    r is inner of 3
+    return [r, () => last, () => part]
+o is outer of "last is 0\npart is 1\nq is 9"
+print of o[0]
+print of ((o[1]) of [])
+print of ((o[2]) of [])
+p is outer of "1"
+print of p[0]
+define asks(t) as:
+    eval of t
+    define inner(n) as:
+        seen is n
+        seen is n + 1
+        return [seen, prev of seen, when is seen]
+    return inner of 4
+print of (asks of "1")
+# A nested function in a handler where text ran.
+define handled(t) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of t
+        define put(k) as:
+            level is k
+            return k
+        put of 9
+        return eval of "level"
+print of (handled of "level is 1")
+# By a compound assignment and a pattern.
+define mixed(t) as:
+    eval of t
+    define put(k) as:
+        level += k
+        return k
+    define put2(k) as:
+        [level, zork] is [k, 1]
+        return k
+    return [put, () => level, put2]
+mix is mixed of "level is 1"
+try:
+    print of (mix[0] of 7)
+catch e:
+    print of e.message
+print of (mix[1] of [])
+print of (mix[2] of 9)
+print of (mix[1] of [])
+# Literal text.
+define counting(n) as:
+    eval of "cnt is 0"
+    define bump(k) as:
+        cnt is cnt + k
+        return cnt
+    return bump
+define attempt(g, a) as:
+    try:
+        return g of a
+    catch e:
+        return e.message
+tick is counting of 0
+print of [attempt of [tick, 1], attempt of [tick, 1], attempt of [tick, 1]]

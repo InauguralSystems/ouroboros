@@ -478,6 +478,15 @@ refused_by_name 'define f(p) as:
 define h(p) as:
     return prev of p
 print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
+refused_by_name 'define f(p) as:
+    p is p + 1
+    define g(z) as:
+        p is 5
+        return when is p
+    return g of 1
+define h(p) as:
+    return prev of p
+print of [(f of 1), (h of 2)]' "a closure or a default asks how often 'p' has been assigned"
 refused_by_name 'n is 3
 loop while n > 0:
     n is n - 1

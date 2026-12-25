@@ -129,6 +129,7 @@ static inline double aot_slot_num_proven(EigsSlot s) {
  * standard guarantees only for volatile ones. */
 enum { AOT_TRY_MAX = 64 };
 enum { AOT_FRAMES_MAX = VM_DEFAULT_FRAMES };
+struct AotHandler;
 typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
 /* Native call frames, catch targets and cleanup records point into the
  * running worker's C stack. Each spawned worker owns its unwind state. */
@@ -140,10 +141,15 @@ static _Thread_local int aot_error_frame_n = 0;
 static _Thread_local int aot_pending_frame_n;
 static _Thread_local const char *aot_current_file = "<embed>";
 /* Where code that the running function gives to the interpreter starts to look
- * for names. */
+ * for names. An odd address is an AotHandler's: see aot_text_home. */
+static Env *aot_text_home(struct AotHandler *h);
 static inline Env *aot_code_env(void) {
     Env *module = aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].module : NULL;
+    if ((uintptr_t)module & 1) return aot_text_home((struct AotHandler *)((uintptr_t)module - 1));
     return module ? module : g_global_env;
+}
+static inline int aot_code_env_waits(void) {
+    return aot_error_frame_n && ((uintptr_t)aot_error_frames[aot_error_frame_n - 1].module & 1);
 }
 static void aot_enter_scope(const char *name, Env *module) {
     if (!g_has_error) aot_pending_frame_n = 0;
@@ -1216,16 +1222,31 @@ static void aot_set(Env *g, const char *name, Value *val) {
     env_set_local_owned(g, name, val);     /* adopts val's birth ref */
 }
 
-static void aot_text_begin(AotHandler *h) {
+/* Most calls that can run `eval` text don't. So the environment of a call is
+ * only made when something needs it, and until then its frame has the address of
+ * `h`, plus one. */
+static inline void aot_text_begin(AotHandler *h) {
     AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
     h->outer = f->module;
-    f->module = h->env = env_new(aot_code_env());
+    h->env = NULL;
+    f->module = (Env *)((uintptr_t)h + 1);
     aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
 }
+static __attribute__((noinline)) Env *aot_text_home(AotHandler *h) {
+    if (!h->env)
+        aot_error_frames[h->frame].module = h->env = env_new(h->outer ? h->outer : g_global_env);
+    return h->env;
+}
+/* Where a look-up for the call starts. */
+static inline Env *aot_text_scope(const AotHandler *h) { return h->env ? h->env : h->outer; }
 /* `name` is the source spelling, and the first name in the environment. */
 static void aot_handler_begin(AotHandler *h, const char *name) {
-    aot_text_begin(h);
+    Env *around = aot_code_env();
+    AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
+    h->outer = f->module;
+    f->module = h->env = env_new(around);
     h->env->is_loop_env = 1;    /* like OP_LOOP_ENV_FRESH */
+    aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
     aot_set(h->env, name, aot_take_error_value());
 }
 static inline void aot_handler_close(AotHandler *h) { aot_owned_close(&h->own); }
@@ -1238,7 +1259,7 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
     if (r->slot == &aot_handler_mark) {
         AotHandler *h = (AotHandler *)r;
         aot_error_frames[h->frame].module = h->outer;
-        env_decref(h->env);
+        if (h->env) env_decref(h->env);
     } else {
         AotEnvSaved *e = (AotEnvSaved *)r;
         aot_set(e->env, e->name, r->saved);
@@ -3112,11 +3133,16 @@ static inline int aot_env_bound(Env *e, const char *name) {
 /* The environment of `name` for code in a function or `catch` where `eval` text
  * can make names of its own, or in a closure made there: one from `scope` (an
  * AotHandler's) outwards that has the name, else `outside`. */
-static Env *aot_text_env(Env *scope, const char *name, Env *outside) {
+static __attribute__((noinline)) Env *aot_text_look(Env *scope, const char *name, Env *outside) {
     int i = -1, d = 0;
     Env *home = env_resolve_chain(scope, name, env_hash_name(name), &i, &d);
     for (Env *e = scope; home && e && e != outside; e = e->parent)
         if (e == home) return home;
+    return outside;
+}
+static inline Env *aot_text_env(Env *scope, const char *name, Env *outside) {
+    for (Env *e = scope; e && e != outside; e = e->parent)
+        if (g_vm_multithreaded || e->count) return aot_text_look(scope, name, outside);
     return outside;
 }
 static Value *aot_observe_of(Env *e, const char *name, int band) {
@@ -5260,7 +5286,8 @@ Value *builtin_numerical_grad_cols(Value *arg);
 /* The builtins that run code of the program (AOT_MAY_GO_ON); compile.eigs has
  * their names in RUNS_CODE. */
 static inline int aot_runs_code(const Value *fn) {
-    if (!fn || fn->type != VAL_BUILTIN) return 0;
+    if (!fn) return 1;                          /* `dispatch`: aot_call_three */
+    if (fn->type != VAL_BUILTIN) return 0;
     static const BuiltinFn runs[] = {
         builtin_dispatch, builtin_sort_by, builtin_eval, builtin_load_file,
         builtin_sandbox_run, builtin_vm_run_bytecode, builtin_must_not_yield,
@@ -5360,11 +5387,33 @@ static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
     }
     if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
     if (fn->data.builtin == builtin_dispatch) return aot_dispatch_named(arg);
+    if (AOT_SPAWNS && aot_code_env_waits() && !aot_runs_code(fn))     /* it needs none */
+        return AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg));
     return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
     return aot_call_value(fn, arg);
+}
+/* `dispatch of [a, b, c]` where the name can mean something else than the
+ * builtin. `fn` is what it means now, NULL is the builtin. Consumes all four. */
+static Value *aot_call_three(Value *fn, Value *a, Value *b, Value *c) {
+    if (!fn || (fn->type == VAL_BUILTIN && fn->data.builtin == builtin_dispatch)) {
+        val_decref(fn);
+        return aot_dispatch_v(a, b, c);
+    }
+    Value *args = make_list(3);
+    list_append_owned(args, a);
+    list_append_owned(args, b);
+    list_append_owned(args, c);
+    return aot_call_dispatch(fn, args);
+}
+/* Does `dispatch` mean the builtin now? */
+static inline int aot_means_dispatch(Env *e) {
+    Value *fn = env_get_counted(e, "dispatch");
+    int is = fn && fn->type == VAL_BUILTIN && fn->data.builtin == builtin_dispatch;
+    val_decref(fn);
+    return is;
 }
 /* A buffer slice passed immediately to a reduction is read-only. Its view
  * lives for this synchronous builtin call only. The VM implementation owns

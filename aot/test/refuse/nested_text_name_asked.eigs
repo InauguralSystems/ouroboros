@@ -1,0 +1,12 @@
+# EXPECT: assigns 'seen', which eval text around it can have made
+# VM: [5, 4, 3]
+# The nested function changes the variable that the text made, and asks about it. In
+# a closure such a variable is looked up by name, and its history isn't there.
+define asks(n) as:
+    eval of "seen is 1"
+    define inner(n) as:
+        seen is n
+        seen is n + 1
+        return [seen, prev of seen, when is seen]
+    return inner of n
+print of (asks of 4)

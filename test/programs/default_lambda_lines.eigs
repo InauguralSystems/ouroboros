@@ -93,3 +93,8 @@ print of ["cal_missing", [type of x for x in (f_cal_missing of 1)]]
 print of ["cal_missing", [type of x for x in (f_cal_missing of [1, 2])]]
 print of ["fld_missing", [type of x for x in (f_fld_missing of 1)]]
 print of ["fld_missing", [type of x for x in (f_fld_missing of [1, 2])]]
+# The bracket that ends a default is on a line of its own.
+define f_brk(a, b is 1, brk is (a
+        )) as:
+    return [what is brk at 97, what is brk at 98, what is brk at 100, what is brk at 900]
+print of ["brk", f_brk of [7, 2], f_brk of 7]

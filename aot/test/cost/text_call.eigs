@@ -1,0 +1,23 @@
+# 20 calls of a function that can run text but doesn't, and that calls a
+# parameter: such a call has an environment of its own only when something
+# needs one (#507).
+scale is 3
+names is ["a", "b", "c"]
+runners is {"run": eval}
+define step(f, k, text) as:
+    if k < 0:
+        return eval of text
+    return (f of k) * scale + (len of names)
+define next(x) as:
+    return x + 1
+define work(n) as:
+    local total is 0
+    for i in range of n:
+        total is total + (step of [next, i, ""])
+    return total
+total is work of 5
+file_exists of "/call-cost/begin"
+total is work of 20
+file_exists of "/call-cost/end"
+print of total
+print of (runners.run of "scale + 1")

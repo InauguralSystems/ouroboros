@@ -1,0 +1,4 @@
+# Loaded by t1141 after `dispatch` has another value, by t1142 after it has its own
+# again.
+define late_go(table) as:
+    return dispatch of [table, 0, 5]

@@ -726,13 +726,14 @@ define _p_peek_val(p) as:
     tok is _p_cur of p
     return tok[1]
 
-# Does a token from `first` up to here give an expression a line other than `line`?
-# A lambda is one part of it, on the line where it begins: see _p_parse_primary.
-define _p_spans(p, first, line) as:
+# Does the VM note a line other than `line` for the default that starts at token
+# `first` and ends here? A lambda is one part of it, on the line where it begins:
+# see _p_parse_primary.
+define _p_spans(p, first, line, params) as:
     loop while first < p[1]:
         local tok is p[0][first]
         local is_lambda is (tok[0] == "lparen") and ((len of tok) > 3)
-        if (tok[2] != line) and (is_lambda or (not (has_key of [_no_line, tok[0]]))):
+        if (tok[2] != line) and (is_lambda or (_p_is_noted of [p, first, params])):
             return 1
         first is first + 1
         if is_lambda:
@@ -740,41 +741,113 @@ define _p_spans(p, first, line) as:
     return 0
 _no_line is {"lparen": 1, "rparen": 1, "rbracket": 1, "rbrace": 1, "comma": 1, "colon": 1}
 
+# The VM notes the line of a part that it evaluates. A bracket is none. Neither
+# is the name in `report of x` and its like, nor `a` and `0` in `a[0]` if `a` is
+# a parameter: they belong to one instruction.
+define _p_is_noted(p, at, params) as:
+    local toks is p[0]
+    local kind is (toks[at])[0]
+    if has_key of [_no_line, kind]:
+        return 0
+    local before is _p_beside of [toks, at, "lparen", 0 - 1]
+    local after is _p_beside of [toks, at, "rparen", 1]
+    local open is before                         # the `[` of such an index
+    if kind == "num":
+        at is _p_beside of [toks, open, "rparen", 0 - 1]
+    elif _p_asks_name of toks[at]:
+        return not ((_p_is_of of toks[after]) and ((toks[after + 1])[0] == "ident"))
+    elif kind == "ident":
+        if (_p_is_of of toks[before]) and (_p_asks_name of toks[_p_beside of [toks, before, "rparen", 0 - 1]]):
+            return ((toks[after])[0] == "dot") or ((toks[after])[0] == "lbracket")
+        open is after
+    if ((toks[open])[0] != "lbracket") or ((toks[at])[0] != "ident") or ((toks[at - 1])[0] == "dot") or (not (list_contains of [params, (toks[at])[1]])):
+        return 1
+    local index is toks[_p_beside of [toks, open, "lparen", 1]]
+    local close is toks[_p_beside of [toks, (_p_beside of [toks, open, "lparen", 1]), "rparen", 1]]
+    return (index[0] != "num") or (close[0] != "rbracket") or (index[1] < 0) or (index[1] > 65535) or (index[1] != (floor of index[1]))
+define _p_is_of(tok) as:
+    return (tok[0] == "kw") and (tok[1] == "of")
+define _p_asks_name(tok) as:
+    return (tok[0] == "predicate") or (tok[0] == "report") or ((tok[0] == "ident") and ((tok[1] == "observe") or (tok[1] == "trajectory")))
+
+# The next token in this direction that isn't such a bracket.
+define _p_beside(toks, at, bracket, step) as:
+    at is at + step
+    loop while (toks[at])[0] == bracket:
+        at is at + step
+    return at
+
 # `left`, the operator that comes next, and the right side, which `parse` reads.
 # The 5th element is the operator's line (0 between the pieces of an f-string),
 # the 6th the line that is in force after it. The VM goes back to the line that
 # the right side left: that of its last token, a bracket that closes aside.
+# `and` and `or` have two more: the line that is in force if the left side
+# decides (0: the one that the left side's own operator leaves), and the one
+# where the right side begins.
 define _p_operator(p, left, parse) as:
     local op is _p_cur of p
     local line is op[2]
     if (len of op) > 3:
         line is 0
+    local more is []
+    if op[0] == "kw":
+        if _p_sets_line of left:
+            more is [0]
+        else:
+            more is [_p_last_line of p]
     _p_advance of p
-    _p_followed of [p, left]
+    if op[0] == "kw":
+        append of [more, (_p_next_line of p)]
+    else:
+        _p_followed of [p, left]
     local node is ["binop", op[1], left, (parse of p), line]
-    local last is p[1] - 1
-    loop while has_key of [_no_line, (p[0][last])[0]]:
-        last is last - 1
-    append of [node, (p[0][last])[2]]
+    append of [node, (_p_last_line of p)]
+    for part in more:
+        append of [node, part]
     if line > 0:
         set_at of [p, 2, line]
     return node
 
+# The line of the last token, a bracket that closes aside.
+define _p_last_line(p) as:
+    local last is p[1] - 1
+    loop while has_key of [_no_line, (p[0][last])[0]]:
+        last is last - 1
+    return (p[0][last])[2]
+
+# Compiled code notes the line of an operator, and of no other part.
+define _p_sets_line(node) as:
+    loop while node[0] == "unary":
+        node is node[2]
+    return node[0] == "binop"
+
 # What follows here is evaluated right after `node`. The VM notes the line of
 # each part, compiled code only that of an operator: so if `node` ends with one,
-# the line in force after it is the one where the next part begins.
+# the line in force after it is the one where the next part begins. For `-` and
+# `~` over an operator it is a 4th element, because they run in between.
 define _p_followed(p, node) as:
+    local next is _p_next_line of p
+    loop while (next != null) and (_p_sets_line of node):
+        if (node[0] == "unary") and (node[1] != "not"):
+            append of [node, next]
+            return null
+        if node[0] == "unary":
+            node is node[2]
+        else:
+            set_at of [node, 5, next]
+            if (len of node) > 6:
+                set_at of [node, 6, next]
+                return null
+            node is node[3]
+
+# The line where the part that starts here begins.
+define _p_next_line(p) as:
     local first is p[1]
     loop while (first < (len of p[0])) and (_p_is_prefix of p[0][first]):
         first is first + 1
     if first == (len of p[0]):
         return null
-    loop while (node[0] == "binop") or (node[0] == "unary"):
-        if node[0] == "binop":
-            set_at of [node, 5, (p[0][first])[2]]
-            node is node[3]
-        else:
-            node is node[2]
+    return (p[0][first])[2]
 _opens is {"lparen": 1, "lbracket": 1, "lbrace": 1, "op": 1}
 define _p_is_prefix(tok) as:
     return (has_key of [_opens, tok[0]]) or ((tok[0] == "kw") and (tok[1] == "not"))
@@ -1017,7 +1090,7 @@ define _p_parse_statement(p) as:
                             _p_advance of p
                             local dflt_first is p[1]
                             append of [param_defaults, _p_parse_expr of p]
-                            append of [default_lines, [p[2], _p_spans of [p, dflt_first, p[2]]]]
+                            append of [default_lines, [p[2], _p_spans of [p, dflt_first, p[2], params]]]
                             has_default is 1
                             if first_default < 0:
                                 first_default is (len of params) - 1
@@ -1308,6 +1381,7 @@ define _p_parse_statement(p) as:
 define _p_parse_bracket(p, target) as:
     local line is (_p_cur of p)[2]
     _p_advance of p
+    _p_followed of [p, target]
     start is null
     if (_p_peek_type of p) != "colon":
         start is _p_parse_expr of p
@@ -1476,6 +1550,7 @@ define _p_parse_call(p) as:
             if (_p_peek_val of p) == "of":
                 local line is (_p_cur of p)[2]
                 _p_advance of p
+                _p_followed of [p, left]
                 # RHS is unary-or-tighter, matching the C parser
                 # (parser.c parse_relation): `of` does not absorb trailing
                 # infix, so `sqrt of x + 1` is `(sqrt of x) + 1` and

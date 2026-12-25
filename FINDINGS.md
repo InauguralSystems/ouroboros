@@ -1092,6 +1092,9 @@ working). aot/test/run.sh still has no reject tier (F-OURO-26's note),
 so the three refusals are verified manually per change; the exact
 refusal lines are recorded in PR #105. Growing any of these is new
 work, not a bug; this entry is the ledger naming them.
+Superseded: at the self-host tier `match`, `import`, `converged of x`, `report of
+x` and the other questions to the observer compile and answer like the VM
+(F-OURO-53). Only `unobserved:` is still refused there, at compile time (#250).
 
 ## F-OURO-32 — the AOT silent-wrong family falls: full VM comparison semantics, per-call envs for boxed locals, builtin-return typing, loud negation/observed reads, clean uncaught-error death, tensor shape guards — FIXED (#100, #103)
 
@@ -3397,9 +3400,9 @@ order was fine.
   operator, `of`, field or bracket (`t1103`). The VM has one exception, copied
   here (EigenScript#3322, `t1115_default_line_gap`): the second of two defaults
   on one line has no line of its own when the caller gives the first one. Until
-  its first call, jump or loop it belongs to the line of the call (`t1129`). A
-  second default that goes on over several lines is left out: compiled code files
-  it under the line where it starts.
+  its first call, jump or loop it belongs to the line of the call (`t1129`). One
+  that goes on over several lines keeps the caller's line until a part on another
+  line begins (`_p_spans`, `t1146`).
 - *A function has its name once its `define` has run* (#439, `defined_check`).
   A use before that raises "undefined variable", as in the VM, and so does a
   question like `report of f` (`t1125`). It counts when the use runs, not where it
@@ -3437,7 +3440,7 @@ by name (`too_many_variables_asked`).
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
 `t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
 `t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107`, `t1115`,
-`t1123`–`t1126` and `t1129`;
+`t1123`–`t1126`, `t1129` and `t1146`;
 `leak/l20_for_left_early`,
 `leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
@@ -3495,27 +3498,39 @@ print of (prev of x)               VM 2   AOT 1
 - *What text makes in a function belongs to that call* (#507): the function finds
   it from then on, a closure made there keeps it, and no other call sees it
   (`aot_text_begin`, `text_env_of`). It used to end up in the program's or the
-  imported module's environment. So every call of a function that can run text has
-  an environment of its own, as in the VM; other functions don't pay for it.
+  imported module's environment. A nested function that assigns such a name finds
+  it too (`look_up` in `lift_nested_fn`, `t1144`, `t1145`), and an assignment in
+  text to a caught variable counts for `when is e` (`t1140`). Which functions can
+  run text depends on what they call: also a parameter or a caught value, whatever
+  its name, once the program has `eval` as a value (`calls_value`, `t1139`). Most
+  of their calls don't run any, so the environment is made when something needs it
+  (`aot_text_home`); `aot/call_budget.txt` says what such a call may cost.
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
 only exists in a call that comes before the module's assignment
-(`early_function_eval_text`); `eval` in a comprehension (`listcomp_eval`). A file
+(`early_function_eval_text`); `eval` in a comprehension (`listcomp_eval`); a
+nested function that assigns a name which text around it makes and asks about its
+past (`nested_text_name_asked`). A file
 loaded in a function or block that gives one of the program's functions a new
 value, if the program uses that function afterwards, stops the program when it
 comes to the load (`rtrefuse/load_replaces_function`); one that never runs does
 no harm (`t1101`).
 
 **Still different.** Text put together at run time can't see the function's own
-variables (#484). The frames of an error raised in text end at the function that
-called `eval`; the VM lists its callers too.
+variables. The other way round, a function that assigns a name only in one of its
+branches doesn't find what text made of it. In a loop whose body has a scope of
+its own in the VM, `define` and `local` in text belong to one pass; in compiled
+code they belong to the whole call. When such text gives the name of a compiled
+function another value, calls of that name still run the compiled function (all
+#484). The frames of an error raised in text end at the function that called
+`eval`; the VM lists its callers too.
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
-`t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127` and `t1128`. Up to `t1101`, the compiler
-before this fix gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`,
-`t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses
-the others.
+`t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
+`t1144` and `t1145`. Up to `t1101`, the compiler before this fix gives wrong
+answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`, stops with an
+error in `t1029`, passes `t1101` and refuses the others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 
@@ -3524,7 +3539,17 @@ the others.
 last: the `match`, or whatever the subject had called. `src/frontend.eigs` now
 keeps the line in the case (`[pattern, body, line]`).
 
-**Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`.
+**Expressions over several lines** (part of #481). The VM notes the line of every
+part that starts on another one. The tree has lines only for operators: their own,
+the one where the next part begins, and for `and` and `or` the one that stays when
+the left side decides (`_p_operator`, `_p_followed`). Compiled code goes back to
+these lines after an operand (`AOT_BINARY_LINE`, `restore_line`), also for
+operators on C numbers. Open: a part without an operator (an index, a field, an
+argument, a list element) on a line of its own has none, and the self-hosted
+compiler only knows the operator's.
+
+**Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`; `t1122`,
+`t1136` and `t1137` for split expressions.
 
 ## F-OURO-53 — loops, history and observer questions in the self-hosted compiler — FIXED
 
@@ -3598,11 +3623,15 @@ them, and most are older than the change that added the first tests here.
 - *`dispatch of [table, key, x]`* is one instruction unless the file binds the
   name, so what another file makes of it changes nothing. The AOT compiler has the
   same rule (`fix_dispatch`, `t1119`, `t1121`). Where the name can have a new
-  value it calls what the name holds then (`t1131`).
-- *A default's line* is the one described in F-OURO-50, with its exception, here
-  also for a default that goes on over several lines
-  (`test/programs/default_lambda_lines`); an error in a lambda names the lambda's
-  line.
+  value it calls what the name holds then (`t1131`). For a loaded file that is
+  decided when it is loaded, and an imported module always gets the instruction
+  (`t1141`–`t1143`).
+- *A default's line* is the one described in F-OURO-50, with its exception
+  (`test/programs/default_lambda_lines`, `default_two_lines`); an error in a lambda
+  names the lambda's line.
+- *A loop over a parameter that the function asks about* gives the assignments in
+  its body to the parameter by name when the body has an environment of its own
+  (`loop_over_parameter_asked`).
 - *A loop or branch over 65535 bytes* is refused with its line.
 - *The front-end's limits* are the parser's (#469): 16 parameters, 64 cases, 64
   names in a pattern, 1024 arms of an `if`, 63 nested levels, 8 nested `try`.
@@ -3644,6 +3673,7 @@ them, and most are older than the change that added the first tests here.
 `parameter_questions`, `observer_questions`, `closure_questions`, `node_names`,
 `questions_in_try`, `questions_in_try_locals`, `counts_in_closures`,
 `default_counts`, `default_question_lines`, `default_lambda_lines`,
+`default_two_lines`, `loop_over_parameter_asked`, `state_at_parameters`,
 `dispatch_fixed` and `parser_limits`; the gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
 for a jump" and "refused by name" in `test/run.sh`.
 
@@ -3692,7 +3722,7 @@ looks up the element of `xs[0].a is value` after it has evaluated the value
 `t1081_range_unknown_bounds`, `t1102_kind_learned_late`, `t1104_callee_order`,
 `t1105_builtin_name_bound`, `t1108_index_kinds`, `t1109_field_kinds`,
 `t1120_no_result`, `t1130_field_from_own_name`, `t1133_operand_order`,
-`t1134_field_kinds_unknown`, `t1083_number_prototypes` with
+`t1138_index_of_field`, `t1134_field_kinds_unknown`, `t1083_number_prototypes` with
 `number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.

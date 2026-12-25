@@ -1,0 +1,44 @@
+# What is indexed is evaluated before the index, also when it is a field and the
+# index a number that is only bound in a branch (#483). Each row prints the error
+# that comes first, or the result.
+zero is 0
+if zero == 1:
+    never is 1.0
+if zero == 0:
+    once is 1.0
+define read_never(d) as:
+    return d.items[never]
+define read_once(d) as:
+    return d.items[once]
+define store_number(d) as:
+    d.items[never] is 5
+    return d.items
+define store_float(d) as:
+    d.items[never] is 2.5
+    return d.items
+define store_text(d) as:
+    d.items[never] is "text"
+    return d.items
+define store_never(d) as:
+    d.items[0.0] is never
+    return d.items
+define store_once(d) as:
+    d.items[once] is once
+    return d.items
+define compound(d) as:
+    d.items[never] += 2.0
+    return d.items
+define added(d) as:
+    return d.items[never] + 1.0
+define inner(d) as:
+    return d.inner.items[never]
+define direct(d) as:
+    return d[never]
+values is [null, 5, "s", {"items": 5}, {"items": null}, {"items": [1, 2], "inner": 7}, [[1]]]
+rows is [["read_never", read_never], ["read_once", read_once], ["store_number", store_number], ["store_float", store_float], ["store_text", store_text], ["store_never", store_never], ["store_once", store_once], ["compound", compound], ["added", added], ["inner", inner], ["direct", direct]]
+for row in rows:
+    for d in values:
+        try:
+            print of [row[0], row[1] of ([d][0])]
+        catch e:
+            print of [row[0], e.line, e.message]

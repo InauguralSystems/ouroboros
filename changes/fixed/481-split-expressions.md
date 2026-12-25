@@ -1,1 +1,1 @@
-- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and` or `or` (part of #481).
+- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or`, `-` or a comparison (part of #481).

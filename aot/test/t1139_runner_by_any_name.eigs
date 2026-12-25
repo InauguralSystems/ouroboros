@@ -1,0 +1,50 @@
+# What a call runs depends on the value of the callee, also when that is a
+# parameter or a caught value with the name of a function or a builtin. Text that
+# runs this way makes names in the calling function (#507).
+define helper(x) as:
+    return x
+define attempt(f, a) as:
+    try:
+        return f of a
+    catch e:
+        return e.message
+define parameter(run, text) as:
+    run of text
+    return made
+define named_function(helper, text) as:
+    helper of text
+    return made
+define named_builtin(max, text) as:
+    max of text
+    return made
+define caught(text) as:
+    try:
+        throw of eval
+    catch helper:
+        helper of text
+    return made
+define looped(text) as:
+    for min in [eval]:
+        min of text
+    return made
+define own_variable(text) as:
+    local sum is eval
+    sum of text
+    return made
+print of (parameter of [eval, "made is 1"])
+print of (named_function of [eval, "made is 2"])
+print of (named_builtin of [eval, "made is 3"])
+print of (caught of "made is 4")
+print of (looped of "made is 5")
+print of (own_variable of "made is 6")
+print of (attempt of [(x) => made, 0])
+# The same calls when nothing is made: the name is the module's, or nobody's.
+print of (attempt of [(x) => named_function of [helper, x], 0])
+print of (attempt of [(x) => named_builtin of [len, "text"], 0])
+made is "module"
+print of (named_function of [helper, 0])
+print of (named_builtin of [len, "text"])
+print of (named_function of [eval, "local made is 7"])
+print of (named_builtin of [eval, "made is 8"])
+print of made
+print of [helper of 5, max of [1, 2], min of [1, 2], sum of [1, 2]]

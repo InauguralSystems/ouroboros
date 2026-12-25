@@ -302,11 +302,12 @@ define cg_binop_code(op) as:
 
 # The parts of a node that are code. A list of names (parameters, the names of
 # a pattern) isn't, and would pass for a node if its first name is `func`.
+# (No variables here and in cg_parts_that_capture: this compiler runs with the
+# observer on, which looks at every value that is assigned.)
 define cg_parts(node) as:
-    local t is node[0]
-    if (t == "destructure") or (t == "lambda"):
+    if (node[0] == "destructure") or (node[0] == "lambda"):
         return [node[2]]
-    if t == "func":
+    if node[0] == "func":
         return node[3:]
     return node
 
@@ -352,7 +353,8 @@ define cg_collect_refs(node, acc) as:
         cg_collect_refs of [node[1], acc]              # key is a field, not a name
         return null
     for part in cg_parts of node:
-        cg_collect_refs of [part, acc]
+        if (type of part) == "list":
+            cg_collect_refs of [part, acc]
     return null
 
 # The three scans end at nested functions and go into comprehensions, which run
@@ -384,7 +386,8 @@ define cg_scan_binders(node, acc, in_branch, before) as:
     if t == "if":
         in_branch is 1
     for part in cg_parts of node:
-        cg_scan_binders of [part, acc, in_branch, before]
+        if (type of part) == "list":
+            cg_scan_binders of [part, acc, in_branch, before]
     return null
 # The names that an assignment assigns.
 define cg_targets(node) as:
@@ -429,7 +432,8 @@ define cg_scan_asked(node, acc, tries, deep) as:
         if name != null:
             deep[name] is 1
     for part in cg_parts_but_patterns of node:
-        cg_scan_asked of [part, acc, tries, deep]
+        if (type of part) == "list":
+            cg_scan_asked of [part, acc, tries, deep]
     return null
 # scan_for_captures: the names from outside that closures in `node` mention. It
 # doesn't look at conditions, at what a `for` goes over, at the subject and the
@@ -466,20 +470,22 @@ define cg_scan_captures(node, acc) as:
             if isparam == 0:
                 acc[lrn[i]] is 1
         return null
-    local parts is cg_parts of node
-    if t == "interrogate":
-        return null
-    if t == "if":
-        parts is node[2:]
-    elif t == "loop":
-        parts is [node[2]]
-    elif t == "for":
-        parts is [node[3]]
-    elif t == "match":
-        parts is (cg_parts_but_patterns of node)[1:]
-    for part in parts:
-        cg_scan_captures of [part, acc]
+    for part in cg_parts_that_capture of node:
+        if (type of part) == "list":
+            cg_scan_captures of [part, acc]
     return null
+define cg_parts_that_capture(node) as:
+    if node[0] == "interrogate":
+        return []
+    if node[0] == "if":
+        return node[2:]
+    if node[0] == "loop":
+        return [node[2]]
+    if node[0] == "for":
+        return [node[3]]
+    if node[0] == "match":
+        return (cg_parts_but_patterns of node)[1:]
+    return cg_parts of node
 define cg_makes_closure(node) as:
     if (type of node) != "list":
         return 0
@@ -653,7 +659,7 @@ define cg_store_name(c, name, local_only) as:
         cg_emit_u16 of [c, xidx]
     elif c.is_function == 1:
         local in_loop is (has_key of [c.loop_names, name]) and (c.loop_names[name] > 0)
-        if (has_key of [c.locals, name]) and (has_key of [c.asked, name]) and (not in_loop):
+        if (has_key of [c.locals, name]) and (has_key of [c.asked, name]):
             # By name, as the VM does (user_local_store): only then does what
             # the observer says go into the history.
             local aidx is cg_const of [c, name]
@@ -1428,18 +1434,19 @@ define cg_func(c, node) as:
                 # But the VM does not note that line if the default before
                 # stands on it too, although that one may have been left out
                 # (EigenScript#3322); then it does so only where the next
-                # part begins after a call, a jump or a loop (cg_due_line).
+                # part begins after a call, a jump or a loop (cg_due_line),
+                # and at the end if another line came in between.
                 local starts is ((node[5])[i])[0]
                 fc.line is starts
                 fc.due is 0
                 fc.line_lost is 0
-                if (starts == filed) and (((node[5])[i])[1] == 0):
+                if starts == filed:
                     fc.due is starts
                 else:
                     cg_stmt_line of [fc, ["_line", starts, null]]
                 filed is starts
                 cg_node of [fc, defaults[i]]
-                if fc.due == 0:
+                if (fc.due == 0) or (((node[5])[i])[1] == 1):
                     cg_stmt_line of [fc, ["_line", starts, null]]
                 else:
                     cg_due_line of fc
@@ -1498,6 +1505,8 @@ define cg_stmt_line(c, s) as:
 # ACCEPTS"). `prev of x` (kind 6) is left to lint W019 there and here.
 INTERROGATIVE_WORDS is ["what", "who", "when", "where", "why", "how"]
 define cg_check_discarded_interrogative(s) as:
+    if (s[0] == "_line") and (((s[2])[0]) != "interrogate"):
+        return null
     local line is 0
     local st is s
     if st[0] == "_line":
@@ -1602,7 +1611,8 @@ define cg_scan_past(node) as:
             PAST_ALL[0] is 1
         return null
     for part in cg_parts of node:
-        cg_scan_past of part
+        if (type of part) == "list":
+            cg_scan_past of part
 
 # scan_dispatch_rebind: does anything in the program bind `dispatch`, or run text?
 define cg_binds_dispatch(node) as:

@@ -1,0 +1,35 @@
+# As t1144, for functions of imported modules, and for text outside functions.
+import _text_made_module
+c is _text_made_module.counter of "height is 1"
+print of ((c[0]) of 7)
+print of ((c[1]) of [])
+print of ((c[2]) of [])
+print of _text_made_module.level
+d is _text_made_module.counter of "local level is 5\nheight is 2"
+print of ((d[0]) of 30)
+print of ((d[1]) of [])
+print of ((d[2]) of [])
+print of (_text_made_module.look of [])
+e is _text_made_module.counter of "1"
+print of ((e[0]) of 50)
+try:
+    print of ((e[1]) of [])
+catch x:
+    print of x.message
+import _text_made_top
+print of (_text_made_top.outer of 5)
+print of (_text_made_top.show of [])
+print of _text_made_top.level
+eval of "level is 1"
+define outer(k) as:
+    define put(v) as:
+        level is v
+        return level
+    return put of k
+print of (outer of 5)
+print of level
+define plain(k) as:
+    level is k
+    return level
+print of (plain of 9)
+print of level

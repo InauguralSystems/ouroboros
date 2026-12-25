@@ -432,6 +432,26 @@ runtime functions the VM uses, so the VM stays the byte-exact oracle. Unboxing a
 int-typing switch off for observed programs — observation needs the slot, and an
 observer program is about the observer, not raw arithmetic speed.
 
+**What a question costs.** `converged of x` observes `x` alone. A bare `converged`
+asks about whichever variable was assigned last, so every assignment of the
+function is observed, and so is every function from which such a question can be
+asked, directly or through a call; a function that makes closures counts as one.
+The others aren't observed: when they assign something they only forget the last
+one (`find_last_askers`, #455). An observed store looks its variable up by name,
+which the VM doesn't do (#510). Instructions for one pass of a loop with
+`x is x * 0.9999` and `steps is steps + 1`:
+
+| | compiled | VM (v0.49.0) |
+|---|---|---|
+| in a function, no question | 50 | 869 |
+| in a function, `converged of x` after the loop | 1,197 | 1,111 |
+| in a function, bare `converged` after the loop | 2,596 | 1,376 |
+| top level, no question | 420 | 966 |
+| top level, bare `converged` after the loop | 2,657 | 1,580 |
+
+So ask about a named variable where you can, and keep a hot loop in a function
+that nothing asks about.
+
 `t27_observer` (a diverging trajectory) and `t28_observer_conv` (converging) match
 the VM byte-for-byte. This is **slice 1** — the bare predicates over observed
 numeric assignments.
@@ -641,9 +661,9 @@ variables that a nested function shares, that interpreted code or another file
 can reach, or that the program observes; and everything read from a list or a
 dict. `--dump-inference` prints what each variable became.
 
-`fib(32)` runs **~@@@× over the VM**. `call_budget.txt` declares what a call, a
-scan of a buffer and a `range` loop cost in instructions, and
-`test/call_cost.py` checks it.
+`fib(32)` runs **~37× over the VM**. `call_budget.txt` declares what a call, a
+scan of a buffer, a `range` loop and a call of a function that could run `eval`
+text cost in instructions, and `test/call_cost.py` checks it.
 
 **Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
 receive their buffers as `Value*`. `k` is a C number when every call passes the

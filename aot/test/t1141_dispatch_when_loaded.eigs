@@ -1,0 +1,19 @@
+# Whether `dispatch of [a, b, c]` in a loaded file is the builtin's instruction is
+# decided when that file is compiled: here while the name still means the builtin,
+# and once more after text has bound it. An imported module never sees the program's.
+define change(text) as:
+    return eval of text
+handlers is [(x) => ["handler", x]]
+flag is 0
+if flag == 1:
+    eval of "dispatch is (x) => \"never\""
+print of (change of "1 + 1")
+load_file of "_dispatch_table.eigs"
+print of [table_go of 1, dispatch of [handlers, 0, 2]]
+change of "dispatch is (x) => \"rebound\""
+print of [table_go of 3, dispatch of [handlers, 0, 4]]
+load_file of "_dispatch_late.eigs"
+print of late_go of handlers
+import _dispatch_module
+print of (_dispatch_module.go of ([handlers][0]))
+print of _dispatch_module.top
