@@ -3441,7 +3441,7 @@ by name (`too_many_variables_asked`).
 **Fixtures.** Parity `t1011`–`t1020`, `t1028`, `t1048`–`t1053`, `t1055`,
 `t1057`–`t1060`, `t1062`–`t1064`, `t1067`, `t1068`, `t1071`–`t1078`,
 `t1084`–`t1088`, `t1093`–`t1100`, `t1103`, `t1106`, `t1107`, `t1115`,
-`t1123`–`t1126`, `t1129`, `t1146`, `t1150`, `t1158` and `t1161`;
+`t1123`–`t1126`, `t1129`, `t1146`, `t1150`, `t1158`, `t1161`, `t1177` and `t1201`;
 `leak/l20_for_left_early`,
 `leak/l22_unset_and_looked_up` and `leak/l23_buffer_locals` (#452);
 `gen_several_files` in `aot/fuzzdiff.py`. The programs of twenty refusal fixtures
@@ -3513,10 +3513,15 @@ print of (prev of x)               VM 2   AOT 1
   (`calls_value`, `t1139`). Most of their calls don't run any, so the environment
   is made when something needs it (`aot_text_home`); `aot/call_budget.txt` says
   what such a call may cost.
-- *A file's code counts as a call*, as in the VM: inside a file that another one
-  loads or imports, recursion reaches the limit of 4096 calls earlier. Compiled
-  code didn't count it, and then crashed at the limit in a function that runs text
-  (`aot_file_enter`, `t1156`, `t1157`).
+- *The code of a file that is compiled in counts as a call*, as in the VM: inside
+  a file that another one loads or imports, recursion reaches the limit of 4096
+  calls earlier. Compiled code didn't count it, and then crashed at the limit in a
+  function that runs text (`aot_file_enter`, `t1156`, `t1157`).
+- *What the interpreter runs can import modules*, and these others. They have
+  variables of their own, but can ask what the whole program shares: the history
+  of a name, the variable that was observed last, `math_flags`. The compiler looked
+  at the text itself only, so nothing was kept for such a question
+  (`interpreted_code`, `t1199`, `t1203`).
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
@@ -3535,11 +3540,16 @@ in the VM, `define` and `local` in text belong to one pass; in compiled code the
 belong to the whole call. When such text gives the name of a compiled function
 another value, calls of that name still run the compiled function (all #484). The
 frames of an error raised in text end at the function that called `eval`; the VM
-lists its callers too.
+lists its callers too. A file that is loaded in a function, branch or loop is run by
+the interpreter, which doesn't count the compiled calls around it: recursion in it
+ends that many calls later than in the VM. The frame of a file that imports another
+one has the line of the `import` here, and in the VM that of the last call before it
+(EigenScript#3326, `t1202`).
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
 `t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
-`t1144`, `t1145` and `t1151`–`t1157`. Up to `t1101`, the compiler before this fix
+`t1144`, `t1145`, `t1151`–`t1157`, `t1172`–`t1174`, `t1178`, `t1199`, `t1200`,
+`t1202` and `t1203`. Up to `t1101`, the compiler before this fix
 gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`,
 stops with an error in `t1029`, passes `t1101` and refuses the others.
 
@@ -3563,7 +3573,7 @@ The self-hosted compiler files every error in such an expression under the line 
 the statement (F-OURO-53).
 
 **Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`; `t1122`,
-`t1136`, `t1137`, `t1147`–`t1149` and `t1162` for split expressions. Each place in
+`t1136`, `t1137`, `t1147`–`t1149`, `t1162`, `t1175` and `t1176` for split expressions. Each place in
 the compiler that goes back to a line was switched off once, and a test failed.
 
 ## F-OURO-53 — loops, history and observer questions in the self-hosted compiler — FIXED
@@ -3692,7 +3702,7 @@ them, and most are older than the change that added the first tests here.
 `questions_in_try`, `questions_in_try_locals`, `counts_in_closures`,
 `default_counts`, `default_question_lines`, `default_lambda_lines`,
 `default_two_lines`, `default_operator_two_lines`, `loop_over_parameter_asked`,
-`state_at_parameters`,
+`state_at_parameters`, `default_comprehension_lines`, `default_fstring_line`,
 `dispatch_fixed` and `parser_limits`; the gaps `default_line_gap` and `case_questions_gap`; and the tiers "blocks too long
 for a jump" and "refused by name" in `test/run.sh`.
 
@@ -3759,7 +3769,10 @@ missed results that were too small, which `math_flags` tells about. When #422
 made C numbers of the variables again, loops matched that these checks weren't
 written for, and there one buffer under two names, a sum after an error and an
 integer that overflowed gave wrong numbers. (That was found in a review and
-never reached `main`.)
+never reached `main`.) One wrong answer was on `main` since #322 and nobody had
+noticed: `vec_loop` didn't look at the operator of a compound store, so
+`out[i] += xs[i]` stored `xs[i]` (#511). It came to light when a test for the new
+code was run on the old one.
 
 **Now.** There is one recognizer, `packed_loop`, and it doesn't compare shapes. It
 evaluates a pass of the loop with values that stand for `AOT_VW` passes at once
@@ -3792,14 +3805,16 @@ buffer, the C code finds out before it starts.
   program asks about the variable's past or how often it was assigned, or if
   `eval` text could.
 
-**What it doesn't reach.** Indexes that grow by something else than 1 from pass
-to pass (`w[o * n]`), `if` and builtins in the body, a counter that is a float, an
-index `base + d` when nothing is known about `base`, a loop in a function that
-asks the observer something, and every loop of a program that asks `math_flags`.
+**What it doesn't reach.** `for` loops, as the loop or in its body; a counter that
+is a float, counts down or is increased before the last statement; indexes that
+grow by something else than 1 from pass to pass (`w[o * n]`); `if` and builtins in
+the body; `// % & | ^` with the counter (`x % 2`); an index `base + d` when nothing
+is known about `base`; buffers in dicts and lists; a loop in a function that asks
+the observer something, and every loop of a program that asks `math_flags`.
 
 **Fixtures.** A test or a benchmark says how many packed loops it has in a line
 `# packed loops: N`, and `aot/test/run.sh` counts them in the emitted C.
 `aot/test/cost/packed_product.eigs` counts instructions, since a packed loop that
-always gives up prints the same. `t1163` to `t1171` and `t1179` to `t1193` are
-about what can go wrong: each condition in `packed_loop` was switched off in turn,
-and every one that can change a result is noticed by one of these.
+always gives up prints the same. `t1163` to `t1171`, `t1179` to `t1198` and `t1204`
+are about what can go wrong: each condition in `packed_loop` was switched off in
+turn, and every one that can change a result is noticed by one of these.

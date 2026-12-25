@@ -152,6 +152,14 @@ stub checks; the same command runs those checks alone from the repository root.
   check: predicted MHz is `(dIr/dt)/K_declared` while observed is
   `dcycles/dt`, so their ratio is exactly `K_measured/K_declared`. The MHz
   line is the K line in wall units, not a second witness agreeing with it.
+- **A fast path needs a check that it is still taken.** It prints what the slow
+  path prints, so parity can't tell. Once the runtime told integers from floats,
+  every number went through a box (#422) and most loops over buffers lost their
+  vector code (#508). Nothing went red, while `aot/bench/matmul.eigs` took twice
+  as long as on the VM. Now a test says in a line `# packed loops: N` how many of
+  its loops do several passes at once, and `aot/call_budget.txt` declares what
+  calls and loops cost in instructions. A new fast path needs such a check, and a
+  change to what the compiler knows about types has to be looked at with both.
 - **`aot/build.sh` is NOT safe to run twice concurrently — the build dir is
   shared and the stamp makes it thrash.** `BDIR` is the fixed path
   `aot/build` (only `AOT_SAN=asan` moves it), and the `.libsrc` stamp is the

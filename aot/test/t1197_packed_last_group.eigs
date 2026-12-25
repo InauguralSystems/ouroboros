@@ -1,0 +1,39 @@
+# The last passes of a loop over buffers, for every number of passes: the group
+# that covers them ends exactly where the loop ends. The buffers go on after it.
+# packed loops: 3
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k + 1
+    return b
+define doubled(out, xs, first, n) as:
+    local i is first
+    loop while i < n:
+        out[i] is xs[i] * 2.0
+        i is i + 1
+    return i
+define up_to(out, xs, first, last) as:
+    local i is first
+    loop while i <= last:
+        out[i] is xs[i] - 0.25
+        i is i + 1
+    return i
+define added(out, xs, first, n) as:
+    local i is first
+    loop while i < n:
+        out[i] += xs[i]
+        i is i + 1
+    return i
+xs is fresh of 24
+for first in range of 6:
+    for n in range of 14:
+        a is buffer of 20
+        b is buffer of 20
+        c is buffer of 20
+        for k in range of 20:
+            a[k] is 0.5
+            b[k] is 0.5
+            c[k] is 0.5
+        ends is [doubled of [a, xs, first, first + n], up_to of [b, xs, first, first + n], added of [c, xs, first, first + n]]
+        print of [first, n, ends, [a[k] for k in range of 20]]
+        print of [[b[k] for k in range of 20], [c[k] for k in range of 20]]

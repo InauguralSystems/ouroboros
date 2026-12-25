@@ -751,8 +751,10 @@ static inline double aot_result_named(double x, const char *who) {
 }
 #define num_guard(x) aot_result_named((x), NULL)
 
+/* The VM knows one NaN only, whatever bits the buffer holds (slot_from_f64). */
 static inline double aot_buffer_read_num(const Value *buffer, int64_t index) {
-    return buffer->data.buffer.data[index];
+    double x = buffer->data.buffer.data[index];
+    return __builtin_expect(x == x, 1) ? x : (double)NAN;
 }
 /* A NaN reached a packed (SIMD) computation: raise under strict, return
  * under EIGS_STRICT=0 so the caller recomputes with the soft guard. */
@@ -796,9 +798,9 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
-#define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm256_movemask_pd(_mm256_cmp_pd(x, x, _CMP_UNORD_Q)) != 0; }
-static inline aot_vec aot_viota(long base){ return _mm256_add_pd(_mm256_set1_pd((double)base), _mm256_set_pd(3.0,2.0,1.0,0.0)); }
+static inline aot_vec aot_vread(aot_vec x){ return _mm256_blendv_pd(x, _mm256_set1_pd(NAN), _mm256_cmp_pd(x, x, _CMP_UNORD_Q)); }
+static inline aot_vec aot_viota(void){ return _mm256_set_pd(3.0,2.0,1.0,0.0); }
 #define aot_vquot  _mm256_div_pd
 static inline double aot_vhsum(aot_vec x){
     __m128d lo = _mm256_castpd256_pd128(x), hi = _mm256_extractf128_pd(x, 1);
@@ -824,9 +826,12 @@ static inline aot_vec aot_vguard(aot_vec x) {
     }
     return x;
 }
-#define aot_vguardp(x) aot_vguard(x)
 static inline int aot_vnanany(aot_vec x){ return _mm_movemask_pd(_mm_cmpunord_pd(x, x)) != 0; }
-static inline aot_vec aot_viota(long base){ return _mm_add_pd(_mm_set1_pd((double)base), _mm_set_pd(1.0,0.0)); }
+static inline aot_vec aot_vread(aot_vec x){
+    aot_vec nan = _mm_cmpunord_pd(x, x);
+    return _mm_or_pd(_mm_andnot_pd(nan, x), _mm_and_pd(nan, _mm_set1_pd(NAN)));
+}
+static inline aot_vec aot_viota(void){ return _mm_set_pd(1.0,0.0); }
 #define aot_vquot  _mm_div_pd
 static inline double aot_vhsum(aot_vec x){ return _mm_cvtsd_f64(_mm_add_pd(x, _mm_unpackhi_pd(x, x))); }
 #else
@@ -839,9 +844,9 @@ typedef double aot_vec;
 #define aot_vadd(a,b)   ((a)+(b))
 #define aot_vsub(a,b)   ((a)-(b))
 static inline aot_vec aot_vguard(aot_vec x){ return num_guard(x); }
-static inline aot_vec aot_viota(long base){ return (double)base; }
+static inline aot_vec aot_vread(aot_vec x){ return x == x ? x : (double)NAN; }
+static inline aot_vec aot_viota(void){ return 0.0; }
 static inline double aot_vhsum(aot_vec x){ return x; }
-#define aot_vguardp(x)   aot_vguard(x)
 #define aot_vquot(a, b)  ((a) / (b))
 #define aot_vnanany(x)   ((x) != (x))
 #endif
@@ -866,12 +871,19 @@ static inline int aot_lane_end(double bound, int more, int64_t *end) {
     *end = more ? (int64_t)floor(bound) + 1 : (int64_t)ceil(bound);
     return 0;
 }
-/* So many passes of a loop in the body aren't made on trial. */
-static inline int aot_lane_long(int64_t from, int64_t to) {
-    return to > from && (uint64_t)to - (uint64_t)from > (UINT64_C(1) << 28);
+/* So many passes the loops in the body may make on trial, all of them together
+ * in one group: an error that would have stopped the first is only seen after
+ * the last. */
+#define AOT_LANE_PASSES (INT64_C(1) << 28)
+static inline int aot_lane_long(int64_t *left, int64_t from, int64_t to) {
+    if (to <= from) return 0;
+    uint64_t passes = (uint64_t)to - (uint64_t)from;
+    if (passes > (uint64_t)*left) return 1;
+    *left -= (int64_t)passes;
+    return 0;
 }
 static inline aot_vec aot_lane_steps(int64_t first, int64_t step) {
-    return aot_vadd(aot_vset((double)first), aot_vmul(aot_vset((double)step), aot_viota(0)));
+    return aot_vadd(aot_vset((double)first), aot_vmul(aot_vset((double)step), aot_viota()));
 }
 /* A quotient by infinity would be 0, and nobody would see that the divisor
  * wasn't finite. The sum is NaN then, and the divisor otherwise. */
@@ -879,7 +891,7 @@ static inline double aot_lane_ratio(double a, double b) { return a / (b + (b - b
 static inline aot_vec aot_lane_div(aot_vec a, aot_vec b) { return aot_vquot(a, aot_vadd(b, aot_vsub(b, b))); }
 static inline double aot_lane_last(aot_vec x) {
     double lanes[AOT_VW];
-    aot_vstore(lanes, x);
+    aot_vstore(lanes, aot_vread(x));
     return lanes[AOT_VW - 1];
 }
 static inline EigsSlot aot_lane_box(Value *v) { return v ? slot_from_heap(v) : slot_null(); }     /* borrowed */
@@ -2517,7 +2529,7 @@ static inline double aot_dot_n(const double *ad, const double *bd, long n) {
     long i = 0;
     aot_vec acc = aot_vset(0.0);
     for (; i + AOT_VW <= n; i += AOT_VW)
-        acc = aot_vguardp(aot_vadd(acc, aot_vguardp(aot_vmul(aot_vload(ad + i), aot_vload(bd + i)))));
+        acc = aot_vguard(aot_vadd(acc, aot_vguard(aot_vmul(aot_vload(ad + i), aot_vload(bd + i)))));
     if (__builtin_expect(aot_vnanany(acc), 0)) return aot_dot_soft(ad, bd, n);
     double s = aot_vhsum(acc);
     for (; i < n; i++) s = num_guard(s + num_guard(ad[i] * bd[i]));
@@ -2527,7 +2539,7 @@ static inline double aot_sum_n(const double *d, long n) {
     long i = 0;
     aot_vec acc = aot_vset(0.0);
     for (; i + AOT_VW <= n; i += AOT_VW)
-        acc = aot_vguardp(aot_vadd(acc, aot_vload(d + i)));
+        acc = aot_vguard(aot_vadd(acc, aot_vload(d + i)));
     if (__builtin_expect(aot_vnanany(acc), 0)) return aot_sum_soft(d, n);
     double s = aot_vhsum(acc);
     for (; i < n; i++) s = num_guard(s + d[i]);
@@ -2538,7 +2550,7 @@ static inline double aot_norm_n(const double *d, long n) {
     aot_vec acc = aot_vset(0.0);
     for (; i + AOT_VW <= n; i += AOT_VW) {
         aot_vec v = aot_vload(d + i);
-        acc = aot_vguardp(aot_vadd(acc, aot_vguardp(aot_vmul(v, v))));
+        acc = aot_vguard(aot_vadd(acc, aot_vguard(aot_vmul(v, v))));
     }
     if (__builtin_expect(aot_vnanany(acc), 0)) return aot_norm_soft(d, n);
     double s = aot_vhsum(acc);

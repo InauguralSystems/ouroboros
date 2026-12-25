@@ -365,8 +365,8 @@ else
 fi
 # A floor like the one of the _strict class: with fewer, a program was lost or has
 # lost its line.
-if [ "$packed_n" -lt 80 ]; then
-  echo "FAIL: $packed_n program(s) say how many packed loops they have, floor 80"; fail=1
+if [ "$packed_n" -lt 86 ]; then
+  echo "FAIL: $packed_n program(s) say how many packed loops they have, floor 86"; fail=1
 else
   echo "--- packed loops: $packed_n program(s) examined ---"
 fi

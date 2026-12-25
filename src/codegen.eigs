@@ -921,8 +921,9 @@ define cg_node(c, node) as:
         cg_node of [c, node[2]]
         cg_node of [c, node[3]]
         # In a default whose own line isn't noted (cg_func), the VM notes the
-        # operator's if anything up to here stands on another one.
-        if c.due != 0:
+        # operator's if anything up to here stands on another one. The `+`
+        # between the pieces of an f-string has no line (0) and notes none.
+        if (c.due != 0) and (node[4] != 0):
             local ends is node[5]
             if (len of node) > 6:
                 ends is node[6]

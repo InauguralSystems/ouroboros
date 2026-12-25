@@ -1,0 +1,12 @@
+# A function that asks nothing assigns a variable that a nested function reads, so
+# the history has its values. Only a module that `eval` text imports asks what the
+# observer knew about it at a line.
+print of (eval of "import _t1203_places\nlen of (keys of _t1203_places)")
+define halves(k) as:
+    local w is k * 3
+    w is w * 0.5
+    define more(q) as:
+        return w + q
+    return more of 1
+print of [halves of 5, halves of 3, halves of 8]
+print of (eval of "_t1203_places.known of 0")

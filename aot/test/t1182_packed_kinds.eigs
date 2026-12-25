@@ -1,6 +1,6 @@
 # Operands that are integers in one call and floats in another, and variables
 # whose kind, or whose step from pass to pass, changes within a pass.
-# packed loops: 6
+# packed loops: 8
 define list_of(b) as:
     return [x for x in b]
 define fresh(n) as:

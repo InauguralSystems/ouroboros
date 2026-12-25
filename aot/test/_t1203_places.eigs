@@ -1,0 +1,4 @@
+# Asks what the observer knew about another file's variable at a line.
+w is 0
+define known(q) as:
+    return [where is w at 6, how is w at 6, what is w at 6, where is w at 7, why is w at 7]

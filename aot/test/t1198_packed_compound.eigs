@@ -1,0 +1,89 @@
+# Compound stores in loops over buffers use what the buffer holds (#511).
+# packed loops: 8
+define plus(out, xs, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] += xs[i]
+        i is i + 1
+    return i
+define minus(out, xs, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] -= xs[i]
+        i is i + 1
+    return i
+define times(out, xs, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] *= xs[i]
+        i is i + 1
+    return i
+define over(out, xs, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] /= xs[i]
+        i is i + 1
+    return i
+define products(out, xs, ys, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] += xs[i] * ys[i]
+        i is i + 1
+    return i
+define scaled(out, xs, n, by) as:
+    local i is 0
+    loop while i < n:
+        out[i] += by * xs[i]
+        i is i + 1
+    return i
+define both(out, more, xs, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] -= xs[i] * 0.5
+        more[i] *= 3
+        i is i + 1
+    return i
+define filtered(out, xs, ws, n, m) as:
+    local o is 0
+    loop while o < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[o + d] * ws[d]
+            d is d + 1
+        out[o] += s
+        o is o + 1
+    return o
+# As a `for` loop, which isn't packed.
+define walked(out, xs, n) as:
+    for i in range of n:
+        out[i] += xs[i]
+    return n
+define fresh(start) as:
+    local b is buffer of 12
+    for k in range of 12:
+        b[k] is start - k * 0.5
+    return b
+xs is buffer of 16
+for k in range of 16:
+    xs[k] is k + 1
+for n in range of 10:
+    a is fresh of 100
+    print of ["+", plus of [a, xs, n], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["-", minus of [a, xs, n], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["*", times of [a, xs, n], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["/", over of [a, xs, n], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["products", products of [a, xs, xs, n], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["scaled", scaled of [a, xs, n, 0.25], [a[k] for k in range of 12]]
+    a is fresh of 100
+    b is fresh of 7
+    print of ["both", both of [a, b, xs, n], [a[k] for k in range of 12], [b[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["filtered", filtered of [a, xs, xs, n, 3], [a[k] for k in range of 12]]
+    a is fresh of 100
+    print of ["walked", walked of [a, xs, n], [a[k] for k in range of 12]]

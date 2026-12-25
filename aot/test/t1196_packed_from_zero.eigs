@@ -1,0 +1,101 @@
+# Sums that start with the integer 0: until the first number is added they are
+# integers, after it floats. What the pass does with them then is packed as well.
+# packed loops: 7
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.25 - 2
+    return b
+define doubled(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i] is s * 2
+        i is i + 1
+    return [i, s]
+define one_more(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i] is s + 1
+        i is i + 1
+    return [i, s]
+define taken_from(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i] is 9 - s
+        i is i + 1
+    return [i, s]
+define negative(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i] is -s
+        i is i + 1
+    return [i, s]
+define with_whole(out, xs, n, m, w) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        s is s + xs[i]
+        s is s * w
+        out[i + m] is s
+        i is i + 1
+    return [i, s]
+define scaled_twice(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s * 3 + xs[i + d]
+            d is d + 1
+        out[i] is s
+        i is i + 1
+    return [i, s]
+define counter_in(out, xs, n, m) as:
+    local i is 0
+    loop while i < n:
+        local s is 0
+        local d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i] is s + i
+        i is i + 1
+    return [i, s]
+xs is fresh of 24
+for n in [0, 1, 4, 6, 9]:
+    for m in [0, 1, 3]:
+        a is buffer of 16
+        print of [n, m, doubled of [a, xs, n, m], [a[k] for k in range of 10]]
+        a is buffer of 16
+        print of [n, m, one_more of [a, xs, n, m], [a[k] for k in range of 10]]
+        a is buffer of 16
+        print of [n, m, taken_from of [a, xs, n, m], [a[k] for k in range of 10]]
+        a is buffer of 16
+        print of [n, m, negative of [a, xs, n, m], [a[k] for k in range of 10]]
+        a is buffer of 16
+        print of [n, m, with_whole of [a, xs, n, m, 5], [a[k] for k in range of 14]]
+        a is buffer of 16
+        print of [n, m, scaled_twice of [a, xs, n, m], [a[k] for k in range of 10]]
+        a is buffer of 16
+        print of [n, m, counter_in of [a, xs, n, m], [a[k] for k in range of 10]]
+print of (with_whole of [buffer of 8, xs, 5, 0, 9007199254740993])

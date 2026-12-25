@@ -1,0 +1,1 @@
+- Copying a NaN from one buffer to another gives it the bits of the language's one NaN in compiled programs, as in the interpreter. `buf_get_bits` showed the difference.

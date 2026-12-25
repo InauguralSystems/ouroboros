@@ -1,0 +1,16 @@
+# The frames of an error in a module that is being imported: a file that imports
+# another one is at its `import`. The VM names the line of the last call
+# before it instead, or 0 if there was none (EigenScript#3326). So this accepts
+# either, and what a compiled program names is written down here.
+x is 1
+y is 2
+z is 3
+
+import _t1202_middle
+define shown(frame, line) as:
+    if (frame[1] == line) or (frame[1] == 0):
+        return [frame[0], "ok"]
+    return frame
+frames is _t1202_middle.frames
+print of (len of frames)
+print of [frames[0], shown of [frames[1], 3], shown of [frames[2], 9]]

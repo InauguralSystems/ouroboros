@@ -1,0 +1,9 @@
+# Asks what the whole program shares: the history of a name, the variable that
+# was observed last, the flags of the arithmetic.
+z is 0
+define last(q) as:
+    return [converged, stable]
+define past(q) as:
+    return [prev of z, when is z]
+define flags(q) as:
+    return math_flags of []

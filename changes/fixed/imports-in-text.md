@@ -1,0 +1,1 @@
+- A module that is imported by `eval` text, or by a file which the program loads while it runs, can ask about the past of a name, the variable that was observed last and `math_flags` in compiled programs. They answered as if the program had done nothing.

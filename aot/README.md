@@ -263,6 +263,8 @@ them can run side by side, each in one lane of a C vector: four with AVX2, two
 with SSE2 (`-march` decides). Each lane does the operations of its pass in the
 order of the source. So the numbers are the VM's, bit by bit; adding up *one* sum
 in several lanes would give others, which only `dot` and its relatives may do.
+A NaN that is copied from one buffer to another becomes the one that the language
+has, as in the VM.
 
 `packed_loop` in `compile.eigs` puts that code in front of the ordinary loop's
 body. It does passes as long as nothing can go wrong in them: each value has the
@@ -276,13 +278,14 @@ if no pass reads what the loop has stored.
 
 What the loop has to look like (F-OURO-55):
 
-- `loop while x < bound` or `<=`, and `x is x + 1` as the last statement; nothing
-  in the body changes the bound;
+- `loop while x < bound` or `<=` (not `for`), and `x is x + 1` as the last
+  statement, the only one that assigns `x`; nothing in the body changes the bound;
 - in the body only `name is …`, `buffer[…] is …`, `buffer[…] += …` with an index
   that grows by one from pass to pass, and loops `loop while d < bound` that count
   `d` up by a whole number, the same in all lanes;
-- numbers, variables, elements of buffers, `len of buffer`, `+ - * /`, a leading
-  minus, and `// % & | ^` of integers. No `if`, and no calls;
+- numbers, variables, elements of buffers (not of a buffer in a dict or a list),
+  `len of buffer`, `+ - * /`, a leading minus, and `// % & | ^` of integers that are
+  the same in all passes of a group, so not `x % 2`. No `if`, and no calls;
 - the observer isn't asked in the function (at the top level: in the program),
   the program doesn't use `math_flags` and doesn't run text that isn't known.
 
@@ -539,7 +542,7 @@ and run on threads since each call keeps its observed variables to itself
 4. **observer + temporal DONE** — predicates, `report`, observer-loop stall-check,
    `prev`/`what`/`who`/`when`/`where`/`why`/`how` (`t27`–`t36`). See the Observer
    section above.
-5. **type specialization** — numeric-scalar spike **DONE** (see Speed below, ~64×).
+5. **numbers as C variables DONE** — see *Functions over numbers* and *Speed* below.
 6. **flat-buffer tensors DONE** — shaped `VAL_BUFFER` (EigenScript #275) + an AOT
    zero-copy view; the matmul/reductions path. See "Flat-buffer tensor arc" above.
 7. **value layer + real observer code DONE** — lists/strings/dicts as values
@@ -618,10 +621,10 @@ once, before its first pass (`test/t647_rowmap_offsets`).
 **Buffer-returning functions + local buffers.** A function may create a local
 buffer (`g` is now a file-global `Env*`) and return it — the return type is
 inferred `Value*` when the body returns a buffer. So `define make_range(m) as:
-out is zeros of m; loop … out[i] is i*i …; return out` compiles to
-`static Value* make_range(double)` whose fill **vectorizes**, and the caller
-recognizes `sq is make_range of n` as a buffer. `test/t16_bufret`. (Note: call
-with `f of x`, not `f(x)` — EigenScript has no paren-call syntax.)
+out is buffer of m; loop … out[i] is i*i …; return out` compiles to
+`static Value* (eig_make_range)(int64_t eig_m)`, and the caller recognizes
+`sq is make_range of n` as a buffer. `test/t16_bufret`. (Note: call with `f of x`,
+not `f(x)` — EigenScript has no paren-call syntax.)
 
 **Module-global reads.** Module-level numeric scalars and buffers are emitted as
 **file-scope** `static` vars (not `main` locals), so functions can read them — a
@@ -644,74 +647,18 @@ in lanes and the ordinary loop does the passes at the ends (`test/t13_stencil`,
 `test/t14_binop_bound`). `xs[i] is xs[i - 1] + 1` isn't packed: a pass would need
 what the one before it has stored (`test/t140_vec_carried_dep`).
 
-## Speed: the specialization spike landed (~64×)
+## Speed: a number as a C variable
 
-Numeric-scalar specialization is implemented (greatest-fixpoint inference:
-assume numeric, demote on evidence). A variable proven to always hold a number
-becomes a native C `double` — no `Value`, no env, no refcount; numbers are boxed
-only at boundaries (calls, non-numeric contexts).
+User seconds for 30 million passes of a loop with `s is s + i` and `i is i + 1`, on a
+2.1 GHz Xeon with the VM v0.49.0:
 
-Measured on a 3M-iteration counting loop (`s += i`), this dev box, JIT-on VM:
+| | seconds |
+|---|---|
+| VM, interpreter | 2.0 |
+| VM, JIT | 1.3 |
+| compiled, at the program's top level | 0.6 |
+| compiled, in a function | 0.011 |
 
-| | wall (3M) | iterations/sec |
-|---|---|---|
-| VM (JIT) | ~1.00s | ~3.1M |
-| AOT boxed (slice 1) | ~1.30s | ~2.3M |
-| **AOT specialized** | **~0.022s** | **~213M** |
-
-**~64× per-iteration** over the JIT'd VM (~45× on total wall incl. startup) —
-right on the ~68× native gap. Output is byte-identical to the VM (the oracle
-held). The win is **real native iteration**, verified two ways:
-
-- It **scales linearly** with N (3M→30M: loop time 0.015s→0.141s, 9.4× for 10×
-  iterations) — a closed-formed loop would stay flat.
-- The **disassembly is a real loop**: `addsd` (native double add) + `ucomisd/jp`
-  (`num_guard`'s inlined NaN check) per op.
-
-The specialized loop:
-
-```c
-double i = 0, s = 0;
-while (i < 3000000) { s = num_guard(s + i); i = num_guard(i + 1); }
-print(make_num(s));   /* box only at the boundary */
-```
-
-The boxed path (slice 1) stays as the fallback for anything not provably
-numeric, and the differential harness lets specialization stay aggressive
-without risking correctness.
-
-## `num_guard` elision (bounded-induction analysis)
-
-EigenScript has no NaN/Inf, so every arithmetic result routes through
-`num_guard`. A sound interval analysis proves which variables stay in a safe
-integer range and emits their `+`/`-` updates **raw** (no guard): a loop counter
-bounded by a literal condition (`i < B`, `B ≤ 1e7`), and accumulators whose
-per-iteration delta is just the counter or a small constant (never compounding
-like `s+s`, never a fractional step that inflates the trip count). The bench
-loop becomes pure native C:
-
-```c
-while (i < 3000000) { s = (s + i); i = (i + 1); }
-```
-
-Soundness is verified by the harness (`test/t5_compounding`, `t6_fracstep`):
-anything the analysis can't prove falls back to `num_guard` and matches the VM.
-
-**The scalar gain is marginal (~3% on the sum bench)** — gcc had already turned
-the NaN check into a well-predicted branch that hides behind the loop's carried
-dependency. The elision's real value is as **groundwork for vectorization**.
-Measured (hand-written C with the real `num_guard`), guard → guard-free on an
-element-wise loop `out[i] = f(in[i])` (no carried dependency):
-
-| loop shape | speedup | why |
-|---|---|---|
-| scalar sequential (`s+=i`) | ~1.03× | branch hides behind dependency chain |
-| element-wise, memory-bound | ~2× | branch removal; SIMD capped by RAM bandwidth |
-| element-wise, compute-bound | **~4.2×** | full packed-SIMD (`mulpd`/`vfmadd231pd`) |
-
-`num_guard`'s branches **block auto-vectorization**; the guard-free loop
-vectorizes. That ~2–4× lands on element-wise numeric array loops — exactly the
-portfolio's hot code (transformer matmuls, physics solvers, neural nets). Both
-things that capture it landed: **typed numeric arrays/buffers** (slice 3, so
-there are vectorizable loops to emit) and compiling the *generated* C at
-**`-O3 -march=native`** (`build.sh`; the old `-O2` didn't auto-vectorize).
+In a function both variables are an `int64_t`, and a pass is a comparison and two
+additions that check for an overflow. At the top level only the counter is one. `s`
+is in the program's environment there, in a box that each pass makes anew.

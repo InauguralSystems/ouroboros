@@ -1,0 +1,1 @@
+- Adding one buffer to another in a loop, `out[i] += xs[i]`, adds in compiled programs. In a function whose loop did nothing else they stored `xs[i]`, and the same with `-=`, `*=` and `/=` (#511).

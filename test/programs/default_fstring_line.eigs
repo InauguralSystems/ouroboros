@@ -1,0 +1,37 @@
+# An f-string on the right of an operator, in a parameter default whose line the
+# default before it has already noted: an error names the default's line. The `+`
+# between the pieces of an f-string has no line, and must not note one.
+define one(q) as:
+    return q
+define tried(f) as:
+    try:
+        return f of []
+    catch e:
+        return [e.kind, e.line]
+
+define compares(a, b is 2, c is (1 < f"{one of a}-{b}")) as:
+    return c
+print of (tried of (() => compares of 1))
+print of (tried of (() => compares of [1, 5]))
+
+define negated(a, b is 2, c is ("x" < (not f"{a}-{b}"))) as:
+    return c
+print of (tried of (() => negated of 1))
+print of (tried of (() => negated of [1, 5]))
+
+define added(a, b is 2, c is ((one of a) - f"{a}{b}"), d is 4) as:
+    return c + d
+print of (tried of (() => added of 1))
+print of (tried of (() => added of [1, 5]))
+
+define multiplied(
+    a, b is 2, c is (a * f"<{b}|{a}>")) as:
+    return c
+print of (tried of (() => multiplied of 1))
+print of (tried of (() => multiplied of [1, 5]))
+
+# Without an error, the value is filed under the default's line.
+define kept(a, b is 2, c is ("n" + f"{a}/{b}"), d is f"{a}{b}") as:
+    return [what is c at 34, what is d at 34, c, d]
+print of (kept of 1)
+print of (kept of [7, 8])

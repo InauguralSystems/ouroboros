@@ -1,0 +1,67 @@
+# Loops in the body of a loop over buffers that would run for years, but for an
+# error in one of their first passes. That error is raised in strict mode only;
+# without it they get small bounds. A packed loop sees an error only at the end of
+# a group, so all loops of a group together may make only so many passes.
+# packed loops: 2
+big is 5
+try:
+    big is 1e300 * 1e300
+    big is 5
+catch e:
+    big is 134217728
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define nested(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i]
+        d is 0
+        loop while d < m:
+            c is 0
+            loop while c < m:
+                t is t * 4.0  # strict-site: aot_mul
+                c is c + 1
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+define in_turn(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        t is xs[i] + 2.5
+        d is 0
+        loop while d < m:
+            c is 0
+            loop while c < 3:
+                t is t * 1.5  # strict-site: aot_mul
+                c is c + 1
+            c is 0
+            loop while c < m:
+                t is t * 2.0  # strict-site: aot_mul
+                c is c + 1
+            d is d + 1
+        out[i] is t
+        i is i + 1
+    return [i, t]
+xs is fresh of 9
+for f in [nested, in_turn]:
+    out is fresh of 9
+    try:
+        print of (f of [out, xs, 5, 9])
+    catch e:
+        print of [e.line, e.message]
+    print of [out[k] for k in range of 9]
+out is fresh of 9
+try:
+    print of (nested of [out, xs, big, 9])
+catch e:
+    print of [e.line, e.message]
+print of [out[k] for k in range of 9]
+try:
+    print of (in_turn of [out, xs, big, 9])
+catch e:
+    print of [e.line, e.message]
+print of [out[k] for k in range of 9]

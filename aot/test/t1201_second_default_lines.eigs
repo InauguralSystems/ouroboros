@@ -1,0 +1,29 @@
+# The second default of a line, when the caller gives neither. Its first part on
+# another line says which line its errors and its value belong to.
+define element_below(a, b is 1, c is [
+        x.k for x in a]) as:
+    return c
+define filter_below(a, b is 1, c is [x for x in a
+        if x.k]) as:
+    return c
+define element_beside(a, b is 1, c is [x.k
+        for x in a]) as:
+    return c
+define line_of(f, x) as:
+    try:
+        f of x
+    catch e:
+        return [e.line, e.message]
+print of (line_of of [element_below, ([1, 2])])
+print of (line_of of [filter_below, ([1, 2])])
+print of (line_of of [element_beside, ([1, 2])])
+# `a[0]` is one instruction that notes no line, so this value belongs to the line
+# of the `+`.
+define last_part(a, b is 1, c is 1 + a[
+        0]) as:
+    return [what is c at 22, what is c at 23]
+print of (last_part of ([1]))
+define last_name(a, b is 1, d is 1 +
+        a) as:
+    return [what is d at 26, what is d at 27]
+print of (last_name of 5)
