@@ -1,0 +1,128 @@
+# An error of a list pattern names the line of the statement, also when the last part
+# of the value stands on another line (#481).
+define f(x) as:
+    return x + 1
+define say(k, f, x) as:
+    try:
+        print of [k, f of x]
+    catch e:
+        print of [k, e.line, e.message]
+xs is [1, 2, 3]
+d is {"a": 5}
+define g0(x) as:
+    [a, b] is [y for y in xs
+        if y > 0]
+    return a
+say of [0, g0, 3]
+define g1(x) as:
+    [a, b] is (0 -
+        x)
+    return a
+say of [1, g1, 3]
+define g2(x) as:
+    [a, b] is (f of
+        x)
+    return a
+say of [2, g2, 3]
+define g3(x) as:
+    [a, b] is (xs
+        [0])
+    return a
+say of [3, g3, 3]
+define g4(x) as:
+    [a, b] is {"a":
+        1}
+    return a
+say of [4, g4, 3]
+define g5(x) as:
+    [a, b] is (x and
+        xs)
+    return a
+say of [5, g5, 3]
+define g6(x) as:
+    [a, b] is (x or
+        xs)
+    return a
+say of [6, g6, 3]
+define g7(x) as:
+    [a, b] is (not
+        x)
+    return a
+say of [7, g7, 3]
+define g8(x) as:
+    [a, b] is xs[
+        1]
+    return a
+say of [8, g8, 3]
+define g9(x) as:
+    [a, b] is [1,
+        2,
+        f of 3]
+    return a
+say of [9, g9, 3]
+define g10(x) as:
+    [a, b] is (-
+        x)
+    return a
+say of [10, g10, 3]
+define g11(x) as:
+    [a, b] is [
+        1, 2, 3]
+    return a
+say of [11, g11, 3]
+define g12(x) as:
+    [a, b] is [f of x,
+        -x, 3]
+    return a
+say of [12, g12, 3]
+define g13(x) as:
+    [a, b] is (xs
+        |> len)
+    return a
+say of [13, g13, 3]
+define g14(x) as:
+    [a, b] is [1, 2, (x
+        and 5)]
+    return a
+say of [14, g14, 3]
+define g15(x) as:
+    [a, b] is (d
+        .a)
+    return a
+say of [15, g15, 3]
+define g16(x) as:
+    [a, b] is [1, 2,
+        not x]
+    return a
+say of [16, g16, 3]
+define g17(x) as:
+    [a, b] is (x == 3 and
+        xs)
+    return a
+say of [17, g17, 3]
+define g18(x) as:
+    [a, b] is [y
+        for y in xs]
+    return a
+say of [18, g18, 3]
+define g19(x) as:
+    [a, b] is [-y
+        for y in xs]
+    return a
+say of [19, g19, 3]
+define g20(x) as:
+    [a, b] is (x > 0 and
+        -x)
+    return a
+say of [20, g20, 3]
+define g21(x) as:
+    [a, b] is [1, 2, xs[0]
+        and -x]
+    return a
+say of [21, g21, 3]
+define g22(x) as:
+    [a, b] is (0
+        or
+        -x)
+    return a
+say of [22, g22, 3]

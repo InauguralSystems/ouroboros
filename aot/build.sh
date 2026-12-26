@@ -192,7 +192,15 @@ fi
 # GEN, so the define reaches the one TU that reads it.
 GEN="$(mktemp /tmp/aot_gen.XXXXXX.c)"
 trap 'rm -f "$GEN"' EXIT
-PROG_DIR="$(cd "$(dirname "$PROG")" && pwd -P)"
+# The program's dir is that of the real file, also where $PROG is a link to it
+# (the VM's eigs_file_directory). `readlink -f` isn't everywhere.
+PROG_FILE="$PROG"
+for _ in {1..40}; do
+    [ -L "$PROG_FILE" ] || break
+    LINK="$(readlink "$PROG_FILE")"
+    case "$LINK" in /*) PROG_FILE="$LINK";; *) PROG_FILE="$(dirname "$PROG_FILE")/$LINK";; esac
+done
+PROG_DIR="$(cd "$(dirname "$PROG_FILE")" && pwd -P)"
 SRC_ABS="$(cd "$SRC" && pwd -P)"
 # Encode every pathname byte as a fixed-width octal escape. The result is one
 # C string token regardless of quotes, backslashes, newlines, commas or other
@@ -218,7 +226,7 @@ PDEFS=(
 # the SHADOWING cwd of the #147 layout and prove the output does not move.
 if [ -n "${AOT_TRANSPILE_CWD:-}" ]; then
   case "$EIG" in */*) EIG_ABS="$(cd "$(dirname "$EIG")" && pwd -P)/$(basename "$EIG")";; *) EIG_ABS="$EIG";; esac
-  PROG_ABS="$PROG_DIR/$(basename "$PROG")"
+  PROG_ABS="$(cd "$(dirname "$PROG")" && pwd -P)/$(basename "$PROG")"
   EIGS_DIR_ABS="$(cd "$EIGS_DIR" && pwd -P)"
   COMPILE_ABS="$(pwd -P)/compile.eigs"
   ( cd "$AOT_TRANSPILE_CWD" && "$EIG_ABS" "$COMPILE_ABS" "$PROG_ABS" "$EIGS_DIR_ABS" ) > "$GEN"

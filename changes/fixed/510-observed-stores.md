@@ -1,0 +1,1 @@
+- Compiled loops that wait for `converged` or ask another observer question are faster (#510). Every store looked up the variable by its name and put the number in a box. Two such loops now take less than a third of the instructions that they took, and fewer than in the interpreter.

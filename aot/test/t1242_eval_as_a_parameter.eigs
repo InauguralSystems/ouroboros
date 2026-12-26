@@ -1,0 +1,33 @@
+# `eval` as the name of a parameter, a loop variable, a nested function or a local
+# variable: the texts aren't code, though they look like it.
+define helper(x) as:
+    return x
+says is (t) => "said " + t
+define given(eval, x) as:
+    local y is x * 2
+    return [eval of "helper of (x + y)", y]
+print of (given of [says, 3])
+define computed(eval, x) as:
+    return eval of ("x" + " + 1")
+print of (computed of [says, 3])
+define nested(x) as:
+    define eval(t) as:
+        return "nested " + t
+    return eval of "x + 1"
+print of (nested of 3)
+define kept(x) as:
+    local eval is (t) => "local " + t
+    return eval of "helper of x"
+print of (kept of 3)
+define looped(x) as:
+    local out is []
+    for eval in [says, len]:
+        append of [out, eval of "x"]
+    return out
+print of (looped of 3)
+of_lambda is (eval, x) => eval of "x + 1"
+print of (of_lambda of [says, 5])
+print of [eval of "helper of 1" for eval in [says]]
+for eval in [says]:
+    print of (eval of "helper of 2")
+print of (helper of 1)

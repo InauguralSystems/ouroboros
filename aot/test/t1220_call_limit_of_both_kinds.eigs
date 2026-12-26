@@ -1,0 +1,39 @@
+# The VM stops at 4096 calls that are running. Compiled calls and those of
+# interpreted code are counted together (#504): interpreted code didn't count
+# the compiled calls below it, so such a program could get deeper than on the VM.
+eval of "define again(f, x) as:\n    return f of x\ndefine self1(x) as:\n    return self1 of (x + 1)\ndefine text_down(x) as:\n    if x == 0:\n        return 1000\n    return text_down of (x - 1)"
+define down(k) as:
+    return again of [down, k + 1]
+define mine(k) as:
+    return mine of (k + 1)
+define in_text(k) as:
+    return self1 of k
+define below(p) as:
+    if p[0] == 0:
+        return text_down of p[1]
+    return below of ([p[0] - 1, p[1]])
+define in_lambda(k) as:
+    return again of [(y) => again of [in_lambda, y], k + 1]
+define count(e) as:
+    local names is {}
+    for f in e.frames:
+        if names[f.function] == null:
+            names[f.function] is 0
+        names[f.function] is names[f.function] + 1
+    return names
+define depth_of(p) as:
+    try:
+        return p[0] of p[1]
+    catch e:
+        return [e.kind, e.message, len of e.frames, count of e]
+for run in [down, mine, in_text, in_lambda, self1]:
+    print of (depth_of of ([run, 1]))
+print of (depth_of of ([below, [2000, 2000]]))
+print of (depth_of of ([below, [2000, 3000]]))
+print of (again of [depth_of, [below, [2000, 3000]]])
+# The first function of a thread has nobody below it, so one more call fits.
+define in_thread(p) as:
+    return thread_join of (spawn of [depth_of, p])
+print of (in_thread of ([down, 1]))
+print of (in_thread of ([below, [2000, 3000]]))
+print of (depth_of of ([down, 1]))

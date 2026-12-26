@@ -1,0 +1,21 @@
+# 100 errors that are thrown and caught by a function with 1500 calls under it.
+# Only a chain of errors lists the calls; these have no cause, so nothing has to
+# go through all of them.
+define work(depth, n) as:
+    if depth > 0:
+        return (work of [depth - 1, n]) + 0
+    if n > 0:
+        file_exists of "/call-cost/begin"
+    local total is 0
+    local i is 0
+    loop while i < n:
+        try:
+            throw of i
+        catch e:
+            total is total + e
+        i is i + 1
+    if n > 0:
+        file_exists of "/call-cost/end"
+    return total
+work of [1500, 0]
+print of (work of [1500, 100])

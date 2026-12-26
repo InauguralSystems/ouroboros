@@ -1,0 +1,9 @@
+# Interpreted code catches a text that compiled code threw, and throws it again.
+# Nothing catches that: it is reported once, with the calls of the second throw.
+eval of "define again(f, x) as:\n    try:\n        return f of x\n    catch e:\n        throw of e"
+define first(k) as:
+    throw of ("first " + (str of k))
+define around(k) as:
+    return again of [first, k]
+print of "before"
+around of 3

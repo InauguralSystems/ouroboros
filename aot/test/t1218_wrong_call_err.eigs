@@ -1,0 +1,16 @@
+# The runtime itself starts this error, when it calls an interpreted function with
+# the wrong number of arguments. The report names the file and line of the call;
+# if nobody caught the error, it used to say `<native>`.
+eval of "define pair(f, g) as:\n    return 1\ndefine call1(f, x) as:\n    return f of x"
+define few(x) as:
+    return pair of x
+define many(x) as:
+    return pair of [x, x, x]
+define ordered(x) as:
+    return sort_by of [[x, 2], pair]
+for run in [few, many, ordered, (x) => pair of x, (x) => call1 of [pair, x]]:
+    try:
+        run of 5
+    catch e:
+        print of [e.kind, e.message, e.line, [[f.function, f.line] for f in e.frames]]
+many of 5

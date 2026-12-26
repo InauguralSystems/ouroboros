@@ -1,0 +1,16 @@
+# Text can give `load_file` a value. From then on `load_file of "..."` is a call
+# of that value; until then, and in other files, it loads the file.
+load_file of "data/t1244/part.eigs"
+eval of "load_file of \"data/t1244/part.eigs\""
+if 1 == 2:
+    eval of "load_file is 5"
+load_file of "data/t1244/part.eigs"
+load_file of "data/t1244/imports.eigs"
+load_file of "data/t1244/part.eigs"
+eval of "load_file is (p) => print of (\"of text: \" + p)"
+load_file of "data/t1244/part.eigs"
+define later(x) as:
+    return load_file of "data/t1244/part.eigs"
+later of 1
+if 1 == 1:
+    load_file of "data/t1244/part.eigs"

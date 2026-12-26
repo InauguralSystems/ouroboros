@@ -1,0 +1,10 @@
+# `exit` in interpreted code that compiled code calls: the program ends with that
+# number. It used to end with 1, and to print a line `at <module>`.
+eval of "define leave(x) as:\n    exit of x"
+define down(k) as:
+    if k == 0:
+        return leave of 7
+    return down of (k - 1)
+print of "start"
+down of 2
+print of "not reached"

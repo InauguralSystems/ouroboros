@@ -1,0 +1,3 @@
+_secret is 4
+define go(load_file) as:
+    return [load_file of "part.eigs", _secret]

@@ -1,7 +1,7 @@
 # Variables and functions of the program with the names of builtins for which the
-# compiler looks through the whole program: `task_spawn` (it refuses that one),
-# `math_flags`, `state_at`, `eval`. They are the program's own, so nothing is
-# refused, and the loops are packed. The compiler went by the names alone.
+# compiler looks through the whole program. They are the program's own, so nothing
+# is refused (`task_spawn`), and the loops are packed (`math_flags`). The compiler
+# went by the names alone. For `state_at` and `eval` that only cost time.
 # packed loops: 2
 import _t1214_own
 define adds(n) as:

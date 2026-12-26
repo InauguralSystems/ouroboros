@@ -1,0 +1,10 @@
+# Called through ../tool.eigs, which is a link. What this file loads and imports
+# is beside the real file.
+import t1233_cfg
+define loads(x) as:
+    return load_file of "t1233_part.eigs"
+define by_text(x) as:
+    return eval of "import t1233_cfg\nt1233_cfg.name"
+define fails(x) as:
+    return ([1, 2])[x]
+name is t1233_cfg.name

@@ -1,0 +1,1 @@
+- A compiled program looks beside the real file when the program, or a file that it loads, is a symbolic link or stands in a linked folder, as the interpreter does. It looked beside the link, so it found another file or none.

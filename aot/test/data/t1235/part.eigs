@@ -1,0 +1,11 @@
+print of "part starts"
+define again(x) as:
+    try:
+        load_file of "part.eigs"
+        return "loaded again"
+    catch e:
+        return told of e.message
+print of (again of 1)
+if fails == 1:
+    print of ([1])[3]
+print of "part ends"

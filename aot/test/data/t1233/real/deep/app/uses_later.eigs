@@ -1,0 +1,9 @@
+define sooner(x) as:
+    return load_file of "shared/part.eigs"
+sooner of 1
+eval of "load_file of \"shared/part.eigs\""
+load_file of "shared/part.eigs"
+define of_package(x) as:
+    return load_file of "pk1233.eigs"
+of_package of 1
+load_file of "pk1233.eigs"

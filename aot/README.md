@@ -32,13 +32,18 @@ bash test/run.sh                        # differential harness: native == VM
 
 Override the runtime checkout with `EIGS_DIR=` (default `../../EigenScript`).
 
-**Path resolution** (F-OURO-34): the binary resolves `load_file` paths exactly
-as the VM would for `eigenscript <original .eigs>` from the same cwd — cwd
-first, then the program's source dir, then the runtime's stdlib roots. The
-program dir and runtime dir are **baked in at build time**, so moving or
-deleting the source tree breaks the binary's `load_file`; rebuild after moving
-sources. Code loaded this way runs on the embedded VM, not natively — see
-BASELINE.md in EigenMiniSat for what that means for speed.
+**Path resolution** (F-OURO-34, F-OURO-37): a file named at the top level of the
+program, or of a file that it loads, is compiled in, and so is every imported
+module, also one of the standard library. A library file that is loaded with
+`load_file` isn't, and neither is one that can't be found: these loads, and all in
+functions, branches and `eval` text, happen while the binary runs. The binary looks
+for such a file where the VM would: from the folder of the source file with the call,
+then `eigs_modules`, the project's root and the standard library, never from the
+current folder. A file that is a symbolic link counts as the file it leads to. These
+folders are **baked in at build time**, so moving or deleting the source tree breaks
+such a `load_file`; rebuild after moving sources. Code loaded this way runs on the
+embedded VM, not natively — see BASELINE.md in EigenMiniSat for what that means for
+speed.
 
 ## Flat-buffer tensor arc (the AOT measuring its own real-world reach)
 
@@ -274,6 +279,8 @@ that is filled is none of those that are read at another place, and each float i
 finite. Nothing is stored before that is certain for the whole group of passes.
 Otherwise the ordinary loop does them. So everything that raises, prints a line
 number or sets a flag for `math_flags` is the ordinary code, in both strict modes.
+A loop in the body can make millions of passes; the packed code looks for an error
+after every 4096 of them, not only when the group ends.
 A few passes at the end are done in lanes as well: the last group starts earlier,
 if no pass reads what the loop has stored.
 
@@ -284,8 +291,8 @@ What the loop has to look like (F-OURO-55):
   body changes the bound;
 - in the body only assignments to names and to `buffer[…]`, with `is`, `+=`, `-=`,
   `*=` or `/=` and an index that grows by one from pass to pass, and loops `loop
-  while d < bound` or `<=` that count `d` up by a whole number, the same in all
-  lanes;
+  while d < bound` or `<=` that count `d` up by a positive whole number written
+  out, from the same start to the same bound in all lanes;
 - numbers, variables, elements of buffers (not of a buffer in a dict or a list),
   `len of buffer`, `+ - * /`, a leading minus, and `// % & | ^` of integers that are
   the same in all passes of a group, so not `x % 2`. No `if`, and no calls;
@@ -294,8 +301,8 @@ What the loop has to look like (F-OURO-55):
 
 A test program says in a line `# packed loops: 3` how many of its loops have to be
 packed, and `test/run.sh` counts them in the generated C: the results are the same
-without, so nothing else would tell. `test/cost/packed_product.eigs` has a row in
-`call_budget.txt`, because a packed loop could also give up on every pass.
+without, so nothing else would tell. The programs `test/cost/packed_*.eigs` have
+rows in `call_budget.txt`, because a packed loop could also give up on every pass.
 
 User seconds on a 2.1 GHz Xeon with AVX2. "Before" is `d9a8a8d`, where these loops
 ran pass by pass and every number was in a box (#422). All print what the VM prints.
@@ -420,7 +427,7 @@ EigenScript tracks selected bindings in per-slot windows. Bare predicates (`conv
 `improving`, `oscillating`, `diverging`, `equilibrium`, `chaotic`) read the last-observed
 variable's slot. This is fundamentally at odds with the AOT's unboxing: a `double`
 in a register has no slot, so it can't be observed. The resolution: a numeric
-variable that a question can reach is **kept in the env** (boxed), and its
+variable that a question can reach is **kept in the env**, and its
 assignments run through the runtime observer — `aot_observe_num`
 mirrors the VM's `OBSERVE_NAME_POST` (store → resolve slot → `observer_slot_update`
 → set the global last-observer), and `aot_predicate` mirrors `CASE(PREDICATE)`
@@ -433,17 +440,17 @@ asks about whichever variable was assigned last, so every assignment of the
 function is observed, and so is every function from which such a question can be
 asked, directly or through a call; a function that makes closures counts as one.
 The others aren't observed: when they assign something they only forget the last
-one (`find_last_askers`, #455). An observed store looks its variable up by name,
-which the VM doesn't do (#510). Instructions for one pass of a loop with
+one (`find_last_askers`, #455). An observed store remembers where its variable is and
+stores a number without a box (#510). Instructions for one pass of a loop with
 `x is x * 0.9999` and `steps is steps + 1`:
 
 | | compiled | VM (v0.49.0) |
 |---|---|---|
-| in a function, no question | 47 | 910 |
-| in a function, `converged of x` after the loop | 1,140 | 1,153 |
-| in a function, bare `converged` after the loop | 2,486 | 1,418 |
-| top level, no question | 380 | 1,007 |
-| top level, bare `converged` after the loop | 2,556 | 1,622 |
+| in a function, no question | 26 | 913 |
+| in a function, `converged of x` after the loop | 487 | 1,148 |
+| in a function, bare `converged` after the loop | 1,095 | 1,424 |
+| top level, no question | 374 | 1,006 |
+| top level, bare `converged` after the loop | 1,157 | 1,625 |
 
 So ask about a named variable where you can, and keep a hot loop in a function
 that nothing asks about. `call_budget.txt` has rows for three of the loops

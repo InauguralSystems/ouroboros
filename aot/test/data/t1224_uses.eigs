@@ -1,0 +1,27 @@
+define via(load_file) as:
+    return load_file of "t1224_part.eigs"
+define via_nested(k) as:
+    define load_file(p) as:
+        return "nested: " + p
+    return load_file of "t1224_part.eigs"
+define via_local(f) as:
+    local load_file is f
+    return load_file of "t1224_part.eigs"
+define via_loop(f) as:
+    local r is null
+    for load_file in [f]:
+        r is load_file of "t1224_part.eigs"
+    return r
+via_lambda is (load_file) => load_file of "t1224_part.eigs"
+define via_catch(f) as:
+    try:
+        throw of f
+    catch load_file:
+        return load_file of "t1224_part.eigs"
+define via_comp(f) as:
+    return [load_file of "t1224_part.eigs" for load_file in [f]]
+t1224_seen is 0
+load_file of "t1224_part.eigs"
+define via_builtin(k) as:
+    local loaded is load_file of "t1224_part.eigs"
+    return [t1224_seen, loaded]

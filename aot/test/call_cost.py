@@ -4,7 +4,8 @@
 A program in test/cost/ names the files /call-cost/begin and /call-cost/end
 around its work. cost/count_steps.c runs it compiled and counts every
 instruction between the two, so this needs neither perf nor valgrind. The
-counts are compared with ../call_budget.txt, in both directions.
+counts are compared with ../call_budget.txt, in both directions. Programs
+called *_strict run with EIGS_STRICT=1.
 
 Exit status: 0 all in the budget, 1 not, 2 nothing was measured.
 """
@@ -26,7 +27,8 @@ class NotMeasured(Exception):
     pass
 
 
-def read_budget(text):
+def read_budget(text, lanes):
+    """{name: (instructions, tolerance)}; `lanes` is 4 or 2 (see lanes_of)."""
     rows = {}
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.startswith('#'):
@@ -34,8 +36,9 @@ def read_budget(text):
         parts = line.split(None, 3)
         if len(parts) < 4:
             raise NotMeasured(f'budget line {number}: a row is NAME INSTRUCTIONS TOLERANCE% BASIS')
-        name, declared, tolerance = parts[0], int(parts[1]), int(parts[2])
-        if name in rows or declared <= 0 or not 0 < tolerance < 50:
+        name, counts, tolerance = parts[0], [int(part) for part in parts[1].split('/')], int(parts[2])
+        declared = counts[0 if lanes == 4 else -1]
+        if name in rows or len(counts) > 2 or min(counts) <= 0 or not 0 < tolerance < 50:
             raise NotMeasured(f'budget line {number}: {name} is there twice or its numbers are out of range')
         rows[name] = (declared, tolerance)
     if not rows:
@@ -63,6 +66,14 @@ def run(command, **more):
         raise NotMeasured(f'{Path(command[0]).name} {Path(command[-1]).name} took more than 300 seconds') from None
 
 
+def lanes_of(env):
+    """How many numbers a vector holds in what build.sh compiles (AOT_VW)."""
+    macros = run(['gcc', *(env.get('AOT_ARCH') or '-march=native').split(), '-dM', '-E', '-x', 'c', os.devnull])
+    if '__SSE2__' not in macros.stdout:
+        raise NotMeasured('gcc -dM: ' + (macros.stderr or 'no __SSE2__')[:400])
+    return 4 if '__AVX2__' in macros.stdout else 2
+
+
 def measure(eig, env):
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         raise NotMeasured('counting instructions needs Linux on x86-64')
@@ -77,10 +88,11 @@ def measure(eig, env):
             built = run(['bash', 'build.sh', source, binary], cwd=AOT, env=env)
             if built.returncode or not binary.is_file():
                 raise NotMeasured(f'{source.stem}: build.sh: ' + (built.stdout + built.stderr)[-400:])
-            here, vm = run([binary]), run([eig, source])
+            mode = {'env': dict(os.environ, EIGS_STRICT='1')} if source.stem.endswith('_strict') else {}
+            here, vm = run([binary], **mode), run([eig, source], **mode)
             if not vm.stdout or (here.stdout, here.returncode) != (vm.stdout, vm.returncode):
                 raise NotMeasured(f'{source.stem}: the output is {here.stdout!r}, on the VM {vm.stdout!r}')
-            steps = run([counter, binary])
+            steps = run([counter, binary], **mode)
             if steps.returncode or not steps.stdout.strip().isdigit():
                 raise NotMeasured(f'{source.stem}: ' + (steps.stdout + steps.stderr)[:400])
             counts[source.stem] = int(steps.stdout)
@@ -88,10 +100,12 @@ def measure(eig, env):
 
 
 def selftest():
-    text = '# a comment\nfirst 1000 10 because\nsecond 50 20 of this\n'
-    rows = read_budget(text)
+    text = '# a comment\nfirst 1000 10 because\nsecond 50/90 20 of this\n'
+    assert read_budget(text, 2) == {'first': (1000, 10), 'second': (90, 20)}
+    rows = read_budget(text, 4)
     assert rows == {'first': (1000, 10), 'second': (50, 20)}
-    cases = 1
+    assert lanes_of({'AOT_ARCH': '-march=x86-64'}) == 2 and lanes_of({'AOT_ARCH': '-march=x86-64-v3'}) == 4
+    cases = 4
     for counts, bad in [({'first': 1000, 'second': 50}, 0), ({'first': 1100, 'second': 40}, 0),
                         ({'first': 1101, 'second': 50}, 1), ({'first': 899, 'second': 50}, 1),
                         ({'first': 5000, 'second': 1}, 2)]:
@@ -100,9 +114,10 @@ def selftest():
         assert found == bad, counts
         cases += 1
     for fault in ['', '# only a comment', 'first 1000 10', 'first 1000 10 a\nfirst 1000 10 b',
-                  'first 0 10 zero', 'first 1000 0 none', 'first 1000 90 wide']:
+                  'first 0 10 zero', 'first 1000 0 none', 'first 1000 90 wide', 'first 1000/0 10 zero',
+                  'first 1000/2000/3000 10 three']:
         try:
-            read_budget(fault)
+            read_budget(fault, 4)
         except NotMeasured:
             cases += 1
         else:
@@ -130,7 +145,7 @@ def main():
     if '/' in eig:
         eig = str((AOT / eig).resolve())
     env['EIGS'] = eig
-    rows = read_budget(BUDGET.read_text())
+    rows = read_budget(BUDGET.read_text(), lanes_of(env))
     counts = measure(eig, env)
     bad = compare(rows, counts)
     print(f'{"FAIL" if bad else "PASS"}: call cost programs={len(counts)} out_of_budget={bad}')

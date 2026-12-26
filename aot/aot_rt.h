@@ -100,61 +100,41 @@ static inline double aot_slot_num_proven(EigsSlot s) {
 #define d_   aot_raw_slot_member_outside_the_reader_block
 /* ---- end of the raw number readers ---- */
 
-/* ---- uncaught-error death (#103) ------------------------------------------
- * The AOT has no try/catch, so EVERY runtime error is uncaught and fatal —
- * the VM's uncaught path exits 1 (main.c: g_has_error -> 1). Two problems
- * with letting the runtime's rt_error handle that itself:
- *   1. its uncaught print path calls vm_print_stack_trace, whose first read
- *      is g_vm.frame_count == (*eigs_current->vm).frame_count — and a native
- *      binary never attaches a VM, so ->vm is NULL: the diagnostic printed,
- *      then SIGSEGV (rc 139), core dumps and all. That was #103, verified by
- *      inspection of the pin's rt_error/vm_print_stack_trace/g_vm macro.
- *   2. rt_error RETURNS, so the generated code ran on past the error — the
- *      run-past class this repo exists to kill.
- * The fix: aot_boot elevates g_try_depth to 1 for the whole process, so
- * rt_error (from our helpers AND from raising builtins inside the runtime)
- * only RECORDS the error — never touching the NULL VM — and the AOT prints
- * the recorded message and exits 1 itself: clean nonzero death, same code
- * and same message frame as the VM. */
-/* (round 153) try/catch. The VM's OP_TRY_BEGIN pushes a handler; an error
- * raised inside unwinds to it and the catch binds the error value (a dict
- * with a frame snapshot, or the Value a `throw of` carried). The AOT keeps
- * a stack of jmp_bufs: every error path funnels through aot_error_exit --
- * the rt_error macro below and the `if (g_has_error)` checks after builtin
- * calls -- which longjmps to the innermost handler when one is active and
- * exits as before when none is. Owned temporaries live at the longjmp are
- * leaked (a one-shot process; the leak tier bounds it). A function whose
- * body contains a `try` is compiled at -O0 (an attribute on its signature)
- * so its C locals keep their values across the longjmp, which the C
- * standard guarantees only for volatile ones. */
+/* ---- errors, and the calls that are running (#103, #482, #504) -----------
+ * The runtime's rt_error records an error and returns. Compiled code then goes
+ * to aot_error_exit, which jumps to the innermost handler: a `try` of compiled
+ * code, or the end of the AotCallback through which the interpreter called it,
+ * where the error is the interpreter's again. An error that nothing catches is
+ * reported right there, as in the VM, and ends the program with exit code 1.
+ *
+ * Owned temporaries that are live at the jump are leaked (#444). A function
+ * whose body contains a `try` is compiled at -O0 (an attribute on its
+ * signature), so that its C locals keep their values across the longjmp, which
+ * the C standard guarantees only for volatile ones.
+ *
+ * The VM lists the running calls in g_vm.frames, compiled code lists its own
+ * in aot_error_frames, and the two share one numbering: a compiled function
+ * that interpreted code calls gets the number after its caller's
+ * (aot_run_callback), and compiled code that enters the interpreter fills in
+ * its own calls there first (aot_frames_enter). So the VM knows every running
+ * call. The calls of an error, the report, the folder in which `load_file`
+ * starts and the limit on nested calls are its own work, and right. */
 enum { AOT_TRY_MAX = 64 };
 enum { AOT_FRAMES_MAX = VM_DEFAULT_FRAMES };
 struct AotHandler;
-typedef struct AotErrorFrame { const char *name; const char *file; int line; Env *module; } AotErrorFrame;
+/* A source file, as the VM knows it. `load_file` and `import` in its code
+ * start in `folder`. NULL is the folder of the program. */
+#define AOT_SOURCE(path, folder) {.refcount = 1 << 28, .text = "", .file = path, .resolve_dir = folder}
+static EigsSrcBuf aot_no_source = AOT_SOURCE("<embed>", NULL);
+/* `listed`: g_vm.frames has this call, and all that it was called from
+ * (aot_frames_enter). */
+typedef struct AotErrorFrame { const char *name; EigsSrcBuf *src; int line, listed; Env *module; } AotErrorFrame;
 /* Native call frames, catch targets and cleanup records point into the
  * running worker's C stack. Each spawned worker owns its unwind state. */
 static _Thread_local AotErrorFrame aot_error_frames[AOT_FRAMES_MAX];
 static _Thread_local int aot_error_frame_n = 0;
-/* An error that a compiled function has passed on to the interpreter, which
- * called it. If nothing catches a thrown value, also the calls that were
- * running: they are over when the interpreter returns. */
-static _Thread_local Value *aot_passed_error, *aot_passed_calls;
-static __attribute__((noinline, cold)) void aot_forget_passed(void) {
-    Value *error = aot_passed_error, *calls = aot_passed_calls;
-    aot_passed_error = aot_passed_calls = NULL;
-    val_decref(error);
-    val_decref(calls);
-}
-static inline void aot_drop_passed(void) {
-    if (__builtin_expect(aot_passed_error != NULL, 0) && !g_has_error) aot_forget_passed();
-}
-static inline int aot_is_passed(void) {
-    return aot_passed_error && g_has_error && g_error_value == aot_passed_error;
-}
-/* The file of the running code. Only its frame knows it, so it is right again
- * as soon as a called function has returned, or an error has left it. */
 static inline const char *aot_current_file(void) {
-    return aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].file : "<embed>";
+    return aot_error_frame_n ? aot_error_frames[aot_error_frame_n - 1].src->file : "<embed>";
 }
 /* Where code that the running function gives to the interpreter starts to look
  * for names. An odd address is an AotHandler's: see aot_text_home. */
@@ -164,25 +144,33 @@ static inline Env *aot_code_env(void) {
     if ((uintptr_t)module & 1) return aot_text_home((struct AotHandler *)((uintptr_t)module - 1));
     return module ? module : g_global_env;
 }
-static inline int aot_code_env_waits(void) {
-    return aot_error_frame_n && ((uintptr_t)aot_error_frames[aot_error_frame_n - 1].module & 1);
-}
+/* Goes before a call that doesn't return, in functions that are inlined. gcc
+ * joins such calls into one block, and there it takes the variables of every
+ * place that leads to it to be in use at once. None of them share stack space
+ * then, and deep recursion runs out of it (#466). It joins no asm statements. */
+#define AOT_APART() __asm__ volatile("")
+#if defined(__GNUC__) && defined(__x86_64__)
+register uintptr_t aot_stack_pointer __asm__("rsp");
+#else
+#define aot_stack_pointer ((uintptr_t)__builtin_frame_address(0))
+#endif
+/* The limit is the VM's default one, which counts the program's own code too.
+ * The C stack can run out first, with frames bigger than aot_deep_stacks makes
+ * room for or less room than it asks for. So a recursive program
+ * (AOT_RECURSES) looks at that as well: aot_stack_floor is the lowest address
+ * at which a call may start, 0 if it isn't known. Like on the VM, the error
+ * belongs to the caller. */
+static _Thread_local uintptr_t aot_stack_floor = 0;
 static void aot_depth_overflow(void);
-static void aot_enter_scope(const char *name, Env *module) {
-    aot_drop_passed();
-    if (aot_error_frame_n == AOT_FRAMES_MAX) aot_depth_overflow();
-    const char *file = aot_current_file();
-    aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, file, g_trace_current_line, module};
+static void aot_enter_scope(const char *name, EigsSrcBuf *src, Env *module) {
+    if (__builtin_expect(aot_error_frame_n == AOT_FRAMES_MAX, 0)) { AOT_APART(); aot_depth_overflow(); }
+#ifdef AOT_RECURSES
+    if (__builtin_expect(aot_stack_pointer < aot_stack_floor, 0)) { AOT_APART(); aot_depth_overflow(); }
+#endif
+    aot_error_frames[aot_error_frame_n++] = (AotErrorFrame){name, src, g_trace_current_line, 0, module};
 }
-static void aot_frame_enter(const char *name) { aot_enter_scope(name, NULL); }
+static void aot_frame_enter(const char *name, EigsSrcBuf *src) { aot_enter_scope(name, src, NULL); }
 static void aot_frame_leave(int *unused) { (void)unused; if (aot_error_frame_n > 0) aot_error_frame_n--; }
-static void aot_set_location(const char *file, int line) {
-    g_trace_current_line = line;
-    if (aot_error_frame_n > 0) {
-        aot_error_frames[aot_error_frame_n - 1].file = file;
-        aot_error_frames[aot_error_frame_n - 1].line = line;
-    }
-}
 static void aot_set_line(int line) {
     g_trace_current_line = line;
     if (aot_error_frame_n > 0) aot_error_frames[aot_error_frame_n - 1].line = line;
@@ -208,20 +196,15 @@ static void aot_set_line(int line) {
     _aot_rl_result;                                                         \
 })
 typedef struct AotErrorSilence {
-    struct AotErrorSilence *prev;
     VM *saved_vm;
     int frame_count;
     int current_line;
 } AotErrorSilence;
-static __thread AotErrorSilence *aot_silence_top;
-static _Thread_local AotErrorSilence *aot_try_silence[AOT_TRY_MAX];
-static void aot_error_silence_end(const AotErrorSilence *s);
 /* Kept here rather than in the function that has the `try`: that one is
  * compiled at -O0, where no two buffers share stack space, and recursion runs
  * out of stack much sooner (#466). */
 static _Thread_local jmp_buf aot_try_bufs[AOT_TRY_MAX];
 static _Thread_local int aot_try_frame_n[AOT_TRY_MAX];
-static _Thread_local Env *aot_try_call_env[AOT_TRY_MAX];
 static _Thread_local int aot_try_unobs_depth[AOT_TRY_MAX];
 static _Thread_local int aot_try_n = 0;
 /* Stack records own boxed references that span a potentially raising step,
@@ -290,11 +273,6 @@ static inline void aot_for_owned_drop(void) {
     val_decref(r->saved);
     r->prev = NULL; r->slot = NULL; r->saved = NULL;
 }
-/* Goes before a call that doesn't return, in functions that are inlined. gcc
- * joins such calls into one block, and there it takes the variables of every
- * place that leads to it to be in use at once. None of them share stack space
- * then, and deep recursion runs out of it (#466). It joins no asm statements. */
-#define AOT_APART() __asm__ volatile("")
 static void __attribute__((noinline, cold, noreturn)) aot_owned_error(const char *what) {
     fprintf(stderr, "AOT loop ownership %s error\n", what);
     abort();
@@ -420,8 +398,6 @@ typedef struct AotCallback {
     jmp_buf handler;
     int try_depth;
     AotForOwned *loop_mark;
-    AotErrorSilence *silence_mark;
-    int frames, vm_frames;              /* the calls around it: see aot_add_calls */
 } AotCallback;
 static _Thread_local AotCallback *aot_callback_top;
 
@@ -471,27 +447,18 @@ static inline int aot_loop_step(Env *e, long long *counter, int *quiet) {
 }
 static jmp_buf *aot_try_push(void) {
     if (aot_try_n >= AOT_TRY_MAX) { fprintf(stderr, "Error: 'try' nested more than %d deep\n", AOT_TRY_MAX); exit(1); }
-    aot_try_silence[aot_try_n] = aot_silence_top;
     aot_try_frame_n[aot_try_n] = aot_error_frame_n;
-    aot_try_call_env[aot_try_n] = g_builtin_call_env;
     aot_try_unobs_depth[aot_try_n] = g_unobserved_depth;
     return &aot_try_bufs[aot_try_n++];
 }
 static void aot_try_pop(void) { if (aot_try_n > 0) aot_try_n--; }
 static void aot_try_pop_to(int n) { if (n >= 0 && n < aot_try_n) aot_try_n = n; }
-static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
-    if (g_error_value) { Value *v = g_error_value; g_error_value = NULL; return v; }
-    Value *d = make_dict(4);
-    dict_set_owned(d, "kind", make_str(err_kind_name((ErrKind)g_error_kind)));
-    dict_set_owned(d, "message", make_str(g_error_raw));
-    dict_set_owned(d, "line", make_int(g_error_line));
-    dict_set_owned(d, "file", make_str(g_error_file));
-    return d;
+/* What the handler gets. It is there since the error was raised. */
+static Value *aot_take_error_value(void) {
+    Value *v = g_error_value;
+    g_error_value = NULL;
+    return v ? v : make_null();
 }
-/* Native entry uses the VM default, including frame zero for the module.
- * The hosted reservation ceiling only applies to explicitly enlarged VMs.
- * Raise at the call site before the callee installs its first line stamp.
- * Cleanup locals restore depth on return and catches restore it on longjmp. */
 /* (#1361 r5/r6) Every AOT-owned raise names g_trace_current_line, the last
  * statement stamp, and so does a runtime builtin's raise (line 0 -> the
  * stamp). Code a call runs stamps that global too, so `(side of "B") +
@@ -527,7 +494,10 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
  * here rather than calling that header inline so the indirect call sits
  * inside this file's AOT_FOREIGN, where test/run.sh's call-graph gate sees it. */
 #define AOT_GATED_VM(fn, arg) (eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg))
-#define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = eigs_bool_gate((fn), (arg)) ? NULL : (fn)(arg); aot_error_silence_end(&__es); __gr; })
+#define AOT_GATED(fn, arg) ({ AotErrorSilence __es; aot_error_silence_begin(&__es); Value *__gr = AOT_GATED_VM(fn, arg); aot_error_silence_end(&__es); __gr; })
+/* Any other call that can run code in the interpreter. If it raises an error
+ * that nothing catches, it doesn't return. */
+#define AOT_ENTERED(call) ({ AotErrorSilence __es; aot_frames_enter(&__es); Value *__er = (call); aot_frames_leave(&__es); __er; })
 /* A builtin that can call `eval` or `load_file`, as in
  * `dispatch of [[eval], 0, text]`. */
 #define AOT_FROM_HERE(call) ({ \
@@ -539,223 +509,37 @@ static Value *aot_take_error_value(void) {   /* vm_take_error_value's shape */
 })
 #define AOT_RESTAMP(call) ({ __auto_type __aot_r = (call); g_trace_current_line = __aot_ln; __aot_r; })
 #define AOT_RESTAMP_V(call) ({ (call); g_trace_current_line = __aot_ln; })
-static _Thread_local int aot_depth = 0;
-static void aot_print_frames(int count) {
-    for (int i = count - 1; i >= 0; i--)
-        fprintf(stderr, "  at %s (%s:%d)\n", aot_error_frames[i].name,
-                aot_error_frames[i].file, aot_error_frames[i].line);
+/* ---- the VM's list of calls ---- */
+/* Compiled code runs without a VM. A call into the runtime gives it one: 13 MB
+ * of which a call touches a few pages, so it is mapped by the first such call
+ * that a thread makes. `calls` stand in for the code of compiled functions. */
+typedef struct AotVM { VM vm; EigsChunk calls[AOT_FRAMES_MAX]; } AotVM;
+static __thread AotVM *aot_vm;
+static pthread_key_t aot_vm_key;
+static pthread_once_t aot_vm_once = PTHREAD_ONCE_INIT;
+static void aot_vm_free(void *vm) { munmap(vm, sizeof(AotVM)); }
+static void aot_vm_make_key(void) {
+    if (pthread_key_create(&aot_vm_key, aot_vm_free) != 0) abort();
 }
-/* The code of the synthetic frames that the interpreter sees in place of the
- * compiled function that called it: aot_error_silence_begin, aot_call_vm_builtin. */
-static uint8_t aot_silence_code[1], aot_host_code[2];
-static void aot_frame_row(Value *rows, const char *function, const char *file, int line) {
-    Value *row = make_dict(3);
-    dict_set_owned(row, "file", make_str(file));
-    dict_set_owned(row, "line", make_int(line));
-    dict_set_owned(row, "function", make_str(function));
-    list_append_owned(rows, row);
-}
-static int aot_is_row(Value *row, const char *file, int line) {
-    if (!row || row->type != VAL_DICT) return 0;
-    EIGS_VIEW(f);
-    EIGS_VIEW(l);
-    const Value *in = dict_get_view(row, "file", &f), *at = dict_get_view(row, "line", &l);
-    return in && in->type == VAL_STR && !strcmp(in->data.str, file)
-        && at && at->type == VAL_INT && eigs_int_arg(at, "frames") == line;
-}
-static void aot_print_calls(Value *calls) {
-    for (int i = 0; i < calls->data.list.count; i++) {
-        EIGS_VIEW(n);
-        EIGS_VIEW(f);
-        EIGS_VIEW(l);
-        Value *row = list_get_ref(calls, i);
-        const Value *name = dict_get_view(row, "function", &n), *file = dict_get_view(row, "file", &f);
-        int line = (int)eigs_int_arg(dict_get_view(row, "line", &l), "frames");
-        fprintf(stderr, line > 0 ? "  at %s (%s:%d)\n" : "  at %s (%s)\n", name->data.str, file->data.str, line);
-    }
-}
-/* Is this the interpreter's own frame? */
-static int aot_runs_frame(const CallFrame *f) {
-    return f->chunk && f->chunk->code != aot_silence_code && f->chunk->code != aot_host_code;
-}
-/* The calls that are running, innermost first. Those of compiled functions are
- * in aot_error_frames and those of interpreted ones in the VM. Each time the
- * interpreter called compiled code, an AotCallback noted how many there were.
- * `line` is the innermost compiled function's. */
-static void aot_add_calls(Value *calls, const AotCallback *cb, int line) {
-    for (int n = aot_error_frame_n;; cb = cb->prev) {
-        for (int low = cb ? cb->frames : 0; n > low; line = 0) {
-            const AotErrorFrame *f = &aot_error_frames[--n];
-            aot_frame_row(calls, f->name, f->file, line ? line : f->line);
-        }
-        if (!cb) return;
-        line = 0;
-        for (int i = cb->vm_frames - 1, low = cb->prev ? cb->prev->vm_frames : 0; i >= low; i--) {
-            const CallFrame *f = &g_vm.frames[i];
-            const EigsChunk *c = f->chunk;
-            if (!aot_runs_frame(f)) continue;
-            ptrdiff_t at = f->ip && f->ip > c->code ? f->ip - c->code - 1 : c->lines_len;
-            aot_frame_row(calls, c->name ? c->name : "?", c->src && c->src->file ? c->src->file : "<native>",
-                          at < c->lines_len ? c->lines[at] : 0);
-        }
-    }
-}
-/* The linked VM sees a synthetic handler while native code is running.
- * Replace its placeholder location before unwinding. If the interpreter has
- * raised the error, it has listed its own frames, and the calls from here on
- * take the place of the synthetic one. An error that is thrown again has all
- * its frames. */
-static void aot_capture_error(void) {
-    if (!g_error_value && g_error_kind != EK_USER)
-        g_error_value = aot_take_error_value();
-    Value *d = g_error_value;
-    if (!d || d->type != VAL_DICT) return;
-    EIGS_VIEW(location);
-    EIGS_VIEW(listed);
-    Value *file = dict_get_view(d, "file", &location), *seen = dict_get_view(d, "frames", &listed), *calls;
-    int native = file && file->type == VAL_STR && !strcmp(file->data.str, "<native>");
-    if (seen && seen->type == VAL_LIST && !native) {
-        int at = seen->data.list.count - 1 - (aot_callback_top ? aot_callback_top->vm_frames : 0);
-        Value *row = at >= 0 ? list_get_ref(seen, at) : NULL;
-        if (!aot_is_row(row, "<native>", 0) && !aot_is_row(row, aot_current_file(), g_trace_current_line)) return;
-        calls = make_list(at + aot_error_frame_n);
-        for (int i = 0; i < at; i++) {
-            Value *kept = list_get_ref(seen, i);
-            val_incref(kept);
-            list_append_owned(calls, kept);
-        }
-        aot_add_calls(calls, aot_callback_top, g_trace_current_line);
-        dict_set_owned(d, "frames", calls);
-        return;
-    }
-    if (g_error_kind == EK_USER) {
-        EIGS_VIEW(cause);
-        Value *inner = dict_get_view(d, "cause", &cause);
-        if (!inner || inner->type != VAL_DICT || !native) return;
-    }
-    calls = make_list(aot_error_frame_n);
-    aot_add_calls(calls, aot_callback_top, g_error_line);
-    dict_set_owned(d, "file", make_str(g_error_file));
-    dict_set_owned(d, "frames", calls);
-}
-/* Does anything catch the current error? */
-static int aot_is_caught(void) {
-    if (aot_try_n || value_owner() || g_sandbox_active) return 1;
-    for (int i = g_vm.frame_count - 1; i >= 0; i--)
-        if (g_vm.frames[i].try_count > 0 && aot_runs_frame(&g_vm.frames[i])) return 1;
-    return 0;
-}
-static void aot_pass_error(const AotCallback *cb, int line) {
-    aot_forget_passed();
-    aot_passed_error = g_error_value;
-    if (aot_passed_error) val_incref(aot_passed_error);
-    if (g_error_kind != EK_USER || aot_is_caught()) return;
-    aot_passed_calls = make_list(aot_error_frame_n);
-    aot_add_calls(aot_passed_calls, cb, line);
-}
-/* `throw` in interpreted code. The runtime lists the calls for a value with a
- * `cause`, but knows only the interpreted ones. For other values nobody asks,
- * as it finds a handler in the compiled code that called the interpreter, even
- * if nothing catches the value there. */
-extern Value *builtin_throw(Value *arg);
-static Value *aot_throw(Value *arg) {
-    Value *result = AOT_FOREIGN(builtin_throw(arg)), *thrown = g_error_value;
-    if (!g_has_error || g_error_kind != EK_USER || !eigs_current->vm || !g_vm.frame_count
-        || !aot_runs_frame(&g_vm.frames[g_vm.frame_count - 1])) return result;
-    if (aot_passed_error) aot_forget_passed();      /* it was caught, and can be thrown again */
-    const AotCallback here = {.prev = aot_callback_top, .frames = aot_error_frame_n, .vm_frames = g_vm.frame_count};
-    if (thrown && thrown != arg) {
-        Value *calls = make_list(g_vm.frame_count + aot_error_frame_n);
-        aot_add_calls(calls, &here, 0);
-        dict_set_owned(thrown, "frames", calls);
-    } else if (vm_error_has_handler() && !aot_is_caught()) aot_pass_error(&here, 0);
-    return result;
-}
-
-static void aot_error_exit(void) {
-    if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0)
-        snprintf(g_error_file, sizeof g_error_file, "%s", aot_current_file());
-    AotCallback *cb = aot_callback_top;
-    int passed = aot_is_passed();
-    /* Before a closure's forwarder can record the interpreter's frames. */
-    if (!passed && (cb || aot_try_n || g_error_kind == EK_USER || g_error_value)) aot_capture_error();
-    if (cb && aot_try_n == cb->try_depth) {
-        if (!passed) aot_pass_error(cb, g_error_line);
-        if (!value_owner()) g_error_print_pending = 0;      /* reported when the program ends */
-        aot_for_owned_drain_to(cb->loop_mark);
-        while (aot_silence_top != cb->silence_mark)
-            aot_error_silence_end(aot_silence_top);
-        longjmp(cb->handler, 1);
-    }
-    aot_for_owned_unwind(aot_try_n);
-    if (aot_try_n > 0) {
-        if (aot_passed_error) aot_forget_passed();
-        /* A native callback can jump across its caller's temporary VM frame.
-         * Drop only the synthetic frames installed since this handler. */
-        while (aot_silence_top != aot_try_silence[aot_try_n - 1])
-            aot_error_silence_end(aot_silence_top);
-        aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
-        g_builtin_call_env = aot_try_call_env[aot_try_n - 1];
-        g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
-        longjmp(aot_try_bufs[aot_try_n - 1], 1);
-    }
-    /* User `throw` preserves and prints its payload; ordinary structured
-     * runtime errors receive the location-bearing Error header. */
-    if (g_error_kind == EK_USER && vm_print_error_chain(stderr, g_error_value)) exit(1);
-    if (g_error_kind == EK_USER && g_error_value) fprintf(stderr, "%s\n", g_error_msg);
-    else fprintf(stderr, "Error %s:%d: %s\n", g_error_file[0] ? g_error_file : aot_current_file(),
-                 g_error_line, g_error_raw);
-    EIGS_VIEW(listed);
-    Value *calls = passed ? aot_passed_calls : NULL;
-    if (g_error_kind != EK_USER && g_error_value) calls = dict_get_view(g_error_value, "frames", &listed);
-    if (calls) aot_print_calls(calls);
-    else aot_print_frames(aot_error_frame_n);
-    exit(1);
-}
-/* The interpreter has reported the error, with its own frames. What is missing
- * are the first `count` compiled ones, unless the error has a list. */
-static void aot_finish_report(int count) {
-    Value *d = g_error_kind == EK_USER ? g_error_value : NULL;
-    if (d && d->type == VAL_DICT) {
-        EIGS_VIEW(k);
-        EIGS_VIEW(m);
-        EIGS_VIEW(f);
-        const Value *kind = dict_get_view(d, "kind", &k), *said = dict_get_view(d, "message", &m), *calls = dict_get_view(d, "frames", &f);
-        if (kind && kind->type == VAL_STR && said && said->type == VAL_STR && calls && calls->type == VAL_LIST) exit(1);
-    }
-    aot_print_frames(count);
-    exit(1);
-}
-/* Mapped by the first runtime call a thread makes without a VM. A VM is 13 MB
- * of which a call touches a few pages; as a plain thread-local it came out of
- * every worker's stack. */
-static __thread VM *aot_silence_vm;
-static pthread_key_t aot_silence_vm_key;
-static pthread_once_t aot_silence_vm_once = PTHREAD_ONCE_INIT;
-static void aot_silence_vm_free(void *vm) { munmap(vm, sizeof(VM)); }
-static void aot_silence_vm_make_key(void) {
-    if (pthread_key_create(&aot_silence_vm_key, aot_silence_vm_free) != 0) abort();
-}
-static __attribute__((noinline)) void aot_silence_vm_alloc(void) {
-    pthread_once(&aot_silence_vm_once, aot_silence_vm_make_key);
-    void *vm = mmap(NULL, sizeof(VM), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (vm == MAP_FAILED || pthread_setspecific(aot_silence_vm_key, vm) != 0) {
+static __attribute__((noinline)) void aot_vm_alloc(void) {
+    pthread_once(&aot_vm_once, aot_vm_make_key);
+    void *vm = mmap(NULL, sizeof(AotVM), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (vm == MAP_FAILED || pthread_setspecific(aot_vm_key, vm) != 0) {
         fputs("AOT: out of memory\n", stderr);
         abort();
     }
-    aot_silence_vm = vm;
+    aot_vm = vm;
+    aot_vm->vm.frame_capacity = VM_DEFAULT_FRAMES;      /* what vm_init does */
+    aot_vm->vm.slot_capacity = VM_DEFAULT_SLOTS;
+    if (!eigs_current->loop_exit_reason) eigs_current->loop_exit_reason = "normal";
 }
-static EigsChunk aot_silence_chunk = {.name = "<module>", .code = aot_silence_code};
-static void aot_error_silence_begin(AotErrorSilence *s) {
-    aot_drop_passed();
-    s->prev = aot_silence_top;
+static inline void aot_silence_open(AotErrorSilence *s) {
     s->saved_vm = eigs_current->vm;
-    aot_silence_top = s;
     if (!eigs_current->vm) {
-        if (__builtin_expect(!aot_silence_vm, 0)) aot_silence_vm_alloc();
+        if (__builtin_expect(!aot_vm, 0)) aot_vm_alloc();
         /* Only occupied stack and frame entries are live. Reinitializing
          * their full reserved capacity on every boxed operator is wasteful. */
-        VM *vm = aot_silence_vm;
+        VM *vm = &aot_vm->vm;
         vm->sp = 0;
         vm->frame_count = 0;
         vm->execute_depth = 0;
@@ -767,54 +551,138 @@ static void aot_error_silence_begin(AotErrorSilence *s) {
     }
     s->frame_count = g_vm.frame_count;
     s->current_line = g_vm.current_line;
+}
+/* The runtime is called, but nothing in the interpreter: one frame for the calls
+ * of compiled functions, with a handler, so that an error is only recorded.
+ * aot_settle_error completes it. */
+static uint8_t aot_silence_code[1];
+static EigsChunk aot_silence_chunk = {.name = "<module>", .code = aot_silence_code};
+static inline void aot_silence_frame(CallFrame *f) {
+    memset(f, 0, sizeof *f);
+    f->chunk = &aot_silence_chunk;
+    f->ip = aot_silence_code;
+    f->try_count = 1;
+}
+static void aot_error_silence_begin(AotErrorSilence *s) {
+    aot_silence_open(s);
     /* Runtime builtins have no source token and raise at line 0.  The VM
      * attributes those raises to its current bytecode line; the equivalent
      * AOT call site is the statement stamp. */
     g_vm.current_line = g_trace_current_line;
-    if (g_vm.frame_count < VM_FRAMES_MAX) {
-        CallFrame *f = &g_vm.frames[g_vm.frame_count++];
-        memset(f, 0, sizeof *f);
-        f->chunk = &aot_silence_chunk;
-        f->ip = aot_silence_code;
-        f->try_count = 1;
-    }
+    if (g_vm.frame_count < VM_FRAMES_MAX) aot_silence_frame(&g_vm.frames[g_vm.frame_count++]);
 }
 static void aot_error_silence_end(const AotErrorSilence *s) {
-    aot_silence_top = s->prev;
     g_vm.frame_count = s->frame_count;
     g_vm.current_line = s->current_line;
     eigs_current->vm = s->saved_vm;
 }
-/* A function loaded by load_file/import executes in the linked VM even when
- * its caller is native.  builtin_throw/rt_error ask vm_error_has_handler(),
- * which deliberately walks CallFrame.try_count rather than the process-wide
- * g_try_depth.  Expose an enclosing AOT try through the same synthetic frame
- * used for native runtime raises; without it a caught throw was deferred and
- * printed by the interpreted function before control reached the AOT catch. */
-static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
-    aot_drop_passed();
-    if (!aot_try_n && !aot_callback_top && !vm_error_has_handler() && !g_sandbox_active) {
-        Value *result = AOT_FOREIGN(call_eigs_fn(fn, arg));
-        if (g_has_error) {
-            /* The native callback left its error pending across this call. */
-            if (aot_is_passed()) {
-                val_decref(result);
-                aot_error_exit();
-            }
-            /* The unhandled VM call reports its own message and frames.
-             * Complete that report with the compiled callers exactly once. */
-            if (g_error_print_pending) {
-                g_error_print_pending = 0;
-                fprintf(stderr, "%s\n", g_error_msg);
-            }
-            aot_finish_report(aot_error_frame_n);
-        }
-        return result;
+/* From here on the VM lists every running call. Those that interpreted code
+ * was called from are there already (`from` of them), and so are calls that were
+ * running the last time, except where a silence has used their place since: that
+ * is at `from`. If the function that interpreted code calls hasn't started yet,
+ * there is nothing to add. */
+static uint8_t aot_call_code[2];
+static void aot_list_call(int at) {
+    AotErrorFrame *call = &aot_error_frames[at];
+    EigsChunk *code = &aot_vm->calls[at];
+    CallFrame *f = &g_vm.frames[at];
+    memset(f, 0, sizeof *f);
+    f->chunk = code;
+    f->ip = aot_call_code + 1;
+    f->bp = g_vm.sp;
+    code->refcount = 1 << 28;
+    code->name = (char *)call->name;
+    code->src = call->src;
+    code->code = aot_call_code;
+    code->lines = &call->line;
+    code->lines_len = 1;
+    call->listed = 1;
+}
+static void aot_frames_enter(AotErrorSilence *s) {
+    aot_silence_open(s);
+    if (__builtin_expect(!aot_vm, 0)) aot_vm_alloc();
+    int from = g_vm.frame_count, n = aot_error_frame_n, at = n;
+#ifdef __SANITIZE_ADDRESS__
+    if (from && g_vm.frames[from - 1].chunk == &aot_silence_chunk) {
+        fputs("AOT: a silence is open where the running calls are listed\n", stderr);
+        abort();
     }
-    AotErrorSilence s; aot_error_silence_begin(&s);
-    Value *res = AOT_FOREIGN(call_eigs_fn(fn, arg));
-    aot_error_silence_end(&s);
-    return res;
+#endif
+    if (from >= n) return;
+    while (at > from && !aot_error_frames[at - 1].listed) at--;
+    for (int i = from; i < at && g_vm.frames[i].chunk != &aot_vm->calls[i]; i++) aot_list_call(i);
+    for (; at < n; at++) aot_list_call(at);
+#ifdef __SANITIZE_ADDRESS__
+    for (int i = from; i < n; i++)
+        if (g_vm.frames[i].chunk != &aot_vm->calls[i] || aot_vm->calls[i].name != aot_error_frames[i].name
+            || aot_vm->calls[i].src != aot_error_frames[i].src || g_vm.frames[i].try_count) {
+            fprintf(stderr, "AOT: call %d of %d isn't listed\n", i, n);
+            abort();
+        }
+#endif
+    g_vm.frame_count = n;
+    /* One call has the handler for all of them, until aot_frames_end. The VM
+     * looks for one from the top down (vm_error_has_handler). */
+    g_vm.frames[n - 1].try_count = aot_try_n > 0;
+    g_vm.current_line = g_trace_current_line;
+}
+static void aot_frames_end(const AotErrorSilence *s) {
+    if (s->frame_count < aot_error_frame_n) g_vm.frames[aot_error_frame_n - 1].try_count = 0;
+    aot_error_silence_end(s);
+}
+/* There is an error, and the VM lists every running call. If something catches
+ * the error, make the value that its handler gets, as the calls end on the way
+ * there. Otherwise report it, unless the interpreter has done so (`raised` is 0
+ * for an error that comes out of it) or it is sandbox_run's. */
+Value *vm_task_take_error(void);
+static _Thread_local int aot_error_reported;            /* this worker ends */
+static void aot_settle_error(int raised) {
+    if (g_exit_requested) exit(g_exit_code);
+    if (!g_error_file[0] || strcmp(g_error_file, "<native>") == 0) {
+        snprintf(g_error_file, sizeof g_error_file, "%s", vm_current_file());
+        if (snprintf(g_error_msg, sizeof g_error_msg, "Error %s:%d: %s", g_error_file, g_error_line, g_error_raw) < 0) abort();
+    }
+    if (vm_error_has_handler()) {
+        if (!g_error_value) g_error_value = vm_task_take_error();
+        return;
+    }
+    if (g_sandbox_active) return;
+    if (raised || g_error_print_pending) {              /* vm_error_flush_pending */
+        g_error_print_pending = 0;
+        if (!vm_print_error_chain(stderr, g_error_value)) {
+            fprintf(stderr, "%s\n", g_error_msg);
+            vm_print_stack_trace(stderr);
+        }
+    }
+    if (!value_owner()) exit(1);
+    aot_error_reported = 1;
+}
+static void aot_frames_leave(const AotErrorSilence *s) {
+    if (__builtin_expect(g_has_error, 0)) aot_settle_error(0);
+    aot_frames_end(s);
+}
+static void aot_error_exit(void) {
+    AotCallback *cb = aot_callback_top;
+    if (!aot_error_reported) {
+        AotErrorSilence s;
+        aot_frames_enter(&s);
+        aot_settle_error(1);
+        aot_frames_end(&s);
+    }
+    if (cb && aot_try_n == cb->try_depth) {
+        aot_for_owned_drain_to(cb->loop_mark);
+        longjmp(cb->handler, 1);
+    }
+    aot_for_owned_unwind(aot_try_n);
+    if (aot_try_n == 0) exit(1);
+    /* No call into the runtime is open here: an error in a function that the
+     * runtime has called goes to aot_run_callback, which returns to it. */
+    aot_error_frame_n = aot_try_frame_n[aot_try_n - 1];
+    g_unobserved_depth = aot_try_unobs_depth[aot_try_n - 1];
+    longjmp(aot_try_bufs[aot_try_n - 1], 1);
+}
+static Value *aot_call_eigs_fn(Value *fn, Value *arg) {
+    return AOT_FOREIGN(AOT_ENTERED(call_eigs_fn(fn, arg)));
 }
 #define aot_error_exit() do { AOT_APART(); aot_error_exit(); } while (0)
 /* Painting the name blue: the macro's inner rt_error is the real function;
@@ -848,25 +716,28 @@ static inline void aot_destructure_check(Value *v, int n) {
 static void __attribute__((noinline, cold)) aot_depth_overflow(void) {
     rt_error(EK_LIMIT, g_trace_current_line, "call stack overflow");
 }
-/* A call that starts below this address raises the same error: the stack has
- * run out first. That takes frames bigger than aot_deep_stacks makes room for,
- * or less room than it asks for. 0: not known, so nobody looks. */
-static _Thread_local uintptr_t aot_stack_floor = 0;
-#if defined(__GNUC__) && defined(__x86_64__)
-register uintptr_t aot_stack_pointer __asm__("rsp");
-#else
-#define aot_stack_pointer ((uintptr_t)__builtin_frame_address(0))
-#endif
-static inline int aot_depth_enter(void) {
-    /* inc / cmp / jcc / cmp / jcc on the hot path; the raise is out of line and
-     * cold (the inlined rt_error cost 4.5% on the DMG canary, n=5 vs n=5). */
-    if (__builtin_expect(++aot_depth >= AOT_FRAMES_MAX, 0) || __builtin_expect(aot_stack_pointer < aot_stack_floor, 0)) { AOT_APART(); aot_depth_overflow(); }
-    return 0;
+/* Match IMPORT's cache identity, separately from source-path resolution.
+ * Compute once before initialization and keep the same key for publication:
+ * initializer code can change filesystem state. The VM uses the resolved
+ * spelling only when realpath fails (vm.c IMPORT, abs_path[8192]). */
+enum { AOT_MODULE_CACHE_KEY_CAP = 8192 };
+static void aot_module_cache_key(const char *path, char key[AOT_MODULE_CACHE_KEY_CAP]) {
+    if (!realpath(path, key))
+        snprintf(key, AOT_MODULE_CACHE_KEY_CAP, "%s", path);
 }
-static inline void aot_depth_leave(int *p) { (void)p; aot_depth--; }
-/* The code of a file has a frame, so it counts as a call, as on the VM. */
-static void aot_file_enter(Env *module) { aot_depth_enter(); aot_enter_scope("<module>", module); }
-static void aot_file_leave(int *unused) { aot_frame_leave(unused); aot_depth--; }
+/* The code of a file has a frame, so it counts as a call, as on the VM. Until it
+ * ends, this thread can't load the file again: that is a circular dependency. */
+static void aot_file_enter(EigsSrcBuf *src, Env *module) {
+    char key[AOT_MODULE_CACHE_KEY_CAP];
+    aot_enter_scope("<module>", src, module);
+    aot_module_cache_key(src->file, key);
+    eigs_loading_enter(key);
+}
+static void aot_file_leave(int *unused) {
+    const EigsThread *th = eigs_current;
+    eigs_loading_leave(th->loading_stack[th->loading_count - 1]);
+    aot_frame_leave(unused);
+}
 /* The same if the module that imports another one is being run, and wasn't in the cache. */
 static void __attribute__((unused)) aot_import_leave(int *running) { if (*running) aot_file_leave(running); }
 
@@ -1002,18 +873,18 @@ static inline int aot_lane_end(double bound, int more, int64_t *end) {
     *end = more ? (int64_t)floor(bound) + 1 : (int64_t)ceil(bound);
     return 0;
 }
-/* The passes of a loop in the body are done on trial, and an error that would
- * have stopped the first of them is only seen when the group ends, or before a
- * loop with which AOT_LANE_LOOK passes would have been made since the program
- * looked last. So a loop that makes more than AOT_LANE_PASSES is left alone. */
-#define AOT_LANE_PASSES (UINT64_C(1) << 28)
+/* The passes of a loop in the body are done on trial. An error that would have
+ * stopped the first of them is seen when the program looks for one: when the
+ * group ends, and after every AOT_LANE_LOOK passes of such loops. `left` are
+ * those until the next look, the result is how far this loop goes until then. */
 #define AOT_LANE_LOOK (INT64_C(1) << 12)
-static inline int aot_lane_long(int64_t from, int64_t to, int64_t step, int64_t *left) {
-    if (to < from) return 0;
-    uint64_t passes = ((uint64_t)to - (uint64_t)from) / (uint64_t)step + 1;
-    if (passes > AOT_LANE_PASSES) return 1;
-    *left -= (int64_t)passes;
-    return 0;
+static inline int64_t aot_lane_stop(int64_t at, int64_t to, int64_t step, int64_t *left) {
+    if (to < at) return to;
+    uint64_t more = ((uint64_t)to - (uint64_t)at) / (uint64_t)step;     /* than one pass */
+    if (more < (uint64_t)*left) { *left -= (int64_t)more + 1; return to; }
+    to = (int64_t)((uint64_t)at + (uint64_t)*left * (uint64_t)step);
+    *left = 0;
+    return to;
 }
 /* The place of the element `at` of a buffer; a negative index counts from the
  * end. */
@@ -1102,17 +973,13 @@ static void aot_deep_stacks(void) {
 }
 
 /* ---- lifecycle ---- */
-static Env *aot_boot(void) {
+static Env *aot_boot(EigsSrcBuf *main_file) {
 #ifdef AOT_RECURSES
     aot_deep_stacks();
 #endif
     EigsState *st = eigs_open();           /* new + attach + init runtime + builtins */
     if (!st) { fprintf(stderr, "aot: eigs_open failed\n"); exit(1); }
-    /* Pretend-caught for the whole run (#103, comment at the top): rt_error
-     * records without printing, so it can never walk the NULL VM; every
-     * AOT error exit prints g_error_msg itself via aot_error_exit. */
-    g_try_depth = 1;
-    aot_frame_enter("<module>");
+    aot_frame_enter("<module>", main_file);
     /* #915 (EigenScript v0.41.0): the runtime's observer gate is per-state
      * and armed by compile_ast — which an AOT binary never runs. Left at 0,
      * the LINKED bookkeeping (observer_slot_update et al.) returns early via
@@ -1125,29 +992,15 @@ static Env *aot_boot(void) {
      * costs nothing. eigs_obs_enable() is the runtime's one sanctioned
      * arming path (obs_exec_started is still 0 here, so no history gap). */
     eigs_obs_enable();
-    /* ---- load_file/import path resolution (#86, F-OURO-34) ----
-     * resolve_eigenscript_file_from_ex's chain is anchored on two EigsState
-     * dirs the CLI's main.c sets and eigs_open leaves at the "." default:
-     *   g_script_dir — dirname(argv[1]), the .eigs program's own directory;
-     *   g_exe_dir    — dirname(/proc/self/exe), the eigenscript binary's dir,
-     *                  whose ../lib is the stdlib in a source checkout.
-     * With both at "." every non-cwd step of the chain was dead in a native
-     * binary: `load_file of "lib/int_vector.eigs"` failed anywhere the cwd
-     * didn't happen to contain the file (the EigenMiniSat stop on #86).
-     *
-     * THE RULE: the AOT binary resolves exactly the files the VM would
-     * resolve for `eigenscript <original .eigs>` run from the same cwd. So
-     * both anchors are baked at BUILD time by build.sh — AOT_SCRIPT_DIR is
-     * the absolutized dirname of the compiled program, AOT_EXE_DIR is the
-     * absolutized $EIGS_DIR/src of the runtime it linked (NOT the native
-     * binary's own location: the binary is a stand-in for the original
-     * program, and its imports live next to the SOURCE and that runtime's
-     * stdlib). Measured VM order (v0.39.0 probe, 2026-08-16): cwd-relative
-     * first, then script dir, script parent, exe-dir stdlib roots. The
-     * cwd-relative step stays naturally runtime-dependent — identical on
-     * both sides. Consequence, documented not accidental: a moved/deleted
-     * source tree breaks the binary's load_file the same way it breaks the
-     * VM invocation it mirrors. */
+    /* Where load_file and import start (F-OURO-34, F-OURO-37). The CLI sets
+     * g_script_dir to the program's real folder and g_exe_dir to its own, whose
+     * ../lib is the standard library in a source checkout; eigs_open leaves "."
+     * in both. The binary has to find the files that the VM finds for the same
+     * program, so build.sh bakes in the program's real folder and $EIGS_DIR/src
+     * of the runtime that it links, not the place of the binary. The current
+     * folder is never searched. Calls in other files than the main one start in
+     * the folder of their file (AOT_SOURCE). If the source tree is moved or
+     * deleted, these loads fail, as they would in the VM. */
 #ifdef AOT_SCRIPT_DIR
     snprintf(g_script_dir, sizeof(g_script_dir), "%s", AOT_SCRIPT_DIR);
 #endif
@@ -1473,7 +1326,11 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
  * The value is a VAL_FN because the runtime does not tell a native function
  * which Value was called. The forwarder is the smallest interpreted body that
  * says so: `return __aot_apply of [__aot_self, arguments...]`. Compiled
- * callers recognise it and skip the interpreter (aot_call_closure). */
+ * callers recognise it and skip the interpreter (aot_call_closure).
+ *
+ * A lambda that uses nothing from outside has one record for good. Its value
+ * holds the scope that made it, for what can be asked about that later
+ * (held_env in compile.eigs), and the forwarder has the two as constants. */
 typedef struct AotNested {
     const char *name;          /* source name */
     Value *(*run)(Value *rec, const EigsSlot *args, int argc);  /* owned result */
@@ -1481,7 +1338,9 @@ typedef struct AotNested {
     int nparams, required;
     int by_value;              /* the program reads the name as a value */
     int wants_scope;           /* its body reaches other nested functions */
+    int alone;                 /* it uses nothing from outside */
     EigsChunk *body;           /* the forwarder, compiled at boot */
+    Value *record;             /* if alone */
 } AotNested;
 enum { AOT_REC_SCOPE, AOT_REC_INFO, AOT_REC_SELF, AOT_REC_CAPS };
 enum { AOT_SCOPE_UP, AOT_SCOPE_DEFS };
@@ -1534,6 +1393,24 @@ static Value *aot_make_closure(EigsChunk *body, Env *scope) {
     return fn;
 }
 
+static Value *aot_new_record(Value *scope, const AotNested *info, int ncaps, const EigsSlot *caps);
+/* The source has strings where the two constants belong. */
+static int aot_alone_boot(AotNested *info) {
+    Value **constants = info->body->constants;
+    if (info->body->const_count < 2 || constants[0]->type != VAL_STR || constants[1]->type != VAL_STR) return 0;
+    info->record = aot_new_record(NULL, info, 0, NULL);
+    val_decref(constants[0]);
+    val_decref(constants[1]);
+    val_incref(constants[0] = &aot_apply_fn);
+    constants[1] = make_int((int64_t)(uintptr_t)info->record);
+    return 1;
+}
+/* Evaluate such a lambda in the scope `e`. */
+static Value *aot_lambda_alone(Env *e, const AotNested *info) {
+    env_incref(e);
+    return aot_make_closure(info->body, e);
+}
+
 /* Forwarders are compiled before the program starts, on its first thread:
  * chunks hold names interned by the thread that compiled them. */
 static AotNested *const *aot_nested_tab;
@@ -1545,7 +1422,7 @@ static void aot_nested_boot(AotNested *const *tab) {
     for (; *tab; tab++) {
         if (!(*tab)->by_value) continue;
         (*tab)->body = aot_compile_fn((*tab)->forwarder);
-        if (!(*tab)->body) {
+        if (!(*tab)->body || ((*tab)->alone && !aot_alone_boot(*tab))) {
             fprintf(stderr, "AOT: cannot compile the forwarder for '%s'\n", (*tab)->name);
             exit(1);
         }
@@ -1555,6 +1432,9 @@ static void aot_nested_boot(AotNested *const *tab) {
 /* The record of a closure this program made, or NULL for any other function. */
 static inline Value *aot_fn_record(const Value *fn) {
     if (!AOT_CLOSURES) return NULL;
+    const EigsChunk *body = (const EigsChunk *)fn->data.fn.body;    /* NULL: aot_env_cell */
+    if (body && body->const_count > 1 && body->constants[0] == &aot_apply_fn)
+        return (Value *)(uintptr_t)slot_smi_val(eigs_container_slot(body->constants[1]));
     const Env *e = fn->data.fn.closure;
     if (!e || e->count < 2) return NULL;
     const EigsSlot *v = __atomic_load_n(&e->values, __ATOMIC_ACQUIRE);
@@ -1832,6 +1712,7 @@ static inline EigsSlot *aot_cap(AotCap *c, Env *env, const char *name) {
 static void aot_closure_cleanup(void) {
     for (AotNested *const *t = aot_nested_tab; t && *t; t++) {
         chunk_decref((*t)->body);
+        val_decref((*t)->record);
         (*t)->body = NULL;
     }
 }
@@ -1842,15 +1723,6 @@ static void aot_closure_cleanup(void) {
  * The returned Value is owned. Static Env pointers borrow from these roots,
  * so escaped compiled wrappers keep their module authority after user aliases
  * are replaced. No implementation symbols enter the original-key Env. */
-/* Match IMPORT's cache identity, separately from source-path resolution.
- * Compute once before initialization and keep the same key for publication:
- * initializer code can change filesystem state. The VM uses the resolved
- * spelling only when realpath fails (vm.c IMPORT, abs_path[8192]). */
-enum { AOT_MODULE_CACHE_KEY_CAP = 8192 };
-static void aot_module_cache_key(const char *path, char key[AOT_MODULE_CACHE_KEY_CAP]) {
-    if (!realpath(path, key))
-        snprintf(key, AOT_MODULE_CACHE_KEY_CAP, "%s", path);
-}
 static Env *aot_module_begin(Env *g, const char *hold_name, const char *name) {
     Env *e = env_new(g_builtin_env);
 #ifdef EIGS_MODULE_MEMBER_ERRORS
@@ -2948,13 +2820,6 @@ static inline double aot_dot_range_v(Env *g, Value *A, double sa, double ea, Val
  * predicates (converged/stable/...) read that last-observer's slot — exactly
  * CASE(PREDICATE). Both call the runtime's observer fns, so the VM stays the
  * oracle. (Unboxing is off for observed programs — observation needs the slot.) */
-/* Boxed sibling of aot_observe_num: same store + slot update + last-observer,
- * via the runtime's own observer_slot_update, which handles every value type
- * (containers walk entropy exactly as the VM does — it IS the VM's updater).
- * Added when a module-dict call RHS demoted an observed variable off the
- * numeric class: the boxed store recorded nothing, the history stayed empty,
- * and every predicate answered from an empty window (VM 1 / AOT 0, both rc 0).
- * Takes ownership of val, like the set it replaces. */
 /* The runtime files the history of a name (`prev of x`, `what is x at L`) under
  * the copy of the name that belongs to the thread that compiled the code. The
  * program is compiled on the first thread, `eval` text on the one that runs it.
@@ -2993,35 +2858,6 @@ static void aot_record_slot(Env *e, int idx, const char *entry) {
     if (s) trace_record_obs(aot_history_key(entry, &key), observer_slot_snapshot(s));
     env_dump_unlock(e);
 }
-static void aot_observe_val(Env *e, const char *name, Value *val, const char *entry) {
-    /* Hold a ref across the store: env_set_local_owned consumes val, and for a
-     * numeric Value slot_from_value collapses it -- reading it afterwards for
-     * the observer update was use-after-free. The symptom was subtle, not a
-     * crash: trajectories agreed for four samples and split on the fifth (VM
-     * `diverging`, AOT `moving`), because the freed box's bytes still LOOKED
-     * like a plausible number. */
-    val_incref(val);
-    env_set_local_owned(e, name, val);
-    int oidx = -1, odepth = 0;
-    Env *oe = env_resolve_chain(e, name, env_hash_name(name), &oidx, &odepth);
-    if (g_unobserved_depth != 0) {
-        /* EigenScript#1049: an elided assignment still contributes to the
-         * binding's value window.  `unobserved` suppresses entropy work, the
-         * last-observer alias and trace snapshots, not these O(1) samples. */
-        if (oe && oidx >= 0 && val && val->type != VAL_NULL)
-            observer_slot_sample_gated(oe, oidx, val);
-        val_decref(val);
-        return;
-    }
-    if (oe && oidx >= 0 && val && val->type != VAL_NULL) {
-        observer_slot_update(oe, oidx, val);
-        g_last_obs_slot_env = oe;
-        g_last_obs_slot_idx = oidx;
-        aot_record_slot(oe, oidx, entry);
-    }
-    val_decref(val);
-}
-
 typedef struct AotAssignCount { const char *name; long long count; } AotAssignCount;
 static AotAssignCount *aot_assign_counts = NULL;
 static int aot_assign_counts_n = 0;
@@ -3048,25 +2884,6 @@ static long long aot_assign_count_add(const char *name, int n) {
     long long total = *aot_assign_count_slot(name) += n;
     if (threads) pthread_mutex_unlock(&aot_assign_count_lock);
     return total;
-}
-static void aot_observe_num(Env *e, const char *name, double val, const char *entry) {
-    env_set_local_owned(e, name, make_float(val));
-    int oidx = -1, odepth = 0;
-    Env *oe = env_resolve_chain(e, name, env_hash_name(name), &oidx, &odepth);
-    if (g_unobserved_depth != 0) {
-        /* Mirror OBSERVE_{ASSIGN_LOCAL,NAME_POST}: see the boxed path. */
-        if (oe && oidx >= 0) observer_slot_sample_numeric_gated(oe, oidx, slot_from_f64(val));
-        return;
-    }
-    if (oe && oidx >= 0) {
-        observer_slot_update_numeric(oe, oidx, slot_from_f64(val));
-        g_last_obs_slot_env = oe;
-        g_last_obs_slot_idx = oidx;
-        /* `where/why/how is x at L`: stamp the slot's entropy/dH onto the most
-         * recent trace history entry (created by aot_trace_assign just before
-         * this call), exactly like OBSERVE_NAME_POST under g_trace_obs_hist. */
-        aot_record_slot(oe, oidx, entry);
-    }
 }
 /* #871, mirrored from the VM's vm_pred_unobserved: a predicate asked inside an
  * `unobserved:` block cannot be answered, and the block's depth is DYNAMIC so
@@ -3660,33 +3477,39 @@ static inline double aot_get_num_sh(Env *l, Env *g, const char *name,
     return aot_num_ck_at(aot_get_sh(l, g, name), site);
 }
 
-/* Numeric env write. The cached arm writes the slot in place — no box, no
- * lookup — and bumps assign_counts exactly as env_set_local_hashed does
+/* Numeric env write, consuming the slot. The cached arm writes it in place — no
+ * box, no lookup — and bumps assign_counts exactly as env_set_local_hashed does
  * (`when is x` reads that counter). Local-only, matching env_set_local_owned:
  * a cache whose home is not `e` itself does not qualify. */
-static inline void aot_set_num_ic(Env *e, const char *name,
-                                  AotNameIC *c, double d) {
+static inline void aot_set_slot_ic(Env *e, const char *name,
+                                   AotNameIC *c, EigsSlot number) {
     if (__builtin_expect(c->home != NULL && c->depth == 0
                          && c->idx < e->count && e->names[c->idx] == c->iname
                          && !g_vm_multithreaded, 1)) {
         EigsSlot *sp = &e->values[c->idx];
         slot_decref(*sp);
-        *sp = slot_from_f64(d);
+        *sp = number;
         if (e->assign_counts) e->assign_counts[c->idx]++;
         return;
     }
     if (g_vm_multithreaded) {              /* threads share the cache */
-        env_set_local_hashed_slot(e, name, 0, slot_from_f64(d));
+        env_set_local_hashed_slot(e, name, 0, number);
+        slot_decref(number);
         return;
     }
     if (!c->h) c->h = env_hash_name(name);
-    env_set_local_hashed_slot(e, name, c->h, slot_from_f64(d));
+    env_set_local_hashed_slot(e, name, c->h, number);
+    slot_decref(number);
     int idx = aot_env_hash_find(&e->hash, name, c->h, e->names);
     if (idx >= 0) {
         c->start = e; c->home = e; c->idx = idx; c->depth = 0;
         c->iname = e->names[idx];
         c->sver = e->binding_version; c->tver = c->sver;
     }
+}
+
+static inline void aot_set_num_ic(Env *e, const char *name, AotNameIC *c, double d) {
+    aot_set_slot_ic(e, name, c, slot_from_f64(d));
 }
 
 /* Boxed env write, local-only (env_set_local_owned's contract). The cached arm
@@ -3718,6 +3541,51 @@ static inline void aot_set_ic(Env *e, const char *name, AotNameIC *c, Value *val
         c->iname = e->names[idx];
         c->sver = e->binding_version; c->tver = c->sver;
     }
+}
+
+/* The index in `e` of the variable that aot_set_ic has just stored there. */
+static inline int aot_stored_at(Env *e, const char *name, const AotNameIC *c) {
+    if (__builtin_expect(!g_vm_multithreaded && c->home != NULL, 1)) return c->idx;
+    int idx = -1, depth = 0;
+    env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
+    return idx;
+}
+/* An assignment that the observer sees, through the runtime's own updaters. They
+ * take every type of value, so whatever a variable holds, its history has no
+ * gaps. `entry` is for aot_record_slot. An assignment in an `unobserved` block
+ * still counts for the variable's window of values (EigenScript#1049); it does
+ * no entropy work and leaves the last observed variable as it is. */
+static void aot_observed_slot(Env *e, const char *name, AotNameIC *c, EigsSlot number, const char *entry) {
+    slot_incref(number);
+    aot_set_slot_ic(e, name, c, number);
+    int idx = aot_stored_at(e, name, c);
+    if (idx >= 0 && g_unobserved_depth != 0) observer_slot_sample_numeric_gated(e, idx, number);
+    else if (idx >= 0) {
+        observer_slot_update_numeric(e, idx, number);
+        g_last_obs_slot_env = e;
+        g_last_obs_slot_idx = idx;
+        aot_record_slot(e, idx, entry);
+    }
+    slot_decref(number);
+}
+static void aot_observed_val(Env *e, const char *name, AotNameIC *c, Value *val, const char *entry) {
+    if (val && val_is_number(val)) {
+        aot_observed_slot(e, name, c, slot_from_value(val), entry);
+        return;
+    }
+    val_incref(val);                       /* the store takes the caller's */
+    aot_set_ic(e, name, c, val);
+    int idx = aot_stored_at(e, name, c);
+    if (idx >= 0 && val && val->type != VAL_NULL) {
+        if (g_unobserved_depth != 0) observer_slot_sample_gated(e, idx, val);
+        else {
+            observer_slot_update(e, idx, val);
+            g_last_obs_slot_env = e;
+            g_last_obs_slot_idx = idx;
+            aot_record_slot(e, idx, entry);
+        }
+    }
+    val_decref(val);
 }
 
 /* Unary minus on a boxed value — the VM's OP_NEG exactly: negate a number
@@ -4081,6 +3949,12 @@ static inline void aot_tmp_drain(void) {
     while (aot_tmp_n > 0) { Value *v = aot_tmp_v[--aot_tmp_n]; if (v) val_decref(v); }
 }
 static inline int aot_tmp_mark(void) { return aot_tmp_n; }
+static inline void aot_tmp_free(void) {
+    if (aot_tmp_n) return;
+    free(aot_tmp_v);
+    aot_tmp_v = NULL;
+    aot_tmp_cap = 0;
+}
 static __attribute__((noinline)) void aot_tmp_drain_slow(int m) {
     while (aot_tmp_n > m) { Value *v = aot_tmp_v[--aot_tmp_n]; if (v) val_decref(v); }
 }
@@ -4119,56 +3993,50 @@ static inline Value *aot_settle_owned(Value *arg, Value *res) {
 static Value *aot_closure_run(Value *arg);
 static Value *aot_run_callback(BuiltinFn wrapper, BuiltinFn fn, Value *arg) {
     AotCallback cb = {.prev = aot_callback_top, .try_depth = aot_try_n,
-                      .loop_mark = aot_for_owned_top, .silence_mark = aot_silence_top};
-    /* When interpreted code calls, its frame is the top one, and this is a call
-     * with a count of quiet passes of its own (aot_quiet_begin). For a closure
-     * the forwarder's frame has seen to that. */
-    int quiet = g_loop_stall_count;
-    if (wrapper != aot_closure_run && eigs_current->vm && g_vm.frame_count
-        && g_vm.frames[g_vm.frame_count - 1].chunk->code != aot_silence_code)
-        g_loop_stall_count = 0;
+                      .loop_mark = aot_for_owned_top};
+    int frame_n = aot_error_frame_n, quiet = g_loop_stall_count, tmp = aot_tmp_mark(), silent = 0;
+    if (eigs_current->vm && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &aot_silence_chunk) {
+        /* A builtin calls that compiled code has called. Its frame gives way, so
+         * that this function can list the calls (aot_frames_enter). */
+        silent = g_vm.frame_count--;
+    } else if (eigs_current->vm && g_vm.frame_count > frame_n) {
+        /* Interpreted code calls, and its frame is the top one. The function
+         * gets the next number, and what it starts with is its caller's. */
+        const CallFrame *by = &g_vm.frames[g_vm.frame_count - 1];
+        g_trace_current_line = g_vm.current_line;       /* it can be that of another call */
+        aot_error_frame_n = g_vm.frame_count;
+        aot_error_frames[aot_error_frame_n - 1] = (AotErrorFrame){
+            "", by->chunk->src ? by->chunk->src : &aot_no_source, g_trace_current_line, 1, NULL};
+        /* Its count of quiet passes is its own (aot_quiet_begin). For a closure
+         * the forwarder's frame has seen to that. */
+        if (wrapper != aot_closure_run) g_loop_stall_count = 0;
+    }
     cb.single_list = wrapper == aot_single_list_target;
     aot_single_list_target = NULL;
-    /* A worker has no `<module>` frame, so it can go one call deeper. */
-    if (!cb.prev && value_owner()) {
-        aot_depth = -1;
 #ifdef AOT_RECURSES
-        if (!aot_stack_floor) aot_know_stack(1);
+    if (!cb.prev && value_owner() && !aot_stack_floor) aot_know_stack(1);
 #endif
-    }
-    int frame_n = aot_error_frame_n, depth = aot_depth, tmp = aot_tmp_mark();
-    cb.frames = frame_n;
-    if (eigs_current->vm) cb.vm_frames = g_vm.frame_count;
     long tensor_mark = aot_tframe_enter();
-    int runtime_try_depth = g_try_depth;
-    Env *call_env = g_builtin_call_env;
-    int unobs = g_unobserved_depth, line = g_trace_current_line;
     aot_callback_top = &cb;
     Value *result;
     if (setjmp(cb.handler) == 0) {
         result = aot_settle_owned(arg, AOT_FOREIGN(fn(arg)));
     } else {
-        aot_error_frame_n = frame_n;
-        aot_depth = depth;
-        g_try_depth = runtime_try_depth;
-        g_builtin_call_env = call_env;
-        g_unobserved_depth = unobs;
+        /* The line, the environment and `unobserved` go back to what they were
+         * where the error is caught. */
         aot_tmp_drain_to(tmp);
         aot_tframe_leave(&tensor_mark);
-        /* The VM thunk may have changed the live trace line at callback
-         * entry. Restore it without changing the compiled caller's frame. */
-        g_trace_current_line = line;
         result = make_null();
-        /* Nothing on this thread catches the error: it ends the worker. A value
-         * kept for a handler would reach thread_join as a thrown one, with
-         * the line of the worker instead of the join. */
-        if (!cb.prev && value_owner() && g_error_kind != EK_USER && !vm_error_has_handler())
-            eigs_clear_error_value();
     }
-    if (!cb.prev && value_owner()) {        /* a worker ends */
+    if (!cb.prev && value_owner()) {                            /* a worker ends */
         aot_drop_spare_envs();
-        aot_forget_passed();
+        aot_tmp_free();
     }
+    if (silent) {
+        g_vm.frame_count = silent;
+        aot_silence_frame(&g_vm.frames[silent - 1]);
+    }
+    aot_error_frame_n = frame_n;
     g_loop_stall_count = quiet;
     aot_callback_top = cb.prev;
     return result;
@@ -4558,7 +4426,6 @@ static Value *aot_task_spawn_no_loop(Value *arg) {
 static void aot_replace_builtins(void) {
     aot_set(g_builtin_env, "task_spawn", make_builtin(aot_task_spawn_no_loop));
     aot_set(g_builtin_env, "spawn", make_builtin(aot_spawn));
-    aot_set(g_builtin_env, "throw", make_builtin(aot_throw));
 }
 static void aot_args(int argc, char **argv) {
     char **shifted = (char**)malloc(((size_t)argc + 1) * sizeof(char*));
@@ -5060,6 +4927,14 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
     val_decref(table);
     return aot_call_closure(fn, rec, ctx, 1);
 }
+/* A handler that is a compiled function or an ordinary builtin doesn't need the
+ * VM's list of calls. */
+static inline int aot_needs_calls(const Value *fn);
+static inline Value *aot_run_dispatch(const Value *fn, Value *lst) {
+    if (fn && fn->type == VAL_BUILTIN && !aot_needs_calls(fn))
+        return AOT_FOREIGN(AOT_GATED(builtin_dispatch, lst));
+    return AOT_FOREIGN(AOT_FROM_HERE(AOT_ENTERED(AOT_GATED_VM(builtin_dispatch, lst))));
+}
 /* The builtin's path. Its handler takes one argument, also when that is a
  * list and the handler is a compiled function of several parameters. A native
  * handler that returns its argument returns it without a reference of its own:
@@ -5068,7 +4943,7 @@ static Value *aot_dispatch_closure(Value *fn, Value *table, Value *ctx) {
 static Value *aot_dispatch_builtin(Value *fn, Value *lst, Value *ctx) {
     int native = fn && fn->type == VAL_BUILTIN;
     if (native) aot_single_arg(fn, ctx);
-    Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, lst)));
+    Value *res = aot_run_dispatch(fn, lst);
     aot_single_list_target = NULL;
     if (g_exit_requested) exit(g_exit_code);
     if (native && res == ctx) val_incref(res);
@@ -5087,7 +4962,7 @@ static Value *aot_dispatch_named(Value *arg) {
         if (fn && fn->type == VAL_BUILTIN) aot_single_arg(fn, list_get_view(arg, 2, &ctx_view));
     }
     int interpreted = fn && fn->type == VAL_FN;
-    Value *res = AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_dispatch, arg)));
+    Value *res = aot_run_dispatch(fn, arg);
     aot_single_list_target = NULL;
     return interpreted ? aot_settle_owned(arg, res) : res;
 }
@@ -5366,7 +5241,6 @@ static Value *aot_call_fn(Value *fn, Value *arg) {
         arg = whole;
     }
     Value *res = aot_call_eigs_fn(fn, arg);
-    if (g_exit_requested) exit(g_exit_code);
     val_decref(arg);
     val_decref(fn);
     if (g_has_error) {
@@ -5435,7 +5309,7 @@ static Value *aot_sort_by(Value *arg) {
         rec = aot_fn_record(key);
     }
     if (!rec || aot_rec_info(rec)->nparams != 1)
-        return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(builtin_sort_by, arg)));
+        return AOT_FOREIGN(AOT_FROM_HERE(AOT_ENTERED(AOT_GATED_VM(builtin_sort_by, arg))));
     Value *outer = aot_key_rec, *pair = make_list_heap(2);
     val_incref(key);
     list_append_reserved_owned(pair, slot_read_owned(list_slot(arg, 0)));
@@ -5448,20 +5322,11 @@ static Value *aot_sort_by(Value *arg) {
     val_decref(key);
     return res;
 }
-/* (round 144, #191) Builtins that RUN THE VM (sandbox_run, vm_run_bytecode)
- * execute under the linked interpreter, where the VM's own error printing
- * is safe and is what the oracle prints: a descriptor's uncaught error
- * prints "Error path:N: ..." (CHECK_ERROR's deferred flush) before
- * sandbox_run turns it into {ok: 0}. aot_boot's process-wide g_try_depth
- * = 1 (the pretend-caught that keeps rt_error off the NULL VM) silenced
- * those prints too -- 33 stderr lines missing on corpus test_sandbox_budget.
- * Inside such a call the depth is 0, as in the VM; an error that ESCAPES
- * the call was already printed by the VM (immediately, or via the flush),
- * so the exit here does not print it a second time. */
 Value *builtin_sandbox_run(Value *arg);
 Value *builtin_vm_run_bytecode(Value *arg);
 Value *builtin_eval(Value *arg);
 Value *builtin_load_file(Value *arg);
+Value *builtin_throw(Value *arg);
 Value *builtin_must_not_yield(Value *arg);
 Value *builtin_numerical_grad(Value *arg);
 Value *builtin_numerical_grad_rows(Value *arg);
@@ -5479,114 +5344,18 @@ static inline int aot_runs_code(const Value *fn) {
         if (fn->data.builtin == runs[i]) return 1;
     return 0;
 }
-/* (round 188, #203) the compiled caller of a VM builtin that runs a chunk has
- * no VM frame, so a child's uncaught error printed its own frames and
- * stopped: the VM prints the HOST frame too (`at <module> (<path>:100)`). A
- * synthetic frame -- a chunk named after the compiled caller, one code byte
- * and a one-entry line table holding the call line -- is pushed around the
- * call so vm_print_stack_trace prints the same line. It is popped before any
- * error handling, so a longjmp to an AOT handler never leaves it behind. */
-/* Where `import` and `load_file` in text start to look: in the folder of the
- * file whose code runs the text. NULL if that is the main file, whose folder
- * the runtime knows; the path of any other file is absolute. */
-static char *aot_current_folder(void) {
-    const char *file = aot_current_file(), *end = file[0] == '/' ? strrchr(file, '/') : NULL;
-    if (!end) return NULL;
-    size_t n = end == file ? 1 : (size_t)(end - file);
-    char *folder = xmalloc(n + 1);
-    memcpy(folder, file, n);
-    folder[n] = 0;
-    return folder;
+/* These are called with the VM's list of calls filled in (AOT_ENTERED), and so
+ * is `throw`, which writes the calls into the error that it raises. */
+static inline int aot_needs_calls(const Value *fn) {
+    return fn->data.builtin == builtin_throw || aot_runs_code(fn);
 }
 static Value *aot_call_vm_builtin(Value *fn, Value *arg) {
-    if (fn->data.builtin == builtin_sandbox_run || fn->data.builtin == builtin_vm_run_bytecode || fn->data.builtin == builtin_eval) {
-        Env *saved_call_env = g_builtin_call_env;
-        Env *caller_env = aot_code_env();
-        /* A compiled callback may be inside a VM builtin's synthetic catch
-         * frame. In that case the VM defers all reporting to the native
-         * boundary, even when the native program has no catch. */
-        int native_reports = vm_error_has_handler();
-        int handled = aot_try_n > 0 || (aot_callback_top && !value_owner());
-        int pushed = 0, line = g_trace_current_line;
-        EigsChunk host = {0};
-        /* The per-state VM is created by the first vm_execute (vm_init); a
-         * program whose FIRST VM entry is this call has eigs_current->vm ==
-         * NULL here, and g_vm is (*eigs_current->vm): the first cut read
-         * frame_count through it and died (test_host_frame_line,
-         * test_sandbox_allow: rc 139 before any output). Create it with an
-         * empty eval -- the module frame the VM would have had exists from
-         * the program's first statement, so the host frame must exist for
-         * the first call too. (`eval of ""` compiles to nothing and never
-         * enters the VM -- measured: the first trace still said line 0 with
-         * no host frame -- so the probe is a constant expression.) */
-        if (!eigs_current->vm) {
-            /* the probe's own OP_LINE overwrites the shared trace line
-             * (measured: the first trace said line 1); AOT_FOREIGN restores */
-            Value *_es = make_str("0");
-            Value *_er = AOT_FOREIGN(builtin_eval(_es));
-            if (_er && _er != _es) val_decref(_er);
-            val_decref(_es);
-        }
-        if (eigs_current->vm && g_vm.frame_count < VM_FRAMES_MAX) {
-            CallFrame *hf = &g_vm.frames[g_vm.frame_count++];
-            memset(hf, 0, sizeof *hf);
-            const AotErrorFrame *caller = aot_error_frame_n ? &aot_error_frames[aot_error_frame_n - 1] : NULL;
-            host.name = (char *)(caller ? caller->name : "<module>");
-            host.src = srcbuf_new("", aot_current_file());
-            host.src->resolve_dir = aot_current_folder();
-            host.code = aot_host_code;
-            host.lines = &line;
-            host.lines_len = 1;
-            hf->chunk = &host;
-            hf->ip = aot_host_code + 1;
-            hf->env = caller_env;
-            hf->fn_env = caller_env;
-            hf->bp = g_vm.sp;
-            /* The runtime now decides whether a user throw is caught by
-             * inspecting frame try_count (not the aggregate g_try_depth).
-             * This synthetic host frame represents the enclosing native
-             * try, so expose its handler just as the VM module frame does.
-             * In a callback the error is passed on, and reported at the end. */
-            hf->try_count = handled;
-            pushed = 1;
-        }
-        /* (round 153) inside an AOT `try` the VM must not print either:
-         * the depth mirrors an enclosing handler, as the VM's g_try_depth
-         * counts enclosing try blocks. */
-        g_try_depth = handled;
-        /* the VM reports a descriptor's error at the HOST call line
-         * (g_vm.current_line, kept fresh by the host's OP_LINE); the AOT's
-         * stamp is that line, so hand it to the VM before the run */
-        if (eigs_current && eigs_current->vm) g_vm.current_line = g_trace_current_line;
-        g_builtin_call_env = caller_env;
-        Value *res = AOT_FOREIGN(AOT_GATED_VM(fn->data.builtin, arg));
-        g_builtin_call_env = saved_call_env;
-        if (pushed && g_vm.frame_count > 0 && g_vm.frames[g_vm.frame_count - 1].chunk == &host)
-            g_vm.frame_count--;
-        srcbuf_decref(host.src);
-        g_try_depth = 1;
-        if (g_exit_requested) exit(g_exit_code);
-        if (g_has_error) {
-            /* (round 188) the child's error is the HOST's error at this
-             * call: under an AOT `try` it reaches the handler (the VM's host
-             * `try` catches it, rc 0); uncaught it prints and exits 1. The
-             * report was already printed by the child's dispatch loop when
-             * no handler was active (g_try_depth mirrored aot_try_n). In a
-             * callback the caller takes it: on a worker, thread_join.
-             * aot_finish_call releases the operands and raises it. */
-            if (aot_try_n == 0 && !native_reports && !aot_callback_top && !aot_is_passed()) {
-                int reported = !g_error_print_pending;   /* the text ran: the synthetic frame is listed */
-                if (!reported) { g_error_print_pending = 0; fprintf(stderr, "%s\n", g_error_msg); }
-                aot_finish_report(aot_error_frame_n - reported);
-            }
-        }
-        return res;
-    }
-    if (fn->data.builtin == builtin_sort_by) return aot_sort_by(arg);
-    if (fn->data.builtin == builtin_dispatch) return aot_dispatch_named(arg);
-    if (AOT_SPAWNS && aot_code_env_waits() && !aot_runs_code(fn))     /* it needs none */
-        return AOT_FOREIGN(AOT_GATED(fn->data.builtin, arg));
-    return AOT_FOREIGN(AOT_FROM_HERE(AOT_GATED(fn->data.builtin, arg))); /* #1637 bool gate */
+    BuiltinFn run = fn->data.builtin;
+    if (run == builtin_sort_by) return aot_sort_by(arg);
+    if (run == builtin_dispatch) return aot_dispatch_named(arg);
+    if (aot_needs_calls(fn))
+        return AOT_FOREIGN(AOT_FROM_HERE(AOT_ENTERED(AOT_GATED_VM(run, arg)))); /* #1637 bool gate */
+    return AOT_FOREIGN(AOT_GATED(run, arg));
 }
 
 static Value *aot_call_dispatch(Value *fn, Value *arg) {
@@ -5634,4 +5403,15 @@ static Value *aot_reduce_slice(Value *fn, Value *target, AotSliceBounds bounds) 
     val_decref(target);
     return aot_call_dispatch(fn, aot_single_arg(fn, arg));
 }
+
+/* The stores of the generated code. Each place writes one name and remembers
+ * where the variable is (#510). */
+#define aot_set(e, name, val) \
+    ({ static AotNameIC __store; aot_set_ic(e, name, &__store, val); })
+#define aot_observe_val(e, name, val, entry) \
+    ({ static AotNameIC __store; aot_observed_val(e, name, &__store, val, entry); })
+#define aot_observe_num(e, name, val, entry) \
+    ({ static AotNameIC __store; aot_observed_slot(e, name, &__store, slot_from_f64(val), entry); })
+#define aot_observe_int(e, name, val, entry) \
+    ({ static AotNameIC __store; aot_observed_slot(e, name, &__store, slot_from_int(val), entry); })
 #endif /* AOT_RT_H */

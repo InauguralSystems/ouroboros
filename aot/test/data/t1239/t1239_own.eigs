@@ -1,0 +1,7 @@
+_secret is 4
+define load_file(p) as:
+    return "own of the module " + p
+define go(x) as:
+    return [load_file of "part.eigs", _secret]
+define computed(name) as:
+    return load_file of (name + ".eigs")

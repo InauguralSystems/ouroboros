@@ -8,8 +8,7 @@
 #   VM   26 / stdlib-child-done / main-done            rc 0
 #   AOT  MAIN-DIR-UTF8-SHADOW / undefined variable 'utf8_len'   rc 1
 # and with the child not calling into the stdlib file, both rc 0 with
-# different stdout -- the silent-wrong class. The splicer now rewrites the
-# child's literal to the absolute stdlib path it resolved (step 1 on both
-# sides), exactly as it already did for nested-position literals.
+# different stdout -- the silent-wrong class. A call names its file now
+# (AOT_SOURCE), and the runtime starts in the child's folder, as in the VM.
 load_file of "data/lf147_sub/stdlib_child.eigs"
 print of "main-done"

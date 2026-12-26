@@ -1,0 +1,15 @@
+# load_file in the code of an imported module starts in that module's folder,
+# whenever the code runs. Compiled code started in the main program's folder, and
+# there is a file of the same name in it.
+load_file of "data/t1222/start.eigs"
+define last_part(path) as:
+    return (split of [path, "/"])[-1]
+print of ["main", (_t1222_get of 0), (t1222_tool.while_importing)]
+for run in [t1222_tool.direct, t1222_tool.twice, t1222_tool.nested, t1222_tool.as_value, t1222_tool.by_text, t1222_tool.in_default]:
+    print of (run of 0)
+print of ["main again", (_t1222_get of 0)]
+for run in [t1222_tool.missing, t1222_tool.fails]:
+    try:
+        run of 1
+    catch e:
+        print of [(split of [e.message, "'"])[0], last_part of e.file, e.line, [[f.function, last_part of f.file, f.line] for f in e.frames]]

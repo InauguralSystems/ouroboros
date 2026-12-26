@@ -1,0 +1,2 @@
+define look(k) as:
+    return [shared[0], len of shared, grow of k, len of shared]

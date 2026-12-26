@@ -1,0 +1,2 @@
+- A file that is loaded while a compiled program runs finds the program's functions also when `eval` text loads it, or another such file. It raised `undefined variable`, or the program was refused.
+- The functions of such a file see each buffer and matrix that the program assigns after loading the file. They went on with the old one, without an error.

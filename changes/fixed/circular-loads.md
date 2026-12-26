@@ -1,0 +1,1 @@
+- Loading a file or module again while it runs raises "circular dependency" in compiled programs, as in the interpreter. If the file was built into the program, it ran once more.

@@ -10,7 +10,7 @@
 # also shadows the subdir and project-root (eigs.json) steps, so a splicer
 # that consulted the cwd at ANY step goes red here.
 #
-# Four assertions, each with a stated failure mode:
+# Five assertions, each with a stated failure mode:
 #   1. the shadow is LIVE: a control program in B loading "inc.eigs" prints
 #      CWD-COPY on the VM (a deleted/renamed shadow makes the diff vacuous);
 #   2. the VM, run from B, prints the A copies (the pin's rule -- an oracle
@@ -26,7 +26,11 @@
 #      `child-done|main-done` rc 0 vs AOT `MAIN-DIR-LIB-TEST|undefined
 #      variable 'assert_eq'` rc 1 (and both rc 0 without the assert_eq
 #      call -- the silent-wrong class). The C/control.eigs check keeps the
-#      decoy provably live on the VM.
+#      decoy provably live on the VM;
+#   5. `import list` finds the runtime's own lib/list.eigs, although an
+#      installed library in $HOME has a list.eigs, which the VM looks for
+#      first (eigs_import_resolve). A module that only that library has is
+#      found there.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 EIG="${EIGS:-../../EigenScript/src/eigenscript}"
@@ -88,5 +92,22 @@ got4=$(cd "$T/C" && timeout 60 "$T/prog_c_bin" 2>&1); got4_rc=$?
 if [ "$ref4" != "$got4" ] || [ "$ref4_rc" -ne "$got4_rc" ]; then
   echo "FAIL: load_file_shadow (stdlib step from a spliced child: VM rc=$ref4_rc '$(printf '%s' "$ref4" | tr '\n' '|')' AOT rc=$got4_rc '$(printf '%s' "$got4" | tr '\n' '|')' -- the child's literal was resolved from the MAIN directory)"; fail=1
 fi
-if [ "$fail" -eq 0 ]; then echo "PASS: load_file_shadow (A/B layout from the shadowing cwd + stdlib-from-child layout, 4 assertions)"; fi
+# 5. an installed library comes after the runtime's own
+mkdir -p "$T/D" "$T/H/.local/lib/eigenscript"
+printf 'define from_home(n) as:\n    return n\n' > "$T/H/.local/lib/eigenscript/list.eigs"
+printf 'define where_from(n) as:\n    return "HOME-LIBRARY"\n' > "$T/H/.local/lib/eigenscript/only_there.eigs"
+printf 'import only_there\nimport list\nprint of (only_there.where_from of 1)\nprint of (has_key of [list, "from_home"])\n' > "$T/D/prog.eigs"
+want5=$(printf 'HOME-LIBRARY\nfalse')
+ref5=$(cd "$T/D" && HOME="$T/H" timeout 60 "$EIG_ABS" prog.eigs 2>&1); ref5_rc=$?
+if [ "$ref5" != "$want5" ] || [ "$ref5_rc" -ne 0 ]; then
+  echo "FAIL: load_file_shadow (VM: rc=$ref5_rc, got '$(printf '%s' "$ref5" | tr '\n' '|')' for modules of an installed library)"; fail=1
+fi
+if ! HOME="$T/H" bash build.sh "$T/D/prog.eigs" "$T/prog_d_bin" >"$T/build_d.log" 2>&1; then
+  echo "FAIL: load_file_shadow (BUILD FAIL, installed library)"; tail -3 "$T/build_d.log"; exit 1
+fi
+got5=$(cd "$T/D" && HOME="$T/H" timeout 60 "$T/prog_d_bin" 2>&1); got5_rc=$?
+if [ "$ref5" != "$got5" ] || [ "$ref5_rc" -ne "$got5_rc" ]; then
+  echo "FAIL: load_file_shadow (installed library: VM rc=$ref5_rc '$(printf '%s' "$ref5" | tr '\n' '|')' AOT rc=$got5_rc '$(printf '%s' "$got5" | tr '\n' '|')')"; fail=1
+fi
+if [ "$fail" -eq 0 ]; then echo "PASS: load_file_shadow (A/B layout from the shadowing cwd, stdlib from a child, installed library; 5 assertions)"; fi
 exit "$fail"

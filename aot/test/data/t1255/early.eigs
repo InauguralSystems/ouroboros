@@ -1,0 +1,8 @@
+try:
+    print of (first of 1)
+catch e:
+    print of e.message
+try:
+    print of (sums of 2)
+catch e:
+    print of e.message

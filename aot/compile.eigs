@@ -273,7 +273,7 @@ define collect_obs_names(node) as:
                 obs_census_operand of node[2]
                 collect_obs_names of node[2]
                 return 0
-            if OBS_OPAQUE_BUILTINS[(outer_name of c[1])] == 1:
+            if OBS_OPAQUE_BUILTINS[meant_builtin of c] == 1:
                 g_obs_all is 1
         collect_obs_names of node[1]
         collect_obs_names of node[2]
@@ -282,13 +282,56 @@ define collect_obs_names(node) as:
         collect_obs_names of node[k]
     return 0
 
+# The parameters that the function being emitted only reads. The observer never
+# saw them, because passing a value assigns nothing, and nothing looks for them
+# by name.
+G_ONLY_READ is {}
+define only_read(fn) as:
+    local found is {}
+    if g_text_fns[fn[1]] != null:
+        return found
+    local other is {}
+    note_other_uses of [fn[3], other]
+    local defaults is fn_defaults of fn
+    if defaults != null:
+        for value in defaults:
+            note_other_uses of [value, other]
+    for param in fn[2]:
+        if other[param] != 1:
+            found[param] is 1
+    return found
+# The names that code does something else with than read the variable: bind it
+# or ask about it. Other strings in the tree do no harm.
+define note_other_uses(node, out) as:
+    if (type of node) == "str":
+        out[node] is 1
+    if ((type of node) != "list") or ((len of node) == 0):
+        return 0
+    local kind is node[0]
+    if (kind == "ident") or (kind == "capbind") or (kind == "_scoped_lambda"):
+        return 0
+    if kind == "interrogate":
+        return collect_idents_all of [node, out]
+    if kind == "call":
+        if ((unwrap of node[1])[0] == "predicate") or ((observer_question of node) == 1):
+            return collect_idents_all of [node, out]
+    if kind == "dot":
+        return note_other_uses of [node[1], out]
+    if kind == "destructure":
+        for name in node[1]:
+            out[name] is 1
+        return note_other_uses of [node[2], out]
+    for part in node:
+        note_other_uses of [part, out]
+    return 0
+
 # Is NAME subject to observer bookkeeping in the CURRENT scope's regime?
 # THE drop-in for `g_observed == 1` at every site that decides a NAME's
 # storage. Strictly narrower than the flag -- obs_name(n) == 1 implies
 # g_observed == 1 -- so no site can start observing where the flag did not,
 # and the un-named half compiles exactly like an unobserved program.
 define obs_name(n) as:
-    if g_observed != 1:
+    if (g_observed != 1) or (G_ONLY_READ[n] == 1):
         return 0
     if g_obs_all == 1:
         return 1
@@ -693,7 +736,7 @@ define outer_name(name) as:
 define mentions_builtin(node, name) as:
     if (nst_is_node of node) == 0:
         return 0
-    if (node[0] == "ident") and ((outer_name of node[1]) == name):
+    if (meant_builtin of node) == name:
         return 1
     if (node[0] == "func") and (list_contains of [node[2], name]):
         return 0
@@ -701,6 +744,123 @@ define mentions_builtin(node, name) as:
         if (mentions_builtin of [part, name]) == 1:
             return 1
     return 0
+
+# The builtins that run code, start threads or show what the observer knows
+# change how all of a program is compiled, and they are found by their names.
+# But a function, a parameter or a loop's variable can have such a name too.
+# Before anything looks for the builtin, the uses that mean one of those are
+# marked, unless the program also uses the builtin as a value: the variable
+# could hold it then.
+LOOKED_FOR is {"eval": 1, "load_file": 1, "vm_run_bytecode": 1, "sandbox_run": 1, "spawn": 1, "task_spawn": 1, "classify": 1, "state_at": 1, "get_observer_thresholds": 1, "record_history": 1}
+define meant_builtin(node) as:
+    if node[0] != "ident":
+        return ""
+    if (len of node) == 3:
+        if (type of node[2]) == "str":
+            if node[2] == "own":
+                return ""
+    return outer_name of node[1]
+
+define mark_own_names(stmts) as:
+    if (has_name of (keys of LOOKED_FOR)) == 0:
+        return 0
+    local own is {}
+    for i in range of (len of stmts):
+        local st is unwrap of stmts[i]
+        if st[0] == "func":
+            if (LOOKED_FOR[st[1]] == 1) and ((used_before of [stmts, i, st[1]]) == 0):
+                own[st[1]] is 1
+    local marked is []
+    local values is {}
+    for st in stmts:
+        mark_own of [st, own, marked, values]
+    for node in marked:
+        if values[node[1]] == 1:
+            list_truncate of [node, 2]
+    return 0
+
+# Can the program use `name` before the statement number `end` binds it, itself
+# or in a function that it calls?
+define used_before(stmts, end, name) as:
+    local using is {}
+    using[name] is 1
+    local mentions is {}
+    local more is 1
+    loop while more == 1:
+        more is 0
+        for st in stmts:
+            local fn is unwrap of st
+            if (fn[0] == "func") and (using[fn[1]] != 1):
+                if mentions[fn[1]] == null:
+                    mentions[fn[1]] is {}
+                    collect_idents_all of [fn, mentions[fn[1]]]
+                if (has_one_of of [mentions[fn[1]], using]) == 1:
+                    using[fn[1]] is 1
+                    more is 1
+    for i in range of end:
+        if (unwrap of stmts[i])[0] != "func":
+            local here is {}
+            collect_idents_all of [stmts[i], here]
+            if (has_one_of of [here, using]) == 1:
+                return 1
+    return 0
+define has_one_of(names, wanted) as:
+    for name in keys of wanted:
+        if names[name] == 1:
+            return 1
+    return 0
+
+# `own`: the names that mean something of the program's own here. `values`: the
+# builtins that are used other than by calling them.
+define mark_own(node, own, marked, values) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    local t is node[0]
+    if t == "ident":
+        if (own[node[1]] == 1) and ((len of node) == 2):
+            append of [node, "own"]
+            append of [marked, node]
+        elif own[node[1]] != 1:
+            values[outer_name of node[1]] is 1
+        return 0
+    if t == "call":
+        local callee is unwrap of node[1]
+        if callee[0] == "ident":
+            local called is {}
+            mark_own of [callee, own, marked, called]
+            return mark_own of [node[2], own, marked, values]
+    if t == "func":
+        mark_own of [fn_defaults of node, own, marked, values]
+        own is with_own of [own, node[2]]
+        for i in range of (len of node[3]):
+            local inner is unwrap of (node[3])[i]
+            if (inner[0] == "func") and (LOOKED_FOR[inner[1]] == 1):
+                if (mentions_ident of [(node[3])[:i], inner[1]]) == 0:
+                    own is with_own of [own, [inner[1]]]
+            mark_own of [(node[3])[i], own, marked, values]
+        return 0
+    local inside is null
+    if t == "lambda":
+        inside is [node[1], [], [node[2]]]
+    elif t == "listcomp":
+        inside is [[node[2]], [node[3]], [node[1], node[4]]]
+    elif (names_inside of node) != null:
+        local bound is names_inside of node
+        inside is [[bound[0]], [bound[1]], [bound[2]]]
+    if inside == null:
+        inside is [[], nst_parts of node, []]
+    for part in inside[1]:
+        mark_own of [part, own, marked, values]
+    own is with_own of [own, inside[0]]
+    for part in inside[2]:
+        mark_own of [part, own, marked, values]
+    return 0
+define with_own(own, names) as:
+    for name in names:
+        if (LOOKED_FOR[name] == 1) and (own[name] != 1):
+            own is copy_map of own
+            own[name] is 1
+    return own
 
 # Many passes look for something that few programs have: a question, an `eval`,
 # an element store. One walk before them notes which kinds of nodes the program
@@ -754,10 +914,8 @@ define program_asks(code, out) as:
 
 # Does this AST mention identifier NAME anywhere -- as a callee (`name of x`
 # is ["call", ["ident", name], ...]) or as a bare value reference (`spawn of
-# reader` passes `reader` as ["ident", "reader"])? Round 108's refusals key
-# on this program-wide, on purpose: a function value can flow to spawn or
-# task_spawn through any binding, so a predicate scoped to the call's bare
-# argument would breed an invariant-20 hole every round it was scoped.
+# reader` passes `reader` as ["ident", "reader"])? mentions_builtin leaves out
+# the places where the name is a variable of the program.
 define mentions_ident(node, name) as:
     if (type of node) != "list":
         return 0
@@ -1046,6 +1204,18 @@ define loop_home() as:
         return "__eigs_l"
     local homes is G_LOOP_HOMES[0]
     return homes[(len of homes) - 1]
+define waits_for_predicate(node) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    if node[0] == "loop":
+        if (eigen_asks_last of node[1]) == 1:
+            return 1
+    for part in node:
+        if (waits_for_predicate of part) == 1:
+            return 1
+    return 0
 define loop_name_env(name) as:
     local homes is G_LOOP_HOMES[0]
     local found is homes[0]
@@ -1238,11 +1408,11 @@ define calls_value(node) as:
 define names_runner_value(node) as:
     if (nst_is_node of node) == 0:
         return 0
-    if (node[0] == "ident") and (list_contains of [_code_runners, outer_name of node[1]]):
+    if list_contains of [_code_runners, meant_builtin of node]:
         return 1
     if node[0] == "call":
         local callee is unwrap of node[1]
-        if (callee[0] == "ident") and (list_contains of [_code_runners, outer_name of callee[1]]):
+        if list_contains of [_code_runners, meant_builtin of callee]:
             return names_runner_value of node[2]
     for part in nst_parts of node:
         if (names_runner_value of part) == 1:
@@ -1255,20 +1425,25 @@ define names_runner_value(node) as:
 # only the running program can tell what the name is then, the call is marked
 # with the variable that says so, and the result is that variable's number.
 G_DISPATCH_FILES is [0]      # how many such variables there are
-# Can a file that is loaded now find the name bound? The statements before it
-# are looked at when a file wants to know.
-G_DISPATCH_BOUND is [0]
-G_DISPATCH_BEFORE is []
 define dispatch_bound() as:
-    for st in G_DISPATCH_BEFORE:
-        if G_DISPATCH_BOUND[0] == 0:
-            local names is {}
-            note_code_names of [st, names]
-            local code is interpreted_code of st
-            if (names["dispatch"] == 1) or (code.other == 1) or ((binds_name of [(trees_of of code), "dispatch"]) == 1):
-                G_DISPATCH_BOUND[0] is 1
-    list_truncate of [G_DISPATCH_BEFORE, 0]
-    return G_DISPATCH_BOUND[0]
+    local bound is bound_before of []
+    if (bound["dispatch"] == 1) or (bound["@other"] == 1):
+        return 1
+    return 0
+
+# What the statements before a file that is loaded can bind, and the code that
+# they run. "@other": some of that code isn't known, so it can bind anything.
+# Each is looked at once, when a file is loaded after it.
+G_BOUND_BEFORE is {}
+G_PASSED is []
+define bound_before() as:
+    for st in G_PASSED:
+        local code is interpreted_code of st
+        note_code_names of [[st, trees_of of code], G_BOUND_BEFORE]
+        if code.other == 1:
+            G_BOUND_BEFORE["@other"] is 1
+    list_truncate of [G_PASSED, 0]
+    return G_BOUND_BEFORE
 define fix_dispatch(ast, text, is_loaded) as:
     if not (contains of [text, "dispatch"]):
         return null
@@ -3671,11 +3846,15 @@ define emit_val(node, nm, bt) as:
         return "aot_query_at_val(" + (str of ik) + ", \"" + spelled + "\", " + (emit_val of [iat, nm, bt]) + ")"
     if t == "_scoped_lambda":
         g_nst_value[(node[1])[1]] is 1
+        local held is held_env of null
+        if (stands_alone of (node[1])[1]) == 1:
+            if held == "":
+                held is "g_builtin_env"
+            return "aot_lambda_alone(" + held + ", &__nst_" + (cn of (node[1])[1]) + ")"
         local home is "NULL"
         if node[2] != null:
             home is scope_ref of node[2]
         local closure is "aot_lambda(" + home + ", &__nst_" + (cn of (node[1])[1]) + ", " + (capture_args of [node[3], nm, bt]) + ")"
-        local held is held_env of null
         if held == "":
             return closure
         return "aot_closure_in(" + held + ", " + closure + ")"
@@ -4897,7 +5076,7 @@ define emit_stmts(stmts, ind, nm, bt) as:
 define bt_rebind(name, expr) as:
     if g_cur_genp_rebound[name] == 1:
         return "{ Value* _bold = " + (cn of name) + "; " + (cn of name) + " = " + expr + "; if (" + (cn of name) + "$own) val_decref(_bold); " + (cn of name) + "$own = 1; }\n"
-    return "{ Value* _bold = " + (cn of name) + "; " + (cn of name) + " = " + expr + "; if (_bold) val_decref(_bold); }\n"
+    return "{ Value* _bold = " + (cn of name) + "; " + (cn of name) + " = " + expr + "; if (_bold) val_decref(_bold);" + (share_later of [name, "({ val_incref(" + (cn of name) + "); " + (cn of name) + "; })"]) + " }\n"
 
 # The ident must actually read an EigsSlot. These are emit_val's preceding
 # storage classes, not an inference that the local happens to hold a list.
@@ -5158,9 +5337,15 @@ define reads_past(key) as:
     return 0
 
 # Show the observer the value `x` that `name` gets at `at` (an environment and a
-# key). `kind`: "val" for a boxed value, "num" for a C number. If the assignment
-# has made an entry in the history, that gets what the observer now knows.
+# key). `kind`: "val" for a boxed value, "num" for a C number. A box that `x`
+# would make for a number is left out. If the assignment has made an entry in
+# the history, that gets what the observer now knows.
 define observe_as(kind, at, x, name) as:
+    if kind == "val":
+        for maker in [["make_int(", "int"], ["make_float(", "num"]]:
+            if starts_with of [x, maker[0]]:
+                kind is maker[1]
+                x is x[(len of maker[0]):((len of x) - 1)]
     local entry is "NULL"
     if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
         entry is "\"" + (history_key of name) + "\""
@@ -5286,8 +5471,26 @@ define emit_stmt(node, ind, nm, bt) as:
 # it goes on with the count of quiet passes, which then comes back.
 G_QUIET_KEPT is []         # the numbers of the open ones, the innermost last
 G_QUIET_LAST is [0]
-define note_file_line(file, line) as:
-    return "aot_set_location(\"" + (c_escape of file) + "\", " + (str of line) + "); __aot_ln = " + (str of line) + "; "
+# The running code's source files, as the runtime wants them (AOT_SOURCE in
+# aot_rt.h): path -> number. A file that the program loads or imports has its
+# real path (_lf_resolve), and its code starts to look for files in that
+# folder. Where the main file is, the runtime knows.
+G_SOURCES is {}
+define source_of(path) as:
+    if G_SOURCES[path] == null:
+        G_SOURCES[path] is (len of (keys of G_SOURCES)) + 1
+    return "&__file_" + (str of G_SOURCES[path])
+define source_table() as:
+    local out is ""
+    for path in keys of G_SOURCES:
+        local folder is "NULL"
+        if path != G_MAIN_FILE[0]:
+            folder is "\"" + (c_escape of (_lf_parent of path)) + "\""
+        out is out + "static EigsSrcBuf __file_" + (str of G_SOURCES[path]) + " = AOT_SOURCE(\"" + (c_escape of path) + "\", " + folder + ");\n"
+    return out
+
+define note_line(line) as:
+    return "aot_set_line(" + (str of line) + "); __aot_ln = " + (str of line) + "; "
 define quiet_kept(ind) as:
     if g_cur_quiet != 1:
         return ""
@@ -5324,14 +5527,11 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         # so gcc folds it to a constant and it costs nothing. The call macro
         # (AOT_RESTAMP, aot_rt.h) writes it back after a compiled call
         # returns, which is the VM's frame line.
-        local lf is "<embed>"
-        if (len of node) > 3:
-            lf is node[3]
         local saved_stmt_line is g_emit_stmt_line[0]
         g_emit_stmt_line[0] is node[1]
         local line_body is emit_stmt of [node[2], ind, nm, bt]
         g_emit_stmt_line[0] is saved_stmt_line
-        return ind + "aot_set_location(\"" + (c_escape of lf) + "\", " + (str of node[1]) + "); __aot_ln = " + (str of node[1]) + ";\n" + line_body
+        return ind + "aot_set_line(" + (str of node[1]) + "); __aot_ln = " + (str of node[1]) + ";\n" + line_body
     if t == "_default":
         # A parameter the call left out: ["_default", slot, name, class,
         # default, line, noted, spans]. On the VM this is an ordinary assignment
@@ -5369,7 +5569,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         DEFAULT_SPANS[0] is 0
         return out + note + " }\n"
     if t == "_aot_file_begin":
-        return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + (note_file_line of [node[1], node[2]]) + "aot_file_enter(NULL);\n"
+        return (quiet_kept of ind) + (arm_questions of [node[3], ind]) + ind + (note_line of node[2]) + "aot_file_enter(" + (source_of of node[1]) + ", NULL);\n"
     if t == "_aot_file_end":
         return ind + "aot_file_leave(NULL);" + (quiet_back of []) + "\n"
     if t == "_module_begin":
@@ -5378,11 +5578,11 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         local mh is "__modcached_" + (cn of node[1])
         local mk is "__modkey_" + (cn of node[1])
         G_LOOP_HOMES[0] is [me]
-        return ind + "{\n" + (quiet_kept of ind) + ind + (note_file_line of [node[3], node[4]]) + "char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\", \"" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n" + (arm_questions of [node[5], ind])
+        return ind + "{\n" + (quiet_kept of ind) + ind + (note_line of node[3]) + "char " + mk + "[AOT_MODULE_CACHE_KEY_CAP]; aot_module_cache_key(\"" + (c_escape of node[2]) + "\", " + mk + "); Value* " + mc + " = NULL; int " + mh + " = eigs_module_cache_get(" + mk + ", &" + mc + "); if (" + mh + ") { " + me + " = eigs_module_ns_env(" + mc + "); aot_set(__eigs_g, \"__moddict_" + node[1] + "\", " + mc + "); } else { " + me + " = aot_module_begin(__eigs_g, \"__modhold_" + node[1] + "\", \"" + node[1] + "\"); } if (!" + mh + ") { " + (module_init_frame of node[1]) + "\n" + (arm_questions of [node[4], ind])
     if t == "_module_pause":
         G_LOOP_HOMES[0] is ["__eigs_g"]
         # Until _module_resume, for the module that is imported here.
-        return ind + "} { int __mf __attribute__((cleanup(aot_import_leave))) = !__modcached_" + (cn of node[1]) + "; if (__mf) aot_file_enter(__modenv_" + (cn of node[1]) + ");\n"
+        return ind + "} { int __mf __attribute__((cleanup(aot_import_leave))) = !__modcached_" + (cn of node[1]) + "; if (__mf) aot_file_enter(" + (source_of of G_MODULE_ENVS[node[1]]) + ", __modenv_" + (cn of node[1]) + ");\n"
     if t == "_module_resume":
         G_LOOP_HOMES[0] is ["__modenv_" + (cn of node[1])]
         return ind + "} if (!__modcached_" + (cn of node[1]) + ") { " + (module_init_frame of node[1]) + "\n"
@@ -5394,10 +5594,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         local name is node[1]
         if (g_observed == 1) and ((binds_quietly of node[2]) == 1):
             g_observed is 0
-            local outward is g_outward_obs
-            g_outward_obs is {}
             local bound is emit_stmt_inner of [node, ind, nm, bt]
-            g_outward_obs is outward
             g_observed is 1
             return bound
         if g_cur_for_slot[name] != null:
@@ -5495,7 +5692,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
                 else:
                     seen is seen + "val_decref(_tv); }\n"
             if (G_CUR_FN[0]) == "<module>":
-                return ind + "aot_tensor_store_global(&" + (cn of name) + ", " + tensor_rhs + ");\n" + seen
+                return ind + "aot_tensor_store_global(&" + (cn of name) + ", " + tensor_rhs + ");" + (share_later of [name, "aot_tensor_to_value(" + (cn of name) + ")"]) + "\n" + seen
             return ind + (cn of name) + " = " + tensor_rhs + ";\n" + seen
         if bt[name] == 1:
             local cc is unwrap of node[2]
@@ -5819,26 +6016,6 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         return ind + "{ " + icg[0] + "Value* _sat = " + sides[0] + "; aot_dot_set_ic(_sat, \"" + (c_escape of node[2]) + "\", " + (before_store of ["Value*", sides[1], sides]) + ", " + icg[1] + ", " + (str of dae) + "); }\n"
     if t == "call":
         local callee is unwrap of node[1]
-        # (round 186, #127) a nested literal load_file: mirror the module
-        # values its child reads into the env first (see nlb_scan).
-        local _lfp is _lf_target of node
-        if (_lfp != null) and (G_NESTED_READS[_lfp] != null):
-            local _mir is ""
-            local _rd is G_NESTED_READS[_lfp]
-            for _ri in range of (len of _rd):
-                # An Env-backed value is already visible to interpreted
-                # load_file code. Reading it here invents an earlier access
-                # (e.g. a child imports this name before its own first read).
-                # Mirror only storage the emitted identifier keeps in C. A
-                # parameter of that name is not what the file means.
-                local _rn is _rd[_ri]
-                local _cbacked is 0
-                if ((module_public of _rn) != 1) and (g_cur_params[_rn] != 1):
-                    if ((nm[_rn] == 1) and ((obs_name of _rn) == 0)) or (bt[_rn] == 1) or (g_dict[_rn] == 1) or (g_tensor[_rn] == 1) or (g_genp[_rn] == 1):
-                        _cbacked is 1
-                if _cbacked == 1:
-                    _mir is _mir + ind + "aot_set(__eigs_g, \"" + (c_escape of (_rd[_ri])) + "\", " + (emit_val of [["ident", (_rd[_ri])], nm, bt]) + ");   /* #127: visible to the loaded file */\n"
-            return _mir + ind + "{ Value* _r = " + (emit_val of [node, nm, bt]) + "; if (_r) val_decref(_r); }\n"
         if callee[0] == "ident":
             if (g_funcs[callee[1]] != null) and (g_cur_params[callee[1]] != 1):
                 if (g_funcs[callee[1]])["ret"] == "void":
@@ -6496,14 +6673,14 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         # value (the VM's {kind, message, line} dict, or a thrown Value)
         # bound to the catch name, and the catch body runs. The no-error path
         # pops the handler on the way out.
-        local tb is ind + "{ int _tdepth = aot_depth;\n"
+        local tb is ind + "{\n"
         tb is tb + ind + "  if (setjmp(*aot_try_push()) == 0) {\n"
         g_cur_try_depth is g_cur_try_depth + 1
         tb is tb + (emit_stmts of [node[1], ind + "    ", nm, bt])
         g_cur_try_depth is g_cur_try_depth - 1
         tb is tb + ind + "    aot_try_pop();\n"
         tb is tb + ind + "  } else {\n"
-        tb is tb + ind + "    aot_try_pop(); aot_depth = _tdepth; g_has_error = 0; g_error_print_pending = 0;"
+        tb is tb + ind + "    aot_try_pop(); g_has_error = 0;"
         if g_counts_quiet == 1:
             tb is tb + " g_loop_stall_count = 0;"
         tb is tb + "\n"
@@ -7044,10 +7221,12 @@ define pk_inner(n) as:
     if each == 0:
         return 0                        # it is in a loop further in
     local names is {}
-    local open is {}
     local ready is {}
+    # What is unchecked goes into `_bad` here, so that the look below sees it.
     for name in keys of pk.open:
-        open[name] is pk.open[name]
+        if pk.open[name] == 1:
+            pk_check of ["_l_" + (cn of name), (len of pk.blocks) - 1]
+            pk.open[name] is 0
     for name in keys of pk.ready:
         ready[name] is pk.ready[name]
     for name in keys of assigned:
@@ -7069,18 +7248,6 @@ define pk_inner(n) as:
         return 0
     if (left.kind != "int") or (left.form != "one") or (bound.form != "one") or (bound.level >= level):
         return 0
-    pk_leave_if of [level - 1, "aot_lane_long(" + left.code + ", " + bound.code + ", " + (str of by[1]) + ", &_left)"]
-    # After some passes, has one gone wrong already?
-    local seen is ""
-    for name in keys of pk.own:
-        if pk.types[name] != null:
-            if (pk.types[name])[0] != "int":
-                local lanes is "_l_" + (cn of name)
-                seen is seen + "_bad = aot_vadd(_bad, aot_vsub(" + lanes + ", " + lanes + ")); "
-    if seen != "":
-        pk.checks is 1
-        pk_put of [level - 1, "if (_left < 0) { _left = AOT_LANE_LOOK; " + seen + "if (aot_vnanany(_bad)) goto " + pk.out + "; }"]
-    pk_put of [level, "if (!(" + left.code + " " + cond[1] + " " + bound.code + ")) break;"]
     for st in n[2]:
         local inner is unwrap of st
         local done is 0
@@ -7097,15 +7264,25 @@ define pk_inner(n) as:
     local body is pk.blocks[level]
     list_truncate of [pk.blocks, level]
     list_truncate of [pk.loops, level - 2]
-    pk_put of [level - 1, "for (;;) {"]
+    local looks is (pk.checks == 1) or ((len of (keys of pk.after[number])) > 0)
+    local limit is bound.code
+    if looks:                           # every now and then: has a pass gone wrong?
+        limit is pk_new of "_s"
+        pk_put of [level - 1, "for (;;) {"]
+        pk_put of [level - 1, "int64_t " + limit + " = aot_lane_stop(" + left.code + ", " + bound.code + ", " + (str of by[1]) + ", &_left);"]
+    local goes_on is "(" + left.code + " " + cond[1] + " " + limit + ")"
+    pk_put of [level - 1, "if " + goes_on + " do {"]
     for text in body:
         pk_put of [level - 1, "    " + text]
-    pk_put of [level - 1, "}"]
-    # It may have made no pass at all.
-    for name in keys of open:
-        if open[name] == 1:
-            pk.open[name] is 1
-    pk.ready is ready
+    pk_put of [level - 1, "} while " + goes_on + ";"]
+    if looks:
+        pk_put of [level - 1, "if (" + limit + " == " + bound.code + ") break;"]
+        for name in keys of pk.after[number]:
+            pk_check of ["_l_" + (cn of name), level - 1]
+        pk_put of [level - 1, "if (aot_vnanany(_bad)) goto " + pk.out + ";"]
+        pk_put of [level - 1, "_left = AOT_LANE_LOOK;"]
+        pk_put of [level - 1, "}"]
+    pk.ready is ready                   # the loop may have made no pass at all
     return 1
 
 # Do two expressions say the same, apart from the lines they stand on?
@@ -10588,6 +10765,9 @@ define emit_function(fn, finfo, gnm, gbt) as:
         g_observed is 1
     if g_obs_traced == 1:
         g_observed is 1
+    G_ONLY_READ is {}
+    if g_observed == 1:
+        G_ONLY_READ is only_read of fn
     # (round 63) outward-observe set is per-function; the decl loop below
     # repopulates it for this function's accepted outward writes.
     g_outward_obs is {}
@@ -10955,12 +11135,13 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # what was observed belongs to the call as well.
     g_envloc is {}
     g_envactive is 0
-    # Does an observed variable need a real environment? One also holds the
-    # count that stops a loop on a bare predicate (AotCallEnv).
+    # Does an observed variable need a real environment? A loop that waits for a
+    # bare predicate needs one too (loop_home).
     local by_name is 0
     if g_last_askers[name] == 1:
         by_name is 1
-        g_envactive is 1
+        if (waits_for_predicate of body) == 1:
+            g_envactive is 1
     for k in range of (len of banames):
         local elv is banames[k]
         local elp is 0
@@ -11160,11 +11341,6 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # borrowed, so a boxed default is held beside it (aot_default, #443).
     local pdefs is (finfo["defaults"])
     local has_defaults is fn_has_defaults of name
-    # (round 154) the VM's frame cap: enter/leave bracket every compiled
-    # function (cleanup attribute = every C return path). A default can call
-    # the function too.
-    if g_need_depth == 1:
-        decls is decls + "    int _dg __attribute__((cleanup(aot_depth_leave))) = aot_depth_enter(); (void)_dg;\n"
     # A variable of the body hides the module's, but not from a default, which
     # runs before the body does.
     local body_shadows is g_boxshadow
@@ -11196,8 +11372,6 @@ define emit_function(fn, finfo, gnm, gbt) as:
         for param in params:
             G_DEFAULT_COUNTS[param] is "1"
         local filed is null
-        if G_FN_AT[name] != null:
-            decls is decls + "    aot_set_location(\"" + (c_escape of (G_FN_AT[name])[1]) + "\", __aot_ln);\n"
         for k in range of (len of params):
             if pdefs[k] != null:
                 if ((ptypes[k]) != "num") and ((ptypes[k]) != "int"):
@@ -11421,13 +11595,15 @@ define emit_function(fn, finfo, gnm, gbt) as:
     local display_name is name
     if g_lift_source[name] != null:
         display_name is g_lift_source[name]
-    local frame is "aot_frame_enter(\"" + (c_escape of display_name) + "\")"
+    local file is source_of of (file_of of (["block", body]))
+    local frame is "aot_frame_enter(\"" + (c_escape of display_name) + "\", " + file + ")"
     if G_MODULE_OWNERS[name] != null:
-        frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
+        frame is "aot_enter_scope(\"" + (c_escape of (module_fn_name of name)) + "\", " + file + ", __modenv_" + (cn of G_MODULE_OWNERS[name]) + ")"
     if handler_env != null:
-        frame is "aot_enter_scope(\"" + (c_escape of display_name) + "\", " + handler_env + ")"
+        frame is "aot_enter_scope(\"" + (c_escape of display_name) + "\", " + file + ", " + handler_env + ")"
     local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (" + frame + ", 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
     G_CALL_ENV[0] is ""
+    G_ONLY_READ is {}
     g_observed is _save_obs
     G_KEPT[0] is null
     g_cur_binder_traced is {}
@@ -12243,7 +12419,7 @@ define note_questions(node, asked) as:
     if (nst_is_node of node) == 0:
         return 0
     if node[0] == "ident":
-        if (source_spelling of node[1]) == "state_at":
+        if (source_spelling of (meant_builtin of node)) == "state_at":
             asked.all is 1
         return 0
     if node[0] == "interrogate":
@@ -13930,6 +14106,12 @@ define return_boxed(name, call) as:
         return "return " + call + "; "
     return call + "; return make_null(); "
 
+# Is it a lambda that uses nothing from outside (aot_lambda_alone)?
+define stands_alone(name) as:
+    if (not (starts_with of [name, "__aot_lambda_"])) or ((len of g_nst_caps[name]) > 0) or (g_nst_scope[name] != ""):
+        return 0
+    return 1
+
 # The C that describes nested function `name` to the runtime (AotNested):
 # [declarations, definitions]. A function some use reads as a value also gets
 # a boxed entry, and the EigenScript forwarder the runtime calls it through.
@@ -13947,9 +14129,14 @@ define nested_descriptor(name) as:
     local defs is ""
     if g_nst_value[name] == 1:
         by_value is 1
+        local apply is "__aot_apply"
+        local record is "__aot_self"
+        if (stands_alone of name) == 1:         # aot_alone_boot
+            apply is "(\"apply\")"
+            record is "\"record\""
         local args is ["__cl"]
         local formals is []
-        local actuals is ["__aot_self"]
+        local actuals is [record]
         for k in range of count:
             local site is shown + " parameter"
             if count > 1:
@@ -13964,7 +14151,7 @@ define nested_descriptor(name) as:
             if (defaults != null) and (defaults[k] != null):
                 # Omitted: the compiled prologue evaluates the default.
                 arg is "(__argc > " + (str of k) + " ? " + arg + " : " + dummy + ")"
-                formal is formal + " is __aot_apply"
+                formal is formal + " is " + apply
             append of [args, arg]
             append of [formals, formal]
         if (fn_has_defaults of name) == 1:
@@ -13973,7 +14160,7 @@ define nested_descriptor(name) as:
         # (#1361 r8) __aot_ln is what AOT_RESTAMP writes back on return, as in
         # the wrappers of ordinary functions.
         defs is "static Value* " + entry + "(Value* __cl, const EigsSlot* __av, int __argc) { const int __aot_ln = g_trace_current_line; (void)__av; (void)__argc; " + (return_boxed of [name, (c + "(" + (join of [args, ", "]) + ")")]) + "}\n"
-        local body is "__aot_apply of [" + (join of [actuals, ", "]) + "]"
+        local body is apply + " of [" + (join of [actuals, ", "]) + "]"
         if starts_with of [name, "__aot_lambda_"]:
             forwarder is "(" + (join of [formals, ", "]) + ") => " + body
         else:
@@ -13982,7 +14169,7 @@ define nested_descriptor(name) as:
     local wants is 0
     if g_nst_wants[name] == 1:
         wants is 1
-    defs is defs + "static AotNested " + desc + " = {\"" + shown + "\", " + entry + ", " + forwarder + ", " + (str of count) + ", " + (str of (fn_required of name)) + ", " + (str of by_value) + ", " + (str of wants) + ", NULL};\n"
+    defs is defs + "static AotNested " + desc + " = {\"" + shown + "\", " + entry + ", " + forwarder + ", " + (str of count) + ", " + (str of (fn_required of name)) + ", " + (str of by_value) + ", " + (str of wants) + ", " + (str of (stands_alone of name)) + ", NULL, NULL};\n"
     return ["static AotNested " + desc + ";\n", defs]
 
 # Lift every nested function in `fn` (a top-level one): append each to
@@ -14290,8 +14477,7 @@ define call_graph_cyclic(funcs, rest) as:
 
 # The text of an `eval` call, if the program has it written out.
 define literal_text(call) as:
-    local callee is unwrap of call[1]
-    if (callee[0] != "ident") or ((outer_name of callee[1]) != "eval"):
+    if (meant_builtin of (unwrap of call[1])) != "eval":
         return null
     local given is unwrap of call[2]
     if (given[0] == "list") and ((len of given) == 2) and ((len of given[1]) == 1):
@@ -14325,12 +14511,11 @@ define parsed_text(text) as:
 define no_code() as:
     return {"texts": [], "files": {}, "modules": {}, "module_texts": [], "found": [], "other": 0, "unknown": 0}
 define interpreted_code(node) as:
+    return code_run_by of [node, file_of of node]
+define code_run_by(node, base) as:
     local code is no_code of []
     if (has_name of (["eval", "vm_run_bytecode", "load_file"])) == 0:
         return code
-    local base is file_of of node
-    if base == null:
-        base is G_MAIN_FILE[0]
     add_interpreted_code of [node, base, code, "program"]
     local at is 0
     loop while at < (len of code.found):
@@ -14364,16 +14549,25 @@ define add_found(code, file, tree, where) as:
     if known[file] == null:
         known[file] is tree
         append of [code.found, [file, tree, where]]
+    if G_UNREADABLE[file] == 1:         # what if only this parser refuses it?
+        code.unknown is 1
+        if where != "module":
+            code.other is 1
     return 0
 
-# The file of the first statement under `node`, or null.
+# The file that the code under `node` is in: that of its first statement.
 define file_of(node) as:
+    local file is first_file of node
+    if file == null:
+        return G_MAIN_FILE[0]
+    return file
+define first_file(node) as:
     if (nst_is_node of node) == 0:
         return null
     if (node[0] == "_line") and ((len of node) > 3):
         return node[3]
     for part in nst_parts of node:
-        local file is file_of of part
+        local file is first_file of part
         if file != null:
             return file
     return null
@@ -14384,21 +14578,18 @@ define file_of(node) as:
 define add_interpreted_code(node, base, code, where) as:
     if (nst_is_node of node) == 0:
         return 0
-    if (node[0] == "_line") and ((len of node) > 3):
-        if node[3] != null:
-            base is node[3]
+    base is own_base of [node, base]
     if node[0] == "ident":
-        local runner is outer_name of node[1]
+        local runner is meant_builtin of node
         if (runner == "eval") or (runner == "vm_run_bytecode") or (runner == "load_file"):
             code.unknown is 1
             if where != "module":
                 code.other is 1
         return 0
     if (node[0] == "import") and (where != "program"):
-        for file in [node[1] + ".eigs", "lib/" + node[1] + ".eigs"]:
-            local module is _lf_resolve of [base, file]
-            if module != null:
-                return add_module_code of [module[0], code]
+        local module is _imp_resolve of [base, node[1]]
+        if module != null:
+            return add_module_code of [module[0], code]
         code.unknown is 1
         return 0
     if node[0] == "call":
@@ -14424,12 +14615,7 @@ define add_interpreted_code(node, base, code, where) as:
         add_interpreted_code of [part, base, code, where]
     return 0
 define add_module_code(file, code) as:
-    local tree is ["block", []]
-    try:
-        tree is loaded_tree of file
-    catch e:
-        code.unknown is 1
-    return add_found of [code, file, tree, "module"]
+    return add_found of [code, file, loaded_tree of file, "module"]
 define trees_of(code) as:
     return concat of [code.texts, [code.files[path] for path in keys of code.files]]
 define modules_of(code) as:
@@ -15619,36 +15805,49 @@ define emit_borrow_arg(node, nm, bt, siblings) as:
                 return "aot_index_borrow_ib(" + bb + ", " + (str of i[1]) + ")"
     return ""
 
-# The syntax trees of files that the program loads while it runs.
+# The syntax trees of files that the program loads while it runs. One that
+# can't be parsed is empty: none of its code runs, loading it raises an error.
 G_LOADED_TREES is {}
+G_UNREADABLE is {}
 define loaded_tree(file) as:
     if G_LOADED_TREES[file] == null:
-        G_LOADED_TREES[file] is eigen_parse of (eigen_tokenize of (read_text of file))
+        try:
+            G_LOADED_TREES[file] is eigen_parse of (eigen_tokenize of (read_text of file))
+        catch e:
+            G_LOADED_TREES[file] is ["block", []]
+            G_UNREADABLE[file] is 1
     return G_LOADED_TREES[file]
 
-# Adds to `out` the functions of the program that are mentioned in the files
-# that code under `node`, in the file `base`, loads while it runs, and in the
-# files those load. The interpreter runs them, and they can call the functions.
+# The code that the interpreter runs because of the call `node`: a file that is
+# loaded while the program runs, or a text, and all that these run in turn. Null
+# for any other node.
+define code_run_later(node, base) as:
+    if node[0] != "call":
+        return null
+    if ((_lf_target of node) == null) and ((literal_text of node) == null):
+        return null
+    return code_run_by of [node, base]
+
+# Adds to `out` the functions of the program that such code mentions, and to
+# `seen` its files. `node` is in the file `base`.
 define loaded_names(node, base, out, seen) as:
     if (nst_is_node of node) == 0:
         return 0
     if (type of node[0]) == "str":
-        local path is _lf_target of node
-        if path != null:
-            local found is _lf_resolve of [base, path]
-            if found != null:
-                if (found[1] == "static") and (seen[found[0]] != 1):
-                    seen[found[0]] is 1
-                    local tree is loaded_tree of (found[0])
-                    local mentioned is {}
-                    collect_idents_all of [tree, mentioned]
-                    for name in keys of mentioned:
-                        local private is name
-                        if g_hidden_fns[name] != null:
-                            private is g_hidden_fns[name]
-                        if (G_FN_AT[private] != null) and ((names_outside of [tree, name]) == 1):
-                            out[private] is 1
-                    loaded_names of [tree, found[0], out, seen]
+        base is own_base of [node, base]
+        local code is code_run_later of [node, base]
+        if code != null:
+            for file in keys of code.files:
+                seen[file] is 1
+            for tree in trees_of of code:
+                local mentioned is {}
+                collect_idents_all of [tree, mentioned]
+                for name in keys of mentioned:
+                    local private is name
+                    if g_hidden_fns[name] != null:
+                        private is g_hidden_fns[name]
+                    if (G_FN_AT[private] != null) and (out[private] != 1) and ((names_outside of [tree, name]) == 1):
+                        out[private] is 1
             return 0
     for part in node:
         loaded_names of [part, base, out, seen]
@@ -15719,7 +15918,8 @@ define emit_program(ast) as:
         for s in stmts:
             collect_history_reads of s
     G_ASKED_AT_START[0] is questions_by_file of stmts
-    local loads_files is mentions_any of [ast, ["load_file"]]     # those that are left run later
+    # files that are loaded while the program runs, also by a text
+    local loads_files is mentions_any of [ast, ["load_file", "eval"]]
     g_evals is mentions_any of [ast, _code_runners]
     g_runner_values is 0
     if g_evals == 1:
@@ -16577,10 +16777,8 @@ define emit_program(ast) as:
     for fn in funcs:
         # Defaults also run in the callee and may read a module binding.
         collect_idents_all of [fn, excluded]
-    # Interpreted load_file children read their parent through the runtime Env.
-    for path in keys of G_NESTED_READS:
-        for name in G_NESTED_READS[path]:
-            excluded[name] is 1
+    for name in keys of G_READ_LATER:
+        excluded[name] is 1
     g_native_int is native_counters of [rest, collect_assigns of [rest, {}], excluded, nm]
     for v in keys of g_native_int:
         g_int[v] is 1
@@ -16709,6 +16907,7 @@ define emit_program(ast) as:
     # module scope has no shadows (a module-level `local` IS the module
     # binding) — clear the last function's maps before emitting main.
     g_boxshadow is {}
+    g_outward_obs is {}
     # (round 117) the module body is not a function: no `local` marks, no
     # per-call bits (the critic's p_d1: the LAST function's marks leaked here
     # and a module bit-name it had `local`-shadowed skipped its check).
@@ -16865,7 +17064,8 @@ define emit_program(ast) as:
             filed is filed + "{\"" + key + "\", NULL}, "
         wraps is wraps + "static AotHistoryName __history_names[] = {" + filed + "{NULL, NULL}};\n"
         nested_boot is nested_boot + "    aot_know_history_names(__history_names);\n"
-    local hdr is defines + "#include \"aot_rt.h\"\n\nstatic Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(); (void)__eigs_g;\n" + fnv_boot + nested_boot + "    aot_args(argc, argv);\n    aot_replace_builtins();\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
+    local main_file is source_of of G_MAIN_FILE[0]
+    local hdr is defines + "#include \"aot_rt.h\"\n\n" + (source_table of []) + "static Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(" + main_file + "); (void)__eigs_g;\n" + fnv_boot + nested_boot + "    aot_args(argc, argv);\n    aot_replace_builtins();\n" + (nested_bind_lines of []) + (main_tryb of g_mod_has_try) + obshdr
     local ftr is "    aot_shutdown(__eigs_g);\n    return 0;\n}\n"
     return hdr + body + ftr
 
@@ -16885,14 +17085,6 @@ define emit_program(ast) as:
 #
 # A COMPUTED path stays a runtime call: that is a genuinely dynamic load and
 # the hybrid is correct for it.
-define _lf_dirname(p) as:
-    local i is (len of p) - 1
-    loop while i >= 0:
-        if (char_at of [p, i]) == "/":
-            return p[:i + 1]
-        i is i - 1
-    return ""
-
 # ---- ouroboros#147 / EigenScript#1056: the VM's resolution chain, mirrored
 # statically. Since v0.43.0 a file's dependencies are a property of the FILE:
 # `load_file`/`import` resolve (1) an absolute path as-is, (2) relative to the
@@ -16906,52 +17098,17 @@ define _lf_dirname(p) as:
 # build-time splicing unsound (#147: A/inc.eigs vs B/inc.eigs from cwd B
 # printed different things on the two sides, both rc 0).
 #
-# Steps 1-4 are answered here and the target is SPLICED (compiled). A step
-# 5 hit stays a runtime call into the linked VM (same file, interpreted --
-# F-OURO-34's documented tier, t76) -- but it is NOT base-independent: the
-# runtime call re-runs the whole chain from the binary's baked g_script_dir
-# (the MAIN program's directory), and that base's step 2 answers BEFORE the
-# stdlib step. At depth 0 that base is the VM's own, so the literal stands;
-# in a spliced child the literal is rewritten to the ABSOLUTE stdlib path
-# the child's chain answered (step 1 on both sides, t307: main-dir
-# lib/utf8.eigs shadowed the stdlib's and the child printed the shadow --
-# both rc 0, the #147 class again). A path no step answers is left as a
-# runtime call ONLY at depth 0, where the baked g_script_dir is the same
-# base the VM would raise from; in a spliced child the runtime call would
-# resolve from the MAIN program's directory, a base the VM never uses, so it
-# is refused by name (t306's refuse twin). Source-resolution symlinks are not canonicalised here (no
-# such language builtin); a physical project-parent difference remains a
-# resolver limitation. Module cache keys are canonicalised separately in
-# generated runtime code, matching the VM even for a lexical symlink path.
-define _lf_is_file(p) as:
-    if (not (file_exists of p)):
-        return 0
-    if (is_dir of p):
-        return 0
-    return 1
+# Steps 1-4 are answered here and the target is SPLICED (compiled). A step 5 hit
+# stays a runtime call into the linked VM (same file, interpreted -- F-OURO-34's
+# documented tier, t76), and so does a path that no step answers: the call raises.
+# At run time the chain is followed again, from the folder of the file whose code
+# makes the call (AOT_SOURCE), as in the VM. A file is known by its real path,
+# also where it or its folder is reached through a link (eigs_file_directory).
+# The folder in which code of the file `file` starts to look.
+define _lf_folder(file) as:
+    return _lf_parent of (realpath of file)
 
-# Absolute directory of source `base`, "." / ".." segments folded, no
-# trailing slash ("/" for the root).
-define _lf_abs_dir(base) as:
-    local d is _lf_dirname of base
-    if (char_at of [d, 0]) != "/":
-        d is (getcwd of []) + "/" + d
-    local parts is split of [d, "/"]
-    local out is []
-    for i in range of (len of parts):
-        local seg is parts[i]
-        if (seg == "") or (seg == "."):
-            continue
-        if seg == "..":
-            if (len of out) > 0:
-                out is out[0:(len of out) - 1]
-            continue
-        append of [out, seg]
-    if (len of out) == 0:
-        return "/"
-    return "/" + (join of [out, "/"])
-
-# Parent of an absolute dir, null at the root (parent_directory's contract).
+# The folder that an absolute path is in, null for "/" (parent_directory).
 define _lf_parent(d) as:
     if d == "/":
         return null
@@ -16971,35 +17128,46 @@ define _lf_project_root(absdir) as:
         cur is _lf_parent of cur
     return null
 
-define _lf_ends_with(s, suf) as:
-    local n is len of s
-    local m is len of suf
-    if n < m:
-        return false
-    return (s[n - m:]) == suf
-
-# [full_path, "static"] to splice, [full_path, "stdlib"] to keep as a
-# runtime call, null when no step answers.
-define _lf_resolve(base, path) as:
-    if (char_at of [path, 0]) == "/":
-        if (_lf_is_file of path) == 1:
-            return [path, "static"]
+# What there is at `path`. The search ends at a folder too, which can't be read.
+define _lf_found(path, kind) as:
+    if is_dir of path:
         return null
-    local absdir is _lf_abs_dir of base
+    return [realpath of path, kind]
+
+# The file that `path` means in code of the file `base`: [real path, "static"]
+# to splice, [real path, "stdlib" or "installed"] to keep as a runtime call,
+# null when no step answers.
+define _lf_resolve(base, path) as:
+    if starts_with of [path, "/"]:
+        if not (file_exists of path):
+            return null
+        return _lf_found of [path, "static"]
+    local absdir is _lf_folder of base
     local cand is absdir + "/" + path
-    if (_lf_is_file of cand) == 1:
-        return [cand, "static"]
+    if file_exists of cand:
+        return _lf_found of [cand, "static"]
     # (3) eigs_modules walk: bare <name>.eigs only, stops at the project root
-    if ((index_of of [path, "/"]) < 0) and ((_lf_ends_with of [path, ".eigs"])) and ((len of path) > 5):
+    if ((index_of of [path, "/"]) < 0) and (ends_with of [path, ".eigs"]) and ((len of path) > 5):
         local mname is path[:(len of path) - 5]
         local cur is absdir
         local steps is 0
+        local beside is 0
         loop while (cur != null) and (steps < 64):
             cand is cur + "/eigs_modules/" + mname + "/" + mname + ".eigs"
-            if (_lf_is_file of cand) == 1:
-                return [cand, "static"]
-            if (file_exists of (cur + "/eigs.json")):
+            if file_exists of cand:
+                return _lf_found of [cand, "static"]
+            if beside == 1:
                 cur is null
+            elif (file_exists of (cur + "/eigs.json")):
+                # The packages that a package needs are installed beside it.
+                beside is 1
+                cur is _lf_parent of cur
+                if (cur == null) or (not (ends_with of [cur, "/eigs_modules"])):
+                    cur is null
+                else:
+                    cur is _lf_parent of cur
+                    if not (file_exists of (cur + "/eigs.json")):
+                        cur is null
             else:
                 cur is _lf_parent of cur
             steps is steps + 1
@@ -17007,106 +17175,111 @@ define _lf_resolve(base, path) as:
     local root is _lf_project_root of absdir
     if root != null:
         cand is root + "/" + path
-        if (_lf_is_file of cand) == 1:
-            return [cand, "static"]
+        if file_exists of cand:
+            return _lf_found of [cand, "static"]
     # (5) stdlib roots. G_STDLIB[0] is $EIGS_DIR, i.e. <exe>/.. for the
     # baked exe dir $EIGS_DIR/src. Without it (a hand invocation) the step
     # cannot be checked, so the pre-#147 best-effort runtime call stands.
     if (G_STDLIB[0]) == "":
         return [path, "stdlib"]
-    # build.sh may hand a relative $EIGS_DIR (../../EigenScript); the path
-    # returned is the one a spliced child's literal is rewritten to, so it
-    # must be absolute (the VM's step 1) for the rewrite to be sound.
-    local sd is _lf_abs_dir of ((G_STDLIB[0]) + "/x")
-    if (_lf_is_file of (sd + "/" + path)) == 1:
-        return [sd + "/" + path, "stdlib"]
-    if (_lf_is_file of (sd + "/lib/eigenscript/" + path)) == 1:
-        return [sd + "/lib/eigenscript/" + path, "stdlib"]
-    if (path[:min of [4, len of path]]) == "lib/":
-        if (_lf_is_file of (sd + "/lib/eigenscript/" + (path[4:]))) == 1:
-            return [sd + "/lib/eigenscript/" + (path[4:]), "stdlib"]
+    cand is G_STDLIB[0] + "/" + path
+    if file_exists of cand:
+        return _lf_found of [cand, "stdlib"]
+    local installed is [G_STDLIB[0]]
     local home is env_get of "HOME"
-    if (home != null) and (home != ""):
-        if (_lf_is_file of (home + "/.local/lib/eigenscript/" + path)) == 1:
-            return [home + "/.local/lib/eigenscript/" + path, "stdlib"]
-        if (path[:min of [4, len of path]]) == "lib/":
-            if (_lf_is_file of (home + "/.local/lib/eigenscript/" + (path[4:]))) == 1:
-                return [home + "/.local/lib/eigenscript/" + (path[4:]), "stdlib"]
+    if home != null:
+        append of [installed, home + "/.local"]
+    for prefix in installed:
+        for name in [path, path[4:]]:
+            cand is prefix + "/lib/eigenscript/" + name
+            if ((name == path) or (starts_with of [path, "lib/"])) and (file_exists of cand):
+                return _lf_found of [cand, "installed"]
     return null
 
-# The literal path if `st` is `load_file of "<str>"`, else null.
-# (round 186, #127) compiled functions a NESTED literal load_file target calls
-# by name. A nested load (inside a function body or a module-level branch) is
-# not spliced; it runs interpreted and resolves names against the env, which
-# never held the compiled functions. The target file is read and parsed at
-# compile time, its identifiers intersected with the compiled function names,
-# and each such function is env-bound at boot through the fn-as-value wrapper
-# -- provided its `define` precedes the earliest top-level statement that can
-# run the load (g_first_bind vs g_first_use / the branch's statement index);
-# otherwise the load could run before the VM has bound the name, and that
-# order cannot be reproduced by a boot binding, so the program is refused by
-# name. DMG's debugger.eigs (a debug-branch load) calls seven such functions.
+# The file of the module `name` for an import in the file `base`. What an
+# installed library has as `<name>.eigs` comes after `lib/<name>.eigs`
+# (eigs_import_resolve).
+define _imp_resolve(base, name) as:
+    local own is _lf_resolve of [base, name + ".eigs"]
+    local library is _lf_resolve of [base, "lib/" + name + ".eigs"]
+    if (own == null) or ((library != null) and (own[1] == "installed")):
+        return library
+    return own
+
+# Files that are loaded while the program runs (#127): in a function or a
+# branch, or by a text or another such file. The interpreter runs them, and
+# they find what the program has by its names. Compiled functions are C
+# functions, so those that such a file names are bound in the environment as
+# soon as the VM would bind them. If the file can be loaded before that is
+# certain, the program is refused. (DMG's debugger.eigs calls seven.) Module
+# variables are in the environment, except buffers and matrices, which are put
+# there too each time one is assigned (share_later).
 G_NESTED_BIND is {}
-G_NESTED_READS is {}
+G_READ_LATER is {}         # the module's variables that such a file names
+define share_later(name, value) as:
+    if (G_READ_LATER[name] != 1) or (g_cur_params[name] == 1) or ((obs_name of name) == 1) or (g_outward_obs[name] == 1):
+        return ""
+    return " aot_set(" + (env_at of name) + ", " + value + ");"
 # `owner` is the imported module that `node` belongs to, or null.
 define nlb_scan(node, base, earliest, where, owner, loader) as:
     if (type of node) != "list":
         return 0
     if (len of node) == 0:
         return 0
-    local path is _lf_target of node
-    if path != null:
-        local cast is null
-        local lr is _lf_resolve of [base, path]
-        if lr != null:
-            if lr[1] == "static":
-                cast is loaded_tree of (lr[0])
-        if cast != null:
-            local ids is {}
-            collect_idents_all of [cast, ids]
-            if owner != null:
-                # The file works on the imported module's variables. They are
-                # in an environment (aot_code_env), except the private ones.
-                for name in concat of [keys of ids, keys of (outward_assigns of cast)]:
-                    local private is owner + "__" + name
-                    if (starts_with of [name, "_"]) and ((g_module_names[private] == 1) or (g_func_names[private] == 1)):
-                        throw of ("AOT: '" + path + "' is loaded from " + where + " and names '" + name + "', which is private to the imported module. Compiled code keeps private names where interpreted code can't find them, so this is refused. Use a name without the underscore.")
-                return 0
-            # module VALUES the child reads live in C variables the interpreted
-            # code cannot see: they are mirrored into the env right before the
-            # load runs (G_NESTED_READS, emitted at the load statement).
-            # Containers stay live by reference; a scalar is a snapshot, which
-            # is also what `import` gives (EigenScript#1057). The names that
-            # the child assigns are in the env throughout (G_TEXT_NAMES).
-            local reads is []
-            local ik is keys of ids
-            for i in range of (len of ik):
-                local fname is ik[i]
-                if (g_module_names[fname] == 1) and (g_func_names[fname] != 1):
-                    append of [reads, fname]
-            G_NESTED_READS[path] is reads
-            local own is {}
-            note_code_names of [cast, own]
-            for name in keys of own:
-                local fname is name
-                if g_hidden_fns[name] != null:
-                    fname is g_hidden_fns[name]
-                # Loading the file that defines the function once more changes nothing.
-                if (g_func_names[fname] == 1) and ((G_FN_AT[fname] == null) or ((G_FN_AT[fname])[1] != lr[0])):
-                    append of [G_REDEFINED, {"fn": fname, "shown": name, "loader": loader, "first": earliest, "path": path, "where": where, "call": unwrap of node}]
-            for i in range of (len of ik):
-                local fname is ik[i]
-                if g_hidden_fns[fname] != null:
-                    fname is g_hidden_fns[fname]
-                if g_func_names[fname] == 1:
-                    local fb is g_first_bind[fname]
-                    if (earliest == null) or (fb == null) or (fb >= earliest):
-                        throw of ("AOT: '" + path + "' is loaded from " + where + " and calls compiled function '" + (called_name of fname) + "', whose `define` does not provably precede the earliest statement that can run the load; the VM would bind the name at the define and the loaded code would see it or not depending on run order, which a boot-time binding cannot reproduce (ouroboros#127).")
-                    G_NESTED_BIND[fname] is 1
-                    g_fn_as_value[fname] is 1
+    base is own_base of [node, base]
+    local code is code_run_later of [node, base]
+    if code == null:
+        for k in range of (len of node):
+            nlb_scan of [node[k], base, earliest, where, owner, loader]
         return 0
-    for k in range of (len of node):
-        nlb_scan of [node[k], base, earliest, where, owner, loader]
+    local written is _lf_target of node
+    for text in code.texts:
+        if (written != null) and (owner == null):
+            nlb_names of [text, written, null, node, earliest, where, loader]
+    for file in keys of code.files:
+        local path is file
+        if written != null:
+            if file == (_lf_resolve of [base, written])[0]:
+                path is written
+        local tree is code.files[file]
+        if owner == null:
+            nlb_names of [tree, path, file, node, earliest, where, loader]
+        else:
+            # The file works on the imported module's variables. They are in an
+            # environment (aot_code_env), except the private ones.
+            local ids is {}
+            collect_idents_all of [tree, ids]
+            for name in concat of [keys of ids, keys of (outward_assigns of tree)]:
+                local private is owner + "__" + name
+                if (starts_with of [name, "_"]) and ((g_module_names[private] == 1) or (g_func_names[private] == 1)):
+                    throw of ("AOT: '" + path + "' is loaded from " + where + " and names '" + name + "', which is private to the imported module. Compiled code keeps private names where interpreted code can't find them, so this is refused. Use a name without the underscore.")
+    return 0
+# What `tree`, from the file or text `path`, names of the program. `file` is
+# null for a text in such a file.
+define nlb_names(tree, path, file, node, earliest, where, loader) as:
+    local ids is {}
+    collect_idents_all of [tree, ids]
+    local own is {}
+    note_code_names of [tree, own]
+    for name in keys of own:
+        local fname is name
+        if g_hidden_fns[name] != null:
+            fname is g_hidden_fns[name]
+        # Loading the file that defines the function once more changes nothing.
+        if (g_func_names[fname] == 1) and ((file == null) or (G_FN_AT[fname] == null) or ((realpath of (G_FN_AT[fname])[1]) != file)):
+            append of [G_REDEFINED, {"fn": fname, "shown": name, "loader": loader, "first": earliest, "path": path, "where": where, "call": unwrap of node}]
+    for name in keys of ids:
+        local fname is name
+        if g_hidden_fns[name] != null:
+            fname is g_hidden_fns[name]
+        if g_func_names[fname] == 1:
+            local fb is g_first_bind[fname]
+            if (earliest == null) or (fb == null) or (fb >= earliest):
+                throw of ("AOT: '" + path + "' is loaded from " + where + " and calls compiled function '" + (called_name of fname) + "', whose `define` does not provably precede the earliest statement that can run the load; the VM would bind the name at the define and the loaded code would see it or not depending on run order, which a boot-time binding cannot reproduce (ouroboros#127).")
+            G_NESTED_BIND[fname] is 1
+            g_fn_as_value[fname] is 1
+        elif g_module_names[name] == 1:
+            G_READ_LATER[name] is 1
     return 0
 
 # Functions of the program to which a file that is loaded while the program
@@ -17143,11 +17316,16 @@ define used_after_load(r, funcs, stmts) as:
     return 0
 
 define nested_load_binds(funcs, stmts, base) as:
-    if (has_name of (["load_file"])) == 0:
+    if (has_name of (["load_file", "eval"])) == 0:
         return 0
     for k in range of (len of funcs):
         local fn is funcs[k]
-        nlb_scan of [[fn[3], fn_defaults of fn], base, g_first_use[(fn[1])], "function '" + (module_fn_name of fn[1]) + "'", G_MODULE_OWNERS[fn[1]], fn[1]]
+        local first is g_first_use[(fn[1])]
+        if (first == null) and ((starts_with of [fn[1], "__aot_lambda_"]) == true) and ((mentions_any of [fn[3], ["load_file", "eval"]]) == 1):
+            for i in range of (len of stmts):
+                if (first == null) and ((mentions_ident of [stmts[i], fn[1]]) == 1):
+                    first is i
+        nlb_scan of [[fn[3], fn_defaults of fn], file_of of (["block", fn[3]]), first, "function '" + (module_fn_name of fn[1]) + "'", G_MODULE_OWNERS[fn[1]], fn[1]]
     local importing is [null]
     for si in range of (len of stmts):
         local st is unwrap of stmts[si]
@@ -17156,9 +17334,8 @@ define nested_load_binds(funcs, stmts, base) as:
                 append of [importing, st[1]]
             elif st[0] == "_module_end":
                 importing is importing[:-1]
-            elif (st[0] != "func") and ((_lf_target of stmts[si]) == null):
-                for ci in range of (len of st):
-                    nlb_scan of [st[ci], base, si, "a module-level block", importing[-1], null]
+            elif st[0] != "func":
+                nlb_scan of [st, own_base of [stmts[si], base], si, "a module-level block", importing[-1], null]
     for r in G_REDEFINED:
         if ((len of r.call) == 3) and ((used_after_load of [r, funcs, stmts]) == 1):
             append of [r.call, "AOT: '" + r.path + "' is loaded from " + r.where + " and gives '" + r.shown + "' a new value or definition. The program uses its own function of that name, and compiled code would go on using that one after the load, so the program stops here. Load the file at top level, or use two names."]
@@ -17173,14 +17350,20 @@ define nested_bind_lines() as:
             o is o + "    " + (nested_bind_line of fname)
     return o
 
+# The file that the code under `node` stands in, if `node` says it, else `base`.
+# A path in it starts at that file's folder.
+define own_base(node, base) as:
+    if (node[0] == "_line") and ((len of node) > 3):
+        if node[3] != null:
+            return node[3]
+    return base
+
+# The literal path if `st` is `load_file of "<path>"`, else null.
 define _lf_target(st) as:
     local u is unwrap of st
     if u[0] != "call":
         return null
-    local callee is unwrap of u[1]
-    if callee[0] != "ident":
-        return null
-    if (outer_name of callee[1]) != "load_file":
+    if (meant_builtin of (unwrap of u[1])) != "load_file":
         return null
     local a is unwrap of u[2]
     if a[0] != "str":
@@ -17246,7 +17429,7 @@ define module_namespace_aliases(stmts) as:
                         changed is 1
     return 0
 define module_init_frame(name) as:
-    return "int __mf __attribute__((cleanup(aot_file_leave))) = (aot_file_enter(__modenv_" + (cn of name) + "), 0); (void)__mf;"
+    return "int __mf __attribute__((cleanup(aot_file_leave))) = (aot_file_enter(" + (source_of of G_MODULE_ENVS[name]) + ", __modenv_" + (cn of name) + "), 0); (void)__mf;"
 
 define module_key(name) as:
     if g_module_live[name] != null:
@@ -17377,7 +17560,7 @@ define eval_compiled_refusal_scan(node, funcs, own) as:
         local ec is unwrap of node[1]
         local text is literal_text of node
         local unseen is [name for name in keys of own.hidden if own.hidden[name] == 1]
-        if (ec[0] == "ident") and ((outer_name of ec[1]) == "eval") and (text == null) and ((len of unseen) > 0):
+        if ((meant_builtin of ec) == "eval") and (text == null) and ((len of unseen) > 0):
             local hidden is source_spelling of unseen[0]
             throw of ("AOT: `eval` in '" + own.fn + "' is given text that is not known at build time. If the text reads '" + hidden + "', it means the variable bound inside the `catch " + hidden + "`, but compiled code would find the caught value, so this is refused. Use two different names.")
         if text != null:
@@ -18055,6 +18238,19 @@ define copy_map(m) as:
         c[(ks[i])] is m[(ks[i])]
     return c
 
+# Parse `file` for the statement on `line` of `base`, which loads or imports it.
+# The parser's own message has a line, but doesn't say of which file.
+define parse_file(text, file, line, base) as:
+    local tree is null
+    try:
+        tree is eigen_parse of (eigen_tokenize of text)
+    catch e:
+        local reason is e
+        if (type of e) == "dict":
+            reason is e.message
+        throw of ("AOT: '" + file + "', loaded at " + base + ":" + (str of line) + ", can't be parsed: " + (str of reason))
+    return tree
+
 # `st` on the line and in the file of the statement `near`.
 define like_line(near, st) as:
     if near[0] == "_line":
@@ -18088,15 +18284,13 @@ define splice_module(mname, line, base, depth, out) as:
             # came from.
             local mpath is null
             local msrc is null
-            local mr is _lf_resolve of [base, mname + ".eigs"]
-            if mr == null:
-                mr is _lf_resolve of [base, "lib/" + mname + ".eigs"]
+            local mr is _imp_resolve of [base, mname]
             if mr != null:
                 mpath is mr[0]
                 msrc is read_text of mpath
             if (msrc == null) or ((len of msrc) == 0):
                 throw of ("AOT: import '" + mname + "' not found (the VM's chain from '" + base + "': containing directory, eigs_modules walk, eigs.json project root, stdlib roots -- for <name>.eigs then lib/<name>.eigs)")
-            local mast is eigen_parse of (eigen_tokenize of msrc)
+            local mast is parse_file of [msrc, mpath, line, base]
             fix_dispatch of [mast, msrc, 0]
             stamp_source_file of [mast, mpath]
             local bound_here is {}
@@ -18145,7 +18339,7 @@ define splice_module(mname, line, base, depth, out) as:
                 local rtn is rtop[ri]
                 if dynamic_scope or ((char_at of [rtn, 0]) != "_"):
                     g_module_live[(ren[rtn])] is [mname, rtn]
-            append of [out, ["_module_begin", mname, mpath, base, line]]
+            append of [out, ["_module_begin", mname, mpath, line]]
             # Mark BEFORE recursing so an import cycle terminates.
             G_IMPORTED[mname] is 1
             # Prefix for this module's binders, read by rename_ast's binder
@@ -18245,50 +18439,13 @@ define has_computed_load_file(node) as:
     if node[0] == "call":
         local c is unwrap of node[1]
         if ((type of c) == "list") and ((len of c) > 1):
-            if (c[0] == "ident") and (c[1] == "load_file"):
+            if (meant_builtin of c) == "load_file":
                 local a is unwrap of node[2]
                 if ((type of a) != "list") or ((len of a) == 0) or (a[0] != "str"):
                     return 1
     for k in range of (len of node):
         if (has_computed_load_file of node[k]) == 1:
             return 1
-    return 0
-
-# A literal load_file in a NESTED position (a function body, a branch, a
-# try) of a SPLICED child stays a runtime call (#127's documented residual),
-# and so does a top-level one in a spliced child whose chain ends at a
-# STDLIB root (the splice loop hands that statement here). At run time the
-# linked VM resolves the call from the native program's baked g_script_dir
-# -- the MAIN program's directory -- where the VM uses the CHILD's
-# directory. Rewrite the literal to the absolute path the VM's chain answers
-# from the child's base: an absolute path is step 1 of that chain, used
-# as-is on both sides, so the runtime call is base-independent. A target no
-# step answers is refused by name (the VM raises from a base the native
-# program cannot reproduce), and so is a stdlib-tier hit the transpiler
-# could not check (no $EIGS_DIR: the resolved path is not absolute, and
-# leaving the literal would let the main directory's step 2 shadow the
-# stdlib -- t307's silent-wrong class). Depth 0 is untouched: there the
-# baked base IS the VM's base.
-define _lf_rewrite_nested(node, base) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
-        return 0
-    if node[0] == "call":
-        local c is unwrap of node[1]
-        if ((type of c) == "list") and ((len of c) > 1):
-            if (c[0] == "ident") and (c[1] == "load_file"):
-                local a is unwrap of node[2]
-                if ((type of a) == "list") and ((len of a) > 1) and (a[0] == "str"):
-                    local lr is _lf_resolve of [base, a[1]]
-                    if lr == null:
-                        throw of ("AOT: load_file target '" + (a[1]) + "' (from '" + base + "') resolves nowhere on the VM's chain from that file's directory -- containing directory, eigs_modules walk, eigs.json project root, stdlib roots (EigenScript#1056). Left as a runtime call inside the native program it would resolve from the MAIN program's directory instead, a base the VM never uses; refused rather than guessed (ouroboros#147). Add an eigs.json at the project root or fix the path.")
-                    if (char_at of [lr[0], 0]) != "/":
-                        throw of ("AOT: load_file target '" + (a[1]) + "' (from '" + base + "') is not answered by the file's directory, the eigs_modules walk or an eigs.json project root, and the stdlib step could not be checked (no EIGS_DIR handed to the transpiler). Left as a runtime call inside the native program it would resolve from the MAIN program's directory, whose own lib/ shadows the stdlib on the VM's chain; refused rather than guessed (ouroboros#147). Build through aot/build.sh (it passes EIGS_DIR).")
-                    a[1] is lr[0]
-                return 0
-    for k in range of (len of node):
-        _lf_rewrite_nested of [node[k], base]
     return 0
 
 define stamp_source_file(node, file) as:
@@ -18305,6 +18462,9 @@ define stamp_source_file(node, file) as:
         stamp_source_file of [node[sk], file]
     return 0
 
+# Once a statement can have given the name `load_file` a meaning of the
+# program's own, `load_file of "..."` is a call like any other. Text that isn't
+# known when the program is compiled could do that too (F-OURO-37).
 define splice_static_loads(blk, base, depth) as:
     if depth > 16:
         throw of "AOT: load_file nesting deeper than 16 — cyclic load?"
@@ -18321,37 +18481,26 @@ define splice_static_loads(blk, base, depth) as:
         if mname != null:
             splice_module of [mname, statement_line of st, base, depth, out]
             append of [out, (like_line of [st, ["assign", mname, ["ident", "__moddict_" + mname]]])]
-            append of [G_DISPATCH_BEFORE, out[-1]]
+            append of [G_PASSED, out[-1]]
         else:
             local path is _lf_target of st
+            if path != null:
+                if (bound_before of [])["load_file"] == 1:
+                    path is null
             if path == null:
-                if depth > 0:
-                    _lf_rewrite_nested of [st, base]
                 append of [out, st]
-                append of [G_DISPATCH_BEFORE, st]
+                append of [G_PASSED, st]
             else:
                 # The VM's chain, mirrored statically (_lf_resolve, #147 /
                 # EigenScript#1056): containing directory, eigs_modules walk,
-                # eigs.json project root -> SPLICED; stdlib roots -> the
-                # runtime call (t76's stdlib prong, F-OURO-34) -- at depth 0
-                # with the literal as written (the baked base is the VM's),
-                # in a spliced child with the literal rewritten to the
-                # ABSOLUTE stdlib path (the runtime call would otherwise
-                # re-run the chain from the MAIN directory, whose step 2
-                # shadows the stdlib: t307). Unresolvable: a runtime call at
-                # depth 0 (the VM raises from the same base), refused in a
-                # spliced child (the runtime call would use the main
-                # program's dir).
+                # eigs.json project root -> SPLICED. What the stdlib roots
+                # have (t76, F-OURO-34) and what nobody has stays a call at run
+                # time. There the runtime follows the same chain, from the
+                # folder of the file whose code makes the call (AOT_SOURCE).
                 local lr is _lf_resolve of [base, path]
                 local full is null
                 local csrc is null
-                if lr == null:
-                    if depth > 0:
-                        throw of ("AOT: load_file target '" + path + "' (from '" + base + "') resolves nowhere on the VM's chain from that file's directory -- containing directory, eigs_modules walk, eigs.json project root, stdlib roots (EigenScript#1056). Left as a runtime call inside the native program it would resolve from the MAIN program's directory instead, a base the VM never uses; refused rather than guessed (ouroboros#147). Add an eigs.json at the project root or fix the path.")
-                elif lr[1] == "stdlib":
-                    if depth > 0:
-                        _lf_rewrite_nested of [st, base]
-                elif lr[1] == "static":
+                if (lr != null) and (lr[1] == "static"):
                     full is lr[0]
                     csrc is read_text of full
                 if csrc == null:
@@ -18359,7 +18508,7 @@ define splice_static_loads(blk, base, depth) as:
                 elif (len of csrc) == 0:
                     append of [out, st]
                 else:
-                    local cast is eigen_parse of (eigen_tokenize of csrc)
+                    local cast is parse_file of [csrc, full, statement_line of st, base]
                     local as_loaded is fix_dispatch of [cast, csrc, 1]
                     # A THIRD `return` semantics, and the one that was left
                     # unguarded. `return` at the top level of a load_file'd
@@ -18385,7 +18534,7 @@ define splice_static_loads(blk, base, depth) as:
                         throw of ("AOT: load_file target '" + path + "' ends its own top level with a `return`. In the VM that ends only the loaded file and the caller continues; the AOT splices the target into the program, where it would end the WHOLE program. Refused rather than guessed (ouroboros#146).")
                     local sp is splice_static_loads of [cast, full, depth + 1]
                     local cs is sp[1]
-                    append of [out, ["_aot_file_begin", base, statement_line of st]]
+                    append of [out, ["_aot_file_begin", full, statement_line of st]]
                     if as_loaded != null:
                         append of [out, ["_dispatch_as_loaded", as_loaded]]
                     for k in range of (len of cs):
@@ -18433,6 +18582,7 @@ if contains of [src, "unobserved"]:
 ast is splice_static_loads of [ast, argv[0], 0]
 note_contents of ast
 G_CONTENTS_KNOWN[0] is 1
+mark_own_names of ast[1]
 specialize_module_builtin_calls of ast
 if ((has_name of (["load_file"])) == 1) and ((has_computed_load_file of ast) == 1):
     throw of "AOT: load_file with a computed path cannot be spliced at build time and would run INTERPRETED inside the native program, where the program's compiled functions are not visible by name -- the loaded file transpiles, links, and dies 'undefined variable' at run time (ouroboros#127). Use a literal path (spliced at build time; #147 for the resolution rules) or keep the program on the VM."

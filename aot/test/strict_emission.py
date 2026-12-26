@@ -32,6 +32,35 @@ def operations(tokens):
     return found
 
 
+def statements(tokens):
+    """Yield (position, file, line) of each statement. It notes its line only,
+    the file is that of the innermost frame: a function's, a loaded file's or
+    a module's."""
+    files = {}
+    frames = []  # (file, depth of the block that it ends with, or None)
+    depth = 0
+    for i, token in enumerate(tokens):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+            while frames and frames[-1][1] is not None and frames[-1][1] > depth:
+                frames.pop()
+        elif token == "AOT_SOURCE" and tokens[i - 1:i] == ["="]:
+            files[tokens[i - 2]] = tokens[i + 2]
+        elif token in ("aot_frame_enter", "aot_enter_scope", "aot_file_enter", "aot_boot"):
+            name = next(t for t in tokens[i:] if t.startswith("__file_"))
+            # `load_file` is spliced in without a block of its own.
+            loaded = token == "aot_file_enter" and tokens[i - 1] in (";", "}")
+            frames.append((files[name], None if loaded else depth))
+        elif token == "aot_file_leave" and tokens[i + 1:i + 3] == ["(", "NULL"]:
+            frames.pop()
+        elif token == "aot_set_line" and frames:
+            stamp = tokens[i:i + 4]
+            if len(stamp) == 4 and stamp[1] == "(" and stamp[2].isdigit() and stamp[3] == ")":
+                yield i, Path(frames[-1][0].strip('"')).resolve(), int(stamp[2])
+
+
 def check(path, source, code):
     wanted = {}
     for line, statement in enumerate(source.splitlines(), 1):
@@ -44,23 +73,13 @@ def check(path, source, code):
         raise ValueError(f"{path}: missing strict-site declaration")
 
     tokens = [t for t in TOKEN.findall(code) if not t.startswith(("/*", "//"))]
-    sites = []
-    for i, token in enumerate(tokens):
-        if token == "aot_set_location":
-            stamp = tokens[i:i + 6]
-            if len(stamp) == 6 and stamp[1:6:2] == ["(", ",", ")"] and stamp[4].isdigit():
-                file = Path(stamp[2].strip('"')).resolve()
-                sites.append((i, file, int(stamp[4])))
-        elif token == "aot_set_line" and sites:
-            stamp = tokens[i:i + 4]
-            if len(stamp) == 4 and stamp[1] == "(" and stamp[2].isdigit() and stamp[3] == ")":
-                sites.append((i, sites[-1][1], int(stamp[2])))
+    sites = list(statements(tokens))
     seen = {}
     expected_file = path.resolve()
     ends = [site[0] for site in sites[1:]] + [len(tokens)]
     for (begin, file, line), end in zip(sites, ends):
         if file == expected_file and line in wanted:
-            seen.setdefault(line, set()).update(operations(tokens[begin + 6:end]))
+            seen.setdefault(line, set()).update(operations(tokens[begin + 4:end]))
     for line, required in wanted.items():
         missing = required - seen.get(line, set())
         if missing:
@@ -70,18 +89,26 @@ def check(path, source, code):
 def selftest():
     path = Path("strict.eigs")
     source = "d is x / y  # strict-site: aot_div\nreturn sqrt of d  # strict-site: sqrt"
-    scalar = 'aot_set_location("strict.eigs", 1); aot_div(x, y);'
-    sqrt = ('aot_set_location("strict.eigs", 2); '
+    files = ('EigsSrcBuf __file_1 = AOT_SOURCE("strict.eigs", NULL); '
+             'EigsSrcBuf __file_2 = AOT_SOURCE("setup.eigs", NULL); ')
+    begin = 'int f(void) { int frame = (aot_frame_enter("f", &__file_1), 0); '
+    scalar = 'aot_set_line(1); aot_div(x, y);'
+    sqrt = ('aot_set_line(2); '
             'fn = aot_call_resolve(__eigs_g, "sqrt", &cache); aot_call_dispatch(fn, arg);')
-    check(path, source, scalar + sqrt)
-    for plant in (scalar.replace("aot_div(x, y)", 'aot_str("aot_div(x, y)")') + sqrt,
-                  scalar.replace("aot_div(x, y)", "/* aot_div(x, y) */ print(x)") + sqrt,
-                  scalar.replace("strict.eigs", "setup.eigs") + sqrt,
-                  scalar.replace(", 1)", ", 2)") + sqrt,
-                  scalar + sqrt.replace('"sqrt"', '"print"'),
-                  scalar + sqrt.replace("dispatch(fn,", "dispatch(other,")):
+    module = '{ int m = (aot_file_enter(&__file_2, e), 0); aot_set_line(9); } '
+    loaded = 'aot_file_enter(&__file_2, NULL); aot_set_line(9); aot_file_leave(NULL); '
+    check(path, source, files + begin + scalar + sqrt + '}')
+    check(path, source, files + begin + module + scalar + loaded + sqrt + '}')
+    for plant in (begin + scalar.replace("aot_div(x, y)", 'aot_str("aot_div(x, y)")') + sqrt,
+                  begin + scalar.replace("aot_div(x, y)", "/* aot_div(x, y) */ print(x)") + sqrt,
+                  begin.replace("__file_1", "__file_2") + scalar + sqrt,
+                  begin + module.replace("aot_set_line(9);", scalar) + sqrt,
+                  begin + loaded.replace("aot_set_line(9);", scalar) + sqrt,
+                  begin + scalar.replace("(1)", "(2)") + sqrt,
+                  begin + scalar + sqrt.replace('"sqrt"', '"print"'),
+                  begin + scalar + sqrt.replace("dispatch(fn,", "dispatch(other,")):
         try:
-            check(path, source, plant)
+            check(path, source, files + plant + '}')
         except ValueError:
             continue
         raise AssertionError("accepted a planted strict-site regression")

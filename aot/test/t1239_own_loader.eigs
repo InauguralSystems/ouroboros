@@ -1,0 +1,21 @@
+# A program's own function called `load_file` loads nothing. So the files that its
+# calls name don't matter: whether they could be compiled, what they define, or
+# that one of them can't even be parsed.
+define load_file(p) as:
+    return "own " + p
+define helper(x) as:
+    return x
+define g(x) as:
+    return load_file of "data/t1239/part.eigs"
+print of (g of 1)
+define later(x) as:
+    return x + 1
+print of [helper of 1, later of 1]
+print of (load_file of "data/t1239/broken.eigs")
+load_file of "data/t1239/broken.eigs"
+define broken(x) as:
+    return load_file of "data/t1239/broken.eigs"
+print of (broken of 1)
+name is "part"
+print of (load_file of (name + ".eigs"))
+print of (load_file of "no such file")

@@ -1,0 +1,10 @@
+# The functions of data/t1252_values.eigs in a program with a bare predicate: each
+# holds the variables of the call that made it.
+define asks(k) as:
+    local last is k * 1.0
+    return [(x) => [x, converged], (x) => [x, stable]]
+load_file of "data/t1252_values.eigs"
+pair is asks of 1
+print of [(pair[0]) of 3, (pair[1]) of 4]
+print of [by_text of [pair[1], 1], sort_by of [[2, 1], (x) => x]]
+print of [(fs[0]) == (again[0]), (fs[0]) == (fs[0])]          # see #474 for t1252

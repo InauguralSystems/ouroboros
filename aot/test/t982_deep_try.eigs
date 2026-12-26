@@ -3,7 +3,7 @@
 # buffer in the frame and each scope its own space, because such a function is
 # compiled without optimization (#466).
 # The errors here are thrown values: one that the runtime raises keeps the whole
-# call trace, and 4000 of those need 3 GB.
+# call trace, and 4000 of those need 3 GB. Only the deepest calls raise such errors.
 define walk(n) as:
     local out is []
     try:
@@ -23,6 +23,11 @@ define walk(n) as:
         throw of {"kind": "index_range"}
     catch e:
         append of [out, e.kind]
+    try:
+        if n < 3:
+            append of [out, out[9]]
+    catch e:
+        append of [out, [e.kind, len of e.frames]]
     try:
         append of [out, len of out]
     catch e:

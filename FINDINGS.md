@@ -1545,24 +1545,65 @@ for a spliced child, so:
 | `eigs_modules/<n>/<n>.eigs` | step 3 | runtime call, interpreted | spliced (step 3) |
 | absolute literal | step 1 | `dir//abs` unreadable → runtime call | spliced (step 1) |
 | stdlib `lib/int_vector.eigs`, main file | step 5 | runtime call (t76) | runtime call, literal as written (the baked base is the VM's; F-OURO-34's tier) |
-| stdlib reached from a SPLICED child (`sub/child.eigs` → `lib/bcd.eigs`, main dir holds its own `lib/bcd.eigs`) | step 5 from the child's dir — the main dir's copy is never consulted | runtime call — the linked VM re-runs the chain from the baked MAIN dir, whose **step 2 answers first**: `MAIN-DIR-BCD-SHADOW` then `undefined variable 'from_bcd'` rc 1 (both rc 0 when the child calls nothing — silent wrong) | **literal rewritten to the absolute stdlib path** the child's chain answered (step 1 on both sides; `t307`, arm assertion 4). Round 2: the first cut of this table called the tier "base-independent" — measured false by the blind critic (`min147`: `lib/test.eigs` + `sub/child.eigs` + `prog.eigs`, no eigs.json; VM `child-done` / AOT `PROJECT-LIB-TEST`) |
-| stdlib-tier hit the transpiler cannot check (no `$EIGS_DIR`), spliced child | step 5 | runtime call | **refused by name** (`build.sh` always passes `EIGS_DIR`; a hand invocation without it would otherwise guess) |
-| nested-POSITION literal in a spliced child (branch/try/function) | resolved from the CHILD's dir at run time | runtime call from the MAIN dir — wrong base | literal rewritten to the absolute path the child's chain answers (step 1 on both sides) |
+| stdlib reached from a SPLICED child (`sub/child.eigs` → `lib/bcd.eigs`, main dir holds its own `lib/bcd.eigs`) | step 5 from the child's dir — the main dir's copy is never consulted | runtime call — the linked VM re-runs the chain from the baked MAIN dir, whose **step 2 answers first**: `MAIN-DIR-BCD-SHADOW` then `undefined variable 'from_bcd'` rc 1 (both rc 0 when the child calls nothing — silent wrong) | runtime call, literal as written; it starts in the folder of the file with the call (`AOT_SOURCE`) (`t307`) |
+| stdlib-tier hit the transpiler cannot check (no `$EIGS_DIR`), spliced child | step 5 | runtime call | runtime call, literal as written; it starts in the folder of the file with the call (`AOT_SOURCE`) |
+| nested-POSITION literal in a spliced child (branch/try/function) | resolved from the CHILD's dir at run time | runtime call from the MAIN dir — wrong base | runtime call, literal as written; it starts in the folder of the file with the call (`AOT_SOURCE`) (`t1222`) |
 | unresolvable, main file | io error from the main dir | runtime call → same error | unchanged |
-| unresolvable, spliced child | io error from the child's dir | runtime call from the main dir — can resolve where the VM raises | **refused by name** (`aot/test/refuse/lf147_nested_unresolved.eigs`; the VM runs it rc 0 via try/catch) |
+| unresolvable, spliced child | io error from the child's dir | runtime call from the main dir — can resolve where the VM raises | runtime call; it raises where the VM does (`t1228`) |
 
-`_lf_resolve` (aot/compile.eigs) answers steps 1–4 statically (absolute
-base from `getcwd`, `.`/`..` folded; no realpath builtin, so a symlinked
-directory's physical parent is the one un-mirrored edge) and step 5
-against `G_STDLIB` = `$EIGS_DIR` (== `<exe>/..` for the baked exe dir;
-absolutized, since the path it returns is what a spliced child's literal
-is rewritten to). The one rule that fell out of round 2: **a runtime
-`load_file` call inside the native program is only sound when its base is
-the VM's** — at depth 0 (baked `g_script_dir` == the main file's dir) or
-when the literal is absolute (step 1). Every other literal in a spliced
-child is spliced, rewritten to an absolute path, or refused;
-`splice_module` uses the same resolver for `<name>.eigs` then
-`lib/<name>.eigs`; `nlb_scan` reads nested targets through it.
+`_lf_resolve` (aot/compile.eigs) answers steps 1–4 statically, from the real
+folder of the file with the load, and step 5 against `G_STDLIB` = `$EIGS_DIR`
+(== `<exe>/..` for the baked exe dir) and the two `lib/eigenscript` roots. What
+steps 1–4 find is spliced where the load is a top-level statement. What step 5
+finds, or nobody, stays a call, which follows the same chain when it runs.
+`splice_module` and `code_run_later` use the same resolver; for an `import`,
+`<name>.eigs` comes before `lib/<name>.eigs`, except that an installed library's
+`<name>.eigs` comes after it (`load_file_shadow.sh`). A folder with the file's name
+ends the search, as in the VM (`t1258`).
+
+Until F-OURO-51 such a call started in the main program's folder, which could be
+the wrong one for a loaded file. So the splicer rewrote the literals of loaded files
+to absolute paths and refused what it couldn't resolve, and in an imported module the
+call could run the wrong file, rc 0. Now every running call names its file
+(`AOT_SOURCE`), and the runtime starts in that file's folder, as in the VM; no
+load is refused for its folder (`t1222`, `t1228`).
+
+**Links.** The VM searches from the folder of the file's real path, and names
+loaded files in errors by that path. So does the compiler, for a file, a folder or a
+program that is a symbolic link (`t1233`, `t1234`); `build.sh` follows the links of
+the program itself. The path in `load_file` and the messages about the main program
+keep their spelling.
+
+**Names.** `load_file` can be a name of the program: a function, parameter, loop
+variable and so on (`t1224`, `t1239`, `t1240`). `mark_own_names` marks each use that
+certainly means the program's own function or binder with `"own"` in the tree, and
+the passes that look for loads (`meant_builtin`) skip it; the same for `eval`, `spawn`
+and the other names in `LOOKED_FOR` (`t1241`–`t1243`). A name whose builtin the
+program also uses as a value isn't marked. A text or a file that runs earlier can bind
+`load_file` too; then a load after it isn't spliced but stays a call by name
+(`bound_before`, `t1244`, `t1245`). Computed text can do the same, and there the
+compiler still assumes that it doesn't (#484).
+
+**Files that load themselves.** A spliced file or module counts as being loaded while
+its statements run, as in the VM: `aot_file_enter` and `aot_file_leave` tell the
+runtime. So loading it again from there raises "circular dependency" (`t1235`);
+before, the program ran the file once more.
+
+**What such a file sees (#127).** The interpreter runs a file that is loaded in a
+function or branch, or by a text or another such file. It finds the program's
+functions if they are bound in the environment (`G_NESTED_BIND`); that holds now
+for every file that a load or a constant text can reach, however many steps away
+(`code_run_later`, `t1250`), not only for the one that the program names itself.
+Module variables are in the environment anyway, except buffers and matrices, which
+are C variables. They were copied there when the load ran, so after `buf is buffer of
+8` further down the file's functions still saw the old buffer: a wrong answer
+without an error, on `main` too. Every assignment copies the new one now if a
+reachable file names the variable (`share_later`, `t1251`).
+
+**Files that can't be parsed.** The refusal names the file and the place that loads
+it (`parse_file`, `aot/test/refuse/broken_file.eigs`); it only had the parser's
+message with a line number. In a function or a branch it isn't refused, because the
+VM raises there only when the load runs (`t1225`).
 
 **Fixtures.** `aot/test/t306_load_file_project_root.eigs` (+ `test/data/
 lf147_*`): sibling, nested-sibling and project-root loads, each proven
@@ -1573,25 +1614,26 @@ child.eigs` (round 2): `data/lf147_sub/stdlib_child.eigs` loads
 `aot/test/lib/bcd.eigs` is a decoy at the MAIN file's step 2 that prints
 and defines nothing; the child calls `from_bcd`. `aot/test/load_file_
 shadow.sh`, an arm of `aot/test/run.sh`: the issue's A/B layout under a
-temp dir with the subdir and project-root steps shadowed too, four
+temp dir with the subdir and project-root steps shadowed too, five
 assertions — the shadow is live on the VM (a B/control.eigs prints
 CWD-COPY), the VM from B prints the A copies, the binary from B is
 byte-identical, and (4, round 2) the critic's exact no-eigs.json layout
 (`C/lib/test.eigs` decoy, `C/sub/child.eigs` → `lib/test.eigs` +
 `assert_eq`, run from C itself) is byte-identical VM vs AOT with the decoy
-proven live by `C/control.eigs`. Planted: the splicer made cwd-first
+proven live by `C/control.eigs`, and (5) `import list` doesn't find the
+`list.eigs` of a library installed in `$HOME`, which has other functions. Planted: the splicer made cwd-first
 (`getcwd + path` tried before step 2) → the arm goes red on assertion 3
 (AOT prints `CWD-COPY|CWD-SUB|undefined variable 'helper'` — it spliced
 B's copies, which define nothing); the shadow deleted → red on assertion
-1; the depth>0 stdlib rewrite removed (round 2's fix) → `t307` FAILs
+1; the main program's folder for every file (`source_table`) → `t307` FAILs
 (`MAIN-DIR-BCD-SHADOW` / `undefined variable 'from_bcd'` rc 1 vs the VM's
 `26` rc 0) and the arm goes red on assertion 4 by name; the C decoy not
 written → red on assertion 4's control. Four more plants, each red by name: the frontend's `report`
 lexer arm reverted → `report is 5` accepted by the self-host driver (the
 reject tier's case goes red); the codegen `report_value` arm removed →
 `report_reserved_forms.eigs` dies "undefined variable 'report_value'";
-the `for` exemption restored → `for_body_fresh_binding.eigs` ACCEPTED; the
-depth>0 refusal removed → `lf147_nested_unresolved.eigs` ACCEPTED.
+the `for` exemption restored → `for_body_fresh_binding.eigs` ACCEPTED. The three
+conditions that end the search beside a package: `aot/test/refuse/package_*.eigs`.
 
 **Bump fallout mirrored in the same commit (the deferred-mirror rule):**
 
@@ -2221,10 +2263,12 @@ scheduler is pumped only by the VM dispatch loop (vm.c `CASE(CALL)`:
 placeholder `make_null()`, and native `main()` is plain C with no run
 loop. Same root for the `task_sleep` racers (VM `["a", "b"]`, AOT `[]`)
 and `task_recv` (VM `hello`, AOT `null`). Shipped: (1) round 108's
-BUILD-TIME refusal by name — `mentions_ident of [ast, "task_spawn"]`
-(compile.eigs:11134; the program-wide rationale at 427–432: a function
-value can flow to `task_spawn` through any binding, so scoping the
-predicate to the call's bare argument would breed an invariant-20 hole);
+BUILD-TIME refusal by name (`mentions_any` in `emit_program`): every mention of
+the builtin counts, wherever it stands, because a function value can reach it
+through any variable. A parameter, a variable or a function inside a function that
+has this name, and a name of an imported module, is something else and doesn't
+count (`t1214`). A name `task_spawn` at the top level of the main file or of a file
+it loads is still refused: before its assignment has run, it is the builtin;
 (2) round 189's BOOT REBIND for the seam the AST walk cannot see —
 `aot_replace_builtins` (`aot_rt.h`, called from `main`) binds `task_spawn` in the
 builtin env, where an interpreted module looks too, to
@@ -3525,17 +3569,22 @@ print of (prev of x)               VM 2   AOT 1
   of a name, the variable that was observed last, `math_flags`. The compiler looked
   at the text itself only, so nothing was kept for such a question
   (`interpreted_code`, `t1199`, `t1203`).
-- *`import` and `load_file` in text start in the folder of the file that runs the
-  text*, not in that of the program (`aot_current_folder`, `t1207`). Where both had
-  a module of that name, it was the wrong one.
-- *The calls around an error are in one list* (#482). Compiled code keeps its own
-  and the interpreter has another. Whenever the interpreter calls compiled code,
-  `aot_run_callback` notes how long both are, so `aot_add_calls` can put them in
-  order: for `e.frames`, and for what an error prints that nothing catches (`t956`,
-  `t1208`–`t1213`). For that, the suite compares the whole report of an error now.
-- *The running code's file is that of its frame* (`aot_current_file`). It was kept
-  in a variable, too, which still named the other file after a call into one: then
-  errors had the wrong `e.file` (`t1207`).
+- *All running calls are in one list, the VM's* (#482, #504, #431). Compiled
+  code notes its own calls cheaply: name, file, line. Before it calls something
+  that can run interpreted code or that raises, `aot_frames_enter` adds those to
+  the VM's list that aren't there yet, so such a call costs the same from a deep
+  recursion (`text_deep` in `aot/call_budget.txt`). Everything that the VM does
+  with that list is then right without more code: `e.frames`, also of an error
+  that interpreted code catches itself, and the report of one that nobody
+  catches (`t956`, `t1208`–`t1213`, `t1215`, `t1218`, `t1229`–`t1231`,
+  `t1236`–`t1238`, `t1247`, `t1249`); the limit of 4096 calls, whichever of the two
+  kinds they are (`t1220`); the folder in which `import` and `load_file` start, in
+  text (`t1207`) and in a module (`t1222`); the status of a program that interpreted
+  code ends with `exit` (`t1216`, `t1217`). An error that ends a thread is printed
+  (`t967`, `t1219`). `throw` asks the VM for a handler, and the VM looks through its
+  list for one, so the top frame says whether compiled code has a `try` (`t1257`,
+  `throw_deep` in the budget).
+  For all this the suite compares the whole report of an error.
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
@@ -3552,23 +3601,23 @@ branches doesn't find what text made of it, and a nested function doesn't find
 what a file made that such text loads. In a loop whose body has a scope of its own
 in the VM, `define` and `local` in text belong to one pass; in compiled code they
 belong to the whole call. When such text gives the name of a compiled function
-another value, calls of that name still run the compiled function (all #484). An
-error that interpreted code raises and catches itself has one frame `<module>` in
-`<native>` in place of the compiled functions around that code: the interpreter
-makes the list and compiled code never sees it (#482). A file that is loaded in a
-function, branch or loop is run by the interpreter, which doesn't count the
-compiled calls around it: recursion in it ends that many calls later than in the VM.
-The frame of a file that imports another one has the line of the `import` here, and
-in the VM that of the last call before it (EigenScript#3326, `t1202`). When a builtin
-gets `eval` as a value and calls it (`sort_by of [texts, eval]`) in a file of another
-folder, `import` in the text still starts in the main program's.
+another value, calls of that name still run the compiled function (all #484). The
+frame of a file that imports another one has the line of the `import` here, and in
+the VM that of the last call before it (EigenScript#3326, `t1202`). The VM doesn't
+count a call of a function that only computes one expression of its parameters, such
+as `return x + 1`; compiled code does, so it can reach the limit one call earlier.
+With the JIT on, a list of calls can have a wrong line for an interpreted function
+that runs as native code (EigenScript#3327); here that happens when it calls a
+compiled function.
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
 `t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
 `t1144`, `t1145`, `t1151`–`t1157`, `t1172`–`t1174`, `t1178`, `t1199`, `t1200`,
-`t1202`, `t1203` and `t1207`–`t1213`. Up to `t1101`, the compiler before this fix
-gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`,
-stops with an error in `t1029`, passes `t1101` and refuses the others.
+`t1202`, `t1203`, `t1207`–`t1213`, `t1215`–`t1222`, `t1225`–`t1227`,
+`t1229`–`t1231`, `t1235`–`t1238`, `t1246`–`t1249` and `t1257`. Up to `t1101`, the
+compiler before this fix gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`,
+`t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses the
+others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 
@@ -3590,8 +3639,9 @@ The self-hosted compiler files every error in such an expression under the line 
 the statement (F-OURO-53).
 
 **Fixtures.** `t1026_match_error_line`, `test/programs/match_case_line`; `t1122`,
-`t1136`, `t1137`, `t1147`–`t1149`, `t1162`, `t1175` and `t1176` for split expressions. Each place in
-the compiler that goes back to a line was switched off once, and a test failed.
+`t1136`, `t1137`, `t1147`–`t1149`, `t1162`, `t1175`, `t1176` and `t1232` for split
+expressions. Each place in the compiler that goes back to a line was switched off
+once, and a test failed.
 
 ## F-OURO-53 — loops, history and observer questions in the self-hosted compiler — FIXED
 
@@ -3813,7 +3863,9 @@ buffer, the C code finds out before it starts.
   holds them exactly.
 - Infinity and NaN go through `+`, `-` and `*`, and `aot_lane_div` makes NaN of a
   quotient with such a divisor. So it is enough to look at what is stored, and at
-  a variable before it gets another value.
+  a variable before it gets another value. An error in a loop of the body is seen
+  after 4096 passes of such loops at the latest (`aot_lane_stop`), so a loop that
+  fails at once and has billions of passes to go ends as fast as in the VM.
 - Each buffer has memory of its own, so two names mean the same buffer exactly if
   the pointers are equal. A loop that also reads the buffer which it fills is
   packed only if it reads the place that it stores in.
@@ -3826,17 +3878,16 @@ buffer, the C code finds out before it starts.
 is a float, counts down or is increased before the last statement; indexes that
 grow by something else than 1 from pass to pass (`w[o * n]`); `if` and builtins in
 the body; `// % & | ^` with the counter (`x % 2`); an index `base + d` when nothing
-is known about `base`; buffers in dicts and lists; a loop in the body that makes
-more than 2^28 passes; a loop in a function that asks the observer something, and
-every loop of a program that asks `math_flags`.
+is known about `base`; buffers in dicts and lists; a loop in a function that asks
+the observer something, and every loop of a program that asks `math_flags`.
 
 **Fixtures.** A test or a benchmark says how many packed loops it has in a line
 `# packed loops: N`, and `aot/test/run.sh` counts them in the emitted C. A packed
-loop that always gives up prints the same, so `packed_product`, `packed_long` and
-`packed_steps` in `aot/test/cost/` count instructions. `t1163` to `t1171`, `t1179`
-to `t1198`, `t1204` and `t1214`
-are about what can go wrong: each condition in `packed_loop` was switched off in
-turn, and every one that can change a result is noticed by one of these.
+loop that always gives up prints the same, so the programs `packed_*.eigs` and
+`late_error_strict.eigs` in `aot/test/cost/` count instructions. `t1163` to `t1171`,
+`t1179` to `t1198`, `t1204`, `t1214` and `t1256` are about what can go wrong: each
+condition in `packed_loop` was switched off in turn, and every one that can change a
+result is noticed by one of these.
 
 ## F-OURO-56 — the VM followed every assignment of the AOT compiler — FIXED (#488)
 

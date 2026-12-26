@@ -1,0 +1,19 @@
+# A file or folder that is a symbolic link: files are searched from the folder
+# where the file really is, and errors name the real file.
+load_file of "data/t1233/tool.eigs"
+print of name
+loads of 1
+print of (by_text of 1)
+define names(path) as:
+    parts is split of [path, "/"]
+    if (len of parts) > 3:
+        parts is parts[(len of parts) - 3:]
+    return join of [parts, "/"]
+try:
+    fails of 9
+catch e:
+    print of [names of e.file, e.line]
+    print of [[r.function, names of r.file, r.line] for r in e.frames if r.function == "fails"]
+load_file of "data/t1233/app/uses.eigs"
+if 1 == 1:
+    load_file of "data/t1233/app/uses_later.eigs"

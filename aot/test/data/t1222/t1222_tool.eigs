@@ -1,0 +1,33 @@
+if 1 == 1:
+    load_file of "_t1222_part.eigs"
+while_importing is got
+define direct(k) as:
+    load_file of "_t1222_part.eigs"
+    return ["direct", got]
+define twice(k) as:
+    got is null
+    local first is direct of 1
+    got is null
+    return ["twice", first, direct of 2]
+define nested(k) as:
+    define inner(j) as:
+        got is null
+        load_file of "_t1222_part.eigs"
+        return got
+    return ["nested", inner of k]
+define as_value(k) as:
+    local run is load_file
+    got is null
+    run of "_t1222_part.eigs"
+    return ["as a value", got]
+define by_text(k) as:
+    return ["by text", eval of "got is null\nload_file of \"_t1222_part.eigs\"\ngot"]
+define default_part(x is (load_file of "_t1222_part.eigs")) as:
+    return got
+define in_default(k) as:
+    got is null
+    return ["in a default", default_part of []]
+define missing(k) as:
+    load_file of "_t1222_nowhere.eigs"
+define fails(k) as:
+    load_file of "_t1222_bad.eigs"

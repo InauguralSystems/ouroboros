@@ -60,6 +60,11 @@ static void check_aliases(void) {
     }
 }
 
+AOT_CALLBACK(overflows) {
+    (void)__a;
+    return aot_add(make_int(INT64_MAX), make_int(1));
+}
+
 static void check_int_operators(void) {
     Value *result = aot_add(make_int(INT64_C(9007199254740993)), make_int(2));
     int64_t exact;
@@ -74,11 +79,10 @@ static void check_int_operators(void) {
 
     VM *vm_before = eigs_current->vm;
     if (setjmp(*aot_try_push()) == 0) {
-        /* A compiled callback may raise across the builtin's VM frame. */
-        AotErrorSilence caller;
-        aot_error_silence_begin(&caller);
-        aot_add(make_int(INT64_MAX), make_int(1));
-        aot_error_silence_end(&caller);
+        /* A compiled function raises while the runtime calls it. */
+        Value *null = make_null();
+        val_decref(AOT_FOREIGN(AOT_ENTERED(overflows(null))));
+        if (g_has_error) aot_error_exit();
         assert(!"expected signed integer overflow to raise");
     }
     aot_try_pop();
@@ -207,7 +211,7 @@ static void check_scalar_consumers(void) {
 }
 
 int main(void) {
-    Env *env = aot_boot();
+    Env *env = aot_boot(&aot_no_source);
     check_aliases();
     check_number_boundaries();
     check_int_operators();

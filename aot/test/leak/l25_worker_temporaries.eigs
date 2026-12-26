@@ -1,0 +1,24 @@
+# The list of a statement's temporary values belongs to a thread. Workers left it
+# behind when they ended.
+define pair(l, n) as:
+    return [n, l]
+define on_worker(k) as:
+    local out is []
+    for i in range of k:
+        append of [out, pair of [[i, k], len of (pair of [[i], 1])]]
+    return len of out
+workers is [spawn of [on_worker, k] for k in [20, 30]]
+print of [thread_join of w for w in workers]
+eval of "define calls(f) as:\n    return [f of 3, f of 4]"
+define by_text(k) as:
+    return calls of on_worker
+w is spawn of [by_text, 1]
+print of (thread_join of w)
+w is spawn of [calls, on_worker]
+print of (thread_join of w)
+# An error ends the statement early.
+define fails(k) as:
+    return (len of (pair of [[k], 1])) + [k]
+eval of "define tries(f) as:\n    local n is 0\n    for i in range of 5:\n        try:\n            f of i\n        catch e:\n            n is n + 1\n    return n"
+w is spawn of [tries, fails]
+print of (thread_join of w)

@@ -1,1 +1,2 @@
-- Parameters, variables and functions inside a function can be called `task_spawn`. The AOT compiler took them for the builtin, which it refuses.
+- Functions, parameters and variables of a program can have the name of a builtin that the AOT compiler treats in a special way: `load_file`, `eval`, `spawn`, `task_spawn` and a few more. The compiler took them for the builtin, so it refused the program, or a call with a text as its argument loaded that file.
+- When `eval` text or a loaded file gives `load_file` another meaning, later calls of a compiled program use that. The files they named were still built into the program.

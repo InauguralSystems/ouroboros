@@ -1,0 +1,9 @@
+import t1223_qk
+load_file of "stats.eigs"
+define twice(k) as:
+    return t1223_qk.once of (t1223_qk.once of k)
+define stats_of(xs) as:
+    return median of xs
+define at_run_time(k) as:
+    load_file of "t1223_rk.eigs"
+    return rk_value

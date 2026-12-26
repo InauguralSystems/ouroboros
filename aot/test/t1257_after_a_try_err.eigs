@@ -1,0 +1,13 @@
+# The `try` has ended when the error comes, but the call that had it still runs.
+# While the `try` was open, a builtin with a function as its argument has made the
+# VM's list of calls. Nothing in that list may still say that there is a handler.
+define fails(k) as:
+    throw of ("late " + (str of k))
+define run(k) as:
+    try:
+        print of (sort_by of [[2, 1, k], (x) => 0 - x])
+        throw of "early"
+    catch e:
+        print of e
+    return fails of k
+print of (run of 3)

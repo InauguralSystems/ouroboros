@@ -1,0 +1,1 @@
+- The limit of 4096 nested calls counts compiled and interpreted functions together, as in the interpreter (#504). Each kind had its own count, so recursion through both went deeper. One difference is left: the interpreter doesn't count a call of a function that only computes one expression of its parameters, and compiled code does.

@@ -969,10 +969,12 @@ def run_aot(prog_path, out_path):
         # Surface the THROW message, not the last stack frame: the transpiler
         # dies with the message followed by excerpt/caret/`at ...` lines, and
         # the old [-1:] reported "  at <module> (<path>:4222)" for every gap.
-        # Filter with the same discipline as norm_err, keep the first
-        # substantive line (an Error/AOT: line when present).
+        # norm_err drops the excerpt; the list of calls, which it keeps, is
+        # dropped here. Keep the first substantive line (an Error/AOT: line
+        # when present).
         txt = norm_err((b.stderr or "") + "\n" + (b.stdout or ""))
-        lines = [ln for ln in txt.splitlines() if ln.strip()]
+        lines = [ln for ln in txt.splitlines()
+                 if ln.strip() and not ln.startswith("  at ")]
         msg = next((ln for ln in lines
                     if "rror" in ln or ln.lstrip().startswith("AOT:")),
                    lines[0] if lines else "")

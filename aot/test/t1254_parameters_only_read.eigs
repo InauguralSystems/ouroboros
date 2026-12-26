@@ -1,0 +1,66 @@
+# In a program with a bare predicate every variable is observed. A parameter that a
+# function only reads never is: passing a value assigns nothing.
+define reads(a, b) as:
+    return [a + b, converged]
+define asks(a, b) as:
+    return [a + b, report of a, converged of b, report_value of a]
+define traces(a) as:
+    return [what is a, when is a, prev of a, trajectory of a]
+define assigns(a, b) as:
+    a is a + b
+    local first is [report of a, stable]
+    a is a * 1.0
+    return [a, first, report of a, stable]
+define loops(a, n) as:
+    local out is []
+    for i in range of n:
+        append of [out, a + i]
+    for a in range of 2:
+        append of [out, a]
+    return [out, a, moving_word of a]
+define moving_word(a) as:
+    return report of a
+define handles(a, e) as:
+    try:
+        return a.no
+    catch e:
+        return [e.line, a]
+define matches(a, b) as:
+    match a:
+        case [1, 2]:
+            b is b + 1
+            return [b, report of b, report of a]
+        case _:
+            return [b, stable]
+define unpacks(a, b) as:
+    [b, c] is a
+    return [b, c, report of b, converged]
+define defaulted(a, b is a + 1, c is report of a) as:
+    return [a, b, c, converged]
+define calls(a) as:
+    local x is 1.0
+    x is 1.0
+    return [reads of [a, x], stable, x]
+define waits(a, n) as:
+    local x is a
+    local i is 0
+    loop while not (converged):
+        x is (x + a) / 2
+        i is i + 1
+        if i > n:
+            return [x, i]
+    return [x, i]
+seed is 1.0
+seed is 1.0
+print of (reads of [1, 2])
+print of (asks of [1, 2])
+print of (traces of 3)
+print of (assigns of [1, 2])
+print of (loops of [10, 3])
+print of (handles of [6, 7])
+print of [matches of [[1, 2], 3], matches of [1, 3]]
+print of (unpacks of [[1, 2], 3])
+print of [defaulted of 1, defaulted of [1, 5], defaulted of [1, 5, 6]]
+print of (calls of 8)
+print of (waits of [2.0, 50])
+print of [stable, report of seed]

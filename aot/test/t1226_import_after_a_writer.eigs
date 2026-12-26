@@ -1,0 +1,16 @@
+# `import` binds its name, but the observer doesn't look. The function below it
+# assigns the same name, and there it does look; the compiler took that over into
+# the statements outside functions (it emits those last).
+x is 1.5
+_t1206_plain is 0
+x is 3.5
+x is 9.5
+print of [stable, report of x, report of _t1206_plain, where is _t1206_plain]
+import _t1206_plain
+print of [stable, report of x, report of _t1206_plain, where is _t1206_plain]
+print of (type of _t1206_plain)
+define writes(k) as:
+    _t1206_plain is k
+    return 1
+print of (writes of 3)
+print of [stable, report of x, report of _t1206_plain]

@@ -1,6 +1,6 @@
-# An error that ends a worker is raised again by thread_join: it has the line of
-# the join and the frames around it, unless the worker threw a value itself.
-# (`_die` because compiled workers do not print their errors: ouroboros#431.)
+# An error that ends a worker is printed there (#431). thread_join raises it
+# again: it has the line of the join and the frames around it, unless the worker
+# threw a value itself.
 define show(f, x) as:
     local h is spawn of [f, x]
     try:

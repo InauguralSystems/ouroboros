@@ -1,6 +1,6 @@
-# Loops in the body of a packed loop that make many passes together. A packed loop
-# sees an error late, so it looks for one every now and then; it used to give up
-# there and leave all such work to the ordinary loop.
+# Loops in the body of a packed loop that make many passes, together or alone. A
+# packed loop sees an error late, so it looks for one every now and then, and goes
+# on if there is none.
 define pairs(out, xs, n, m) as:
     i is 0
     loop while i < n:
@@ -15,11 +15,23 @@ define pairs(out, xs, n, m) as:
         out[i] is s
         i is i + 1
     return s
+define alone(out, xs, n, m) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is 0
+        loop while d < m:
+            s is s * 0.5 + 1
+            d is d + 1
+        out[i] is s
+        i is i + 1
+    return s
 xs is buffer of 100
 for k in range of 100:
     xs[k] is (k % 7) * 0.25
 out is buffer of 4
 file_exists of "/call-cost/begin"
 last is pairs of [out, xs, 4, 80]
+more is alone of [out, xs, 4, 6400]
 file_exists of "/call-cost/end"
-print of [last, out[0], out[3]]
+print of [last, more, out[0], out[3]]

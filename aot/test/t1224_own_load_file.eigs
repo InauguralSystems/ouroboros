@@ -1,0 +1,18 @@
+# A parameter, a variable or a function of the program can be called `load_file`.
+# A call of it is a call like any other: compiled code loaded the file, or passed
+# on another path than the one in the source.
+load_file of "data/t1224_uses.eigs"
+define own(p) as:
+    return "own: " + p
+print of [via of own, via_nested of 0, via_local of own, via_loop of own, via_lambda of own, via_catch of own, via_comp of own]
+print of [t1224_seen, via_builtin of 0]
+define load_file(p) as:
+    return "mine: " + p
+print of (load_file of "data/t1224_part.eigs")
+load_file of "data/t1224_part.eigs"
+print of [t1224_seen, via_builtin of 0]
+# Neither the program nor a module sees the other's.
+import _t1224_own
+import _t1224_plain
+print of [_t1224_own.seen, _t1224_own.again of "x", _t1224_plain.got, _t1224_plain.later of 4]
+load_file of "data/t1224_part.eigs"

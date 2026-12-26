@@ -6,29 +6,34 @@
 # change moves it, change the row in the same commit and say in its basis what
 # earned it. Don't copy a measurement here only to make the check pass.
 #
-# Compilers and CPUs differ a little: gcc 12, 13 and 14 for x86-64, x86-64-v3
-# and -march=native stay within 7% of the numbers below. Only the packed_ rows
-# depend on how many numbers a vector of the CPU holds.
+# Compilers and CPUs differ a little: gcc 12, 13 and 14 for x86-64, x86-64-v3 and
+# -march=native stay within 9% of the numbers below, and within 15% for
+# packed_product. Only the packed_ rows depend on how many numbers a vector of the
+# CPU holds: they have a count for four (AVX2) and one for two (SSE2).
 #
 # The first four programs before #422 was fixed (d9a8a8d): 240458, 150116, 507562,
 # 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335. text_call and
 # text_dispatch: 123741 and 68703 before #507, 88047 and 157444 on the VM. text_nested
 # and text_asks didn't compile before; 435430 and 435262 on the VM. asks_named,
 # asks_last and module_loop: 283894, 388630 and 73746 at d9a8a8d, 127118, 157591 and
-# 102340 on the VM. These seven allocate, so the C library counts too.
+# 102340 on the VM. The programs from text_call to text_asks and throw_deep allocate,
+# so the C library counts too.
 #
 # name       count  tol%  basis
-fib_int      17500  12    177 calls at 97, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping (frame, depth, line).
-fib_float    19100  12    The same calls with double.
-buffer_scan  17500  12    200 elements at 85: an index check, a load, `-`, two or three comparisons and the line stamps, no box.
-range_sum     6950  12    200 passes at 30: the loop counts in C and doesn't build the list; `%` checks its divisor.
-text_call   147000  20    20 calls at 7350 of a function that could run text, each with a call of its parameter. The environment for what text makes costs nothing until something needs it (#507); with one for every call it was 230000. What is left keeps the parameters and results by name and observes them, because the text could ask about them (#510).
+fib_int      13900  12    177 calls at 78, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping: its record (name, file, line) in the list of running calls and the two limits, 4096 calls and the C stack.
+fib_float    15100  12    The same calls with double.
+buffer_scan  15000  12    200 elements at 75: an index check, a load, `-`, two or three comparisons and the line stamps, no box.
+range_sum     6700  12    200 passes at 30: the loop counts in C and doesn't build the list; `%` checks its divisor.
+text_call   122000  20    20 calls at 6100 of a function that could run text, each with a call of its parameter. The environment for what text makes costs nothing until something needs it (#507); with one for every call it was 230000. What is left keeps the results by name and observes them, because the text could ask about them. 147000 before #510.
+text_deep   495000  20    100 calls at 4950 of a function that text has made, with 1500 compiled calls under them. The VM lists every running call (#482), but each of them only once; listing all of them for each of the 100 took 5149000. On the VM the 100 calls take 186000.
 text_dispatch 34500 20    20 calls at 1725 of `dispatch of [table, key, x]` where the name can have a new value: it is looked up, but the three are not put in a list; that took 57900.
 text_nested 298000  20    200 passes at 1490 of a loop in a nested function whose variables `eval` text around it could have made. They stay in environments, boxed. Each call looks for them once, at its first assignment; looking at every use took 827000.
-asks_named  123000  20    100 passes at 1140 with `x is x * 0.9999` and `steps is steps + 1`, in a function that asks `converged of x`. `x` is in the environment and observed; `steps` is a C number. Without a question a pass takes 47.
-asks_last   263000  20    The same loop with a bare `converged`: both variables are observed, at 2490 a pass. Each store looks its variable up by name (#510); on the VM a pass takes 1420.
+asks_named   57000  20    100 passes at 480 with `x is x * 0.9999` and `steps is steps + 1`, in a function that asks `converged of x`. `x` is in the environment and observed, without a box, and each store knows where it is (#510); looking it up took 123000. `steps` is a C number. Without a question a pass takes 26.
+asks_last   122000  20    The same loop with a bare `converged`: both variables are observed, at 1080 a pass. On the VM a pass takes 1420; before #510 it took 2490 here.
 module_loop  40000  20    The same loop outside functions at 380 a pass: its variables are in the environment, boxed.
-text_asks   481500  20    text_nested in a program that also has a bare `converged`, at 2400 a pass: the values that a call stores in the function's own variables aren't observed, since nobody can ask about them once it has ended. Observing them too took 640000.
-packed_product 90000 40   The product of two 24 x 24 matrices, 13824 times `acc + a[...] * b[...]`: about 60500 with four lanes to a vector (AVX2) and 119000 with two (SSE2), hence the wide tolerance. The loop over the columns does as many passes at once as there are lanes (#508); one after the other they took 9590000.
-packed_long   78000 45    Loops in the body that make 6400 passes for each pass of the packed one: about 49000 with four lanes, 108000 with two. The program looks for an error after 4096 passes (AOT_LANE_LOOK). If it gave up there, the ordinary loop would do the work with its sum in a box, for millions.
-packed_steps  24000 40    A loop in the body whose five passes are 100000000 apart, and `w[-1]`: about 17700 with four lanes, 30700 with two. The packed loop once gave up on both, and three times this work took 5400000.
+text_asks   357000  20    text_nested in a program that also has a bare `converged`, at 1780 a pass: the values that a call stores in the function's own variables aren't observed, since nobody can ask about them once it has ended. Observing them too took 640000, and looking each up by name 481500 (#510).
+packed_product 60000/122000 17 The product of two 24 x 24 matrices, 13824 times `acc + a[...] * b[...]`. gcc 13 and 14 ask in every pass whether an index overflows, and gcc 12 doesn't: up to 14% more or less. The loop over the columns does as many passes at once as there are lanes (#508); one after the other they took 9590000.
+packed_long   83500/214000 10 Loops in the body that make 6400 passes, 80 times 80 and then one after the other. The program looks for an error after every 4096 passes (AOT_LANE_LOOK) and goes on if there is none. If it gave up there, the ordinary loop would do the work with its sum in a box, for millions.
+packed_steps  17600/30400 10 A loop in the body whose five passes are 100000000 apart, and `w[-1]`. The packed loop once gave up on both; this program then took 1630000.
+throw_deep  421000  20    100 errors thrown and caught with 1500 calls under them, at 3300 each, and 90000 to list the calls once. The VM looks through the list for a handler; until the top frame said that there is one, it looked through all of it, for 3180000.
+late_error_strict 152000 20 4 calls, at 35000 each (gcc 12: 41000), of a packed loop whose inner loop fails in its second pass. The lanes notice it after 4096 passes; noticing it after all 100000 took 1100000.

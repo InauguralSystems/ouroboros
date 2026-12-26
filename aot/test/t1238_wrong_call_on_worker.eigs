@@ -1,0 +1,25 @@
+# Text calls a compiled function with the wrong number of arguments, or raises the
+# error in a call of its own. While a worker runs, the line is the caller's too.
+define two(a, b) as:
+    return a + b
+define wait(c) as:
+    return recv of c
+eval of "define wrong(f) as:\n    local a is 1\n    return f of 5\ndefine caught(f) as:\n    try:\n        return f of 5\n\n    catch e:\n        return [e.line, e.message]"
+define told(f) as:
+    try:
+        return f of two
+    catch e:
+        return [e.line, e.message]
+print of (told of wrong)
+print of (told of caught)
+c is channel of null
+t is spawn of [wait, c]
+x is 1
+print of (told of wrong)
+print of (told of caught)
+w is spawn of [told, wrong]
+print of (thread_join of w)
+w is spawn of [told, caught]
+print of (thread_join of w)
+send of [c, 1]
+thread_join of t

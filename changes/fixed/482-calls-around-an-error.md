@@ -1,2 +1,5 @@
-- An error in a compiled program lists all functions that were running, those that the interpreter runs as well (`eval` text, files loaded later), in `e.frames` and in what an error prints that nothing catches (#482). The list used to end where one kind called the other, and some of these errors were reported twice.
+- An error in a compiled program lists all functions that were running, those that the interpreter runs as well (`eval` text, files loaded later), in `e.frames` and in what an error prints that nothing catches (#482). The list used to end where one kind called the other, some of these errors were reported twice, and one that interpreted code caught itself had no compiled function in it.
 - An error after a call into another file names the file it happened in. It named the other one.
+- An uncaught error on a thread of a compiled program is printed (part of #431). It got lost.
+- `exit` in `eval` text or in a file loaded later ends a compiled program with the status it was given. When a compiled function had called it, the status was 1 and the program printed a list of calls.
+- When interpreted code calls a compiled function with the wrong number of arguments, the error has the line of that call. While another thread was running it had the line of a different statement, and on a worker the program could crash.

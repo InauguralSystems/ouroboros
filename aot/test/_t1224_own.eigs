@@ -1,0 +1,5 @@
+define load_file(p) as:
+    return "the module's own: " + p
+seen is load_file of "data/t1224_part.eigs"
+define again(p) as:
+    return load_file of p

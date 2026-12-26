@@ -1,0 +1,4 @@
+import t1222_tool
+define _t1222_get(k) as:
+    load_file of "../../_t1222_part.eigs"
+    return got

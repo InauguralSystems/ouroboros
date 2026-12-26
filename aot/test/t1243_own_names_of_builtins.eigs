@@ -1,0 +1,29 @@
+# Functions of a program that have the names of builtins which start threads or
+# tasks, or look at the observer's records.
+define classify(x) as:
+    if x > 3:
+        return "big"
+    return "small"
+define spawn(n) as:
+    return n * 2
+define task_spawn(n) as:
+    return n * 3
+define state_at(n) as:
+    return "at " + (str of n)
+define record_history(n) as:
+    return "kept " + (str of n)
+define get_observer_thresholds(n) as:
+    return n + 1
+define sandbox_run(text) as:
+    return "box " + text
+define vm_run_bytecode(unit) as:
+    return "unit " + unit
+total is 0
+for i in range of 5:
+    total is total + (spawn of i) + (task_spawn of i)
+print of [classify of 5, classify of 1, total, state_at of total]
+print of [record_history of 4, get_observer_thresholds of 5]
+print of [sandbox_run of "x is helper of 1", vm_run_bytecode of "x"]
+define all(x) as:
+    return [classify of x, spawn of x, task_spawn of x, state_at of x, get_observer_thresholds of x]
+print of (all of 4)

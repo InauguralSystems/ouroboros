@@ -1,0 +1,6 @@
+# A program in sandbox_run that wraps an error: what `throw` allocates counts once
+# against its memory budget. It counted twice, so this one didn't get to its end.
+src is "n is 0\nloop while n < 1100:\n    try:\n        throw of {\"kind\": \"k\", \"message\": \"m\", \"cause\": {\"kind\": \"k\", \"message\": \"m\", \"file\": \"f\", \"line\": 3, \"frames\": []}}\n    catch e:\n        n is n + 1\nn"
+define box(s) as:
+    return sandbox_run of [s, 100000, 2000000]
+print of (box of src)

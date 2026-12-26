@@ -1,0 +1,5 @@
+# The same with 0: a program that ends so has not failed.
+eval of "define leave(x) as:\n    exit of x"
+print of "all tests passed"
+leave of 0
+print of "not reached"

@@ -1,0 +1,6 @@
+shared is buffer of 2
+shared[0] is 11
+define grow(n) as:
+    shared is buffer of n
+    shared[0] is n
+    return n

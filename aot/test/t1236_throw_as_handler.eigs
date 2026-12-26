@@ -1,0 +1,30 @@
+# `throw` as the handler of a `dispatch`, or as the key of a `sort_by`: an error
+# with a cause gets the file, the line and the calls of the place that throws.
+wrapped is {"kind": "k", "message": "m", "cause": {"kind": "a", "message": "b", "file": "x", "line": 1, "frames": []}}
+define direct(x) as:
+    return dispatch of [[throw], 0, x]
+define nested(x) as:
+
+    return dispatch of [[dispatch], 0, [[throw], 0, x]]
+define sorts(x) as:
+    local y is x
+    return sort_by of [[y, y], throw]
+tables is [[throw]]
+define chosen(x) as:
+    local y is x
+    return dispatch of [tables[0], 0, y]
+eval of "define by_text(x) as:\n    local y is x\n    return dispatch of [tables[0], 0, y]\ndefine calls(f, x) as:\n\n    return f of x"
+define show(name, f) as:
+    try:
+        f of wrapped
+    catch e:
+        print of [name, e.line, [[r.function, r.line] for r in e.frames]]
+show of ["direct", direct]
+show of ["nested", nested]
+show of ["sorts", sorts]
+show of ["chosen", chosen]
+show of ["by_text", by_text]
+define through(x) as:
+    return calls of [direct, x]
+show of ["through", through]
+print of wrapped.message
