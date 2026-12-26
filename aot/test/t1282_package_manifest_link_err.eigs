@@ -1,0 +1,3 @@
+# The manifest of a package is a link to a file that isn't there. The VM then
+# can't tell what the package needs and doesn't import it.
+load_file of "data/t1282/app.eigs"

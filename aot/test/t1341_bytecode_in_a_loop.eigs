@@ -1,0 +1,17 @@
+# `vm_run_bytecode` runs in the scope around the call, as `eval` text does: it finds
+# the variable of a loop, a comprehension or a `catch`. 25 is OP_GET_NAME and 40 is
+# OP_RETURN, so the code is `q`.
+q is 5
+print of [vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]] for q in [1, 2]]
+for q in [3, 4]:
+    print of (vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]])
+print of (vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]])
+define each(n) as:
+    for q in [n, 8]:
+        print of (vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]])
+    return [vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]] for q in [n, 2]]
+print of (each of 7)
+try:
+    throw of 6
+catch q:
+    print of (vm_run_bytecode of [1, [25, 0, 0, 40], ["q"]])

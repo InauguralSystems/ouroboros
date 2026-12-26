@@ -1,0 +1,21 @@
+at_load is [rate, limit, _hidden, gravity]
+define tax(x) as:
+    return x * rate
+define safe_tax(x) as:
+    try:
+        return x * rate
+    catch e:
+        return "no rate"
+define capped(x) as:
+    if x > limit:
+        return limit
+    return x
+define part_of(x) as:
+    return x * portion
+define early_name() as:
+    local found is "nothing yet"
+    try:
+        found is later
+    catch e:
+        found is e.message
+    return found

@@ -1,0 +1,165 @@
+# What an inner loop or `catch` assigns to the variable of a loop around it is a
+# variable of its own (EigenScript#3317). A function defined beside it still reads the
+# loop's variable, also if text can use both, as it can here.
+code is "1 + " + (str of 1)
+print of (eval of code)
+define after_loop(xs) as:
+    local out is []
+    for r in xs:
+        for q in [1, 2]:
+            r is r + q
+            local g is (d) => d + q
+            append of [out, [r, g of 1]]
+        define h(d) as:
+            return [d, r]
+        append of [out, h of 7]
+    return out
+print of (after_loop of ([10, 20]))
+
+define before_loop(xs) as:
+    local out is []
+    local kept is []
+    for r in xs:
+        define h(d) as:
+            return [d, r]
+        append of [kept, h]
+        for q in [1, 2]:
+            r += q
+            local g is (d) => d + q
+            append of [out, [r, g of 1]]
+    for h in kept:
+        append of [out, h of 7]
+    return out
+print of (before_loop of ([10, 20]))
+
+define beside_catch(xs) as:
+    local out is []
+    for r in xs:
+        try:
+            throw of 3
+        catch q:
+            [r, q] is [r + q, 1]
+            append of [out, [r, q]]
+        define h(d) as:
+            return [d, r]
+        append of [out, h of 7]
+    return out
+print of (beside_catch of ([10, 20]))
+
+define in_catch(xs) as:
+    local out is []
+    for r in xs:
+        try:
+            throw of 3
+        catch q:
+            r is r + q
+            define h(d) as:
+                return [d, r]
+            append of [out, h of 7]
+        append of [out, r]
+    return out
+print of (in_catch of ([10, 20]))
+
+define with_text(xs) as:
+    local out is []
+    for r in xs:
+        for q in [1, 2]:
+            append of [out, eval of "r + 1"]
+            r is r + q
+            append of [out, eval of "r + 1"]
+        define h(d) as:
+            return [d, r]
+        append of [out, h of 7]
+    return out
+q is 0
+print of (with_text of ([10, 20]))
+
+# The loop and the `catch` are in a nested function, and the one around it has the
+# name as well.
+define of_outer(r) as:
+    define h(xs) as:
+        local out is []
+        for r in xs:
+            try:
+                throw of 3
+            catch q:
+                r is r + q
+                local g is (d) => d + q
+                append of [out, [r, g of 1]]
+            append of [out, r]
+        return out
+    return [h of ([10, 20]), r]
+print of (of_outer of 9)
+
+# A nested function has the name of one loop's variable, the program that of the other.
+s is 100
+define same_names(xs) as:
+    define r(d) as:
+        return d + 1
+    define h(rows) as:
+        local out is []
+        for r in rows:
+            try:
+                throw of 3
+            catch q:
+                r is r + q
+                local g is (d) => d + q
+                append of [out, [r, g of 1]]
+        return out
+    local out is [r of 1, h of xs, ((d) => [d, s]) of 1]
+    for s in xs:
+        try:
+            throw of 3
+        catch q:
+            s is s + q
+            local g is (d) => d + q
+            append of [out, [s, g of 1]]
+    append of [out, ((d) => [d, s]) of 2]
+    return out
+print of [(same_names of ([10, 20])), s]
+
+define own_name(xs) as:
+    define r(d) as:
+        return d + 1
+    local out is [r of 1]
+    for r in xs:
+        try:
+            throw of 3
+        catch q:
+            r is r + q
+            local g is (d) => d + q
+            append of [out, [r, g of 1]]
+        append of [out, r]
+    return out
+print of (own_name of ([10, 20]))
+
+# A lambda outside the loops doesn't see the variable at all.
+define with_lambda(xs) as:
+    define nested(rows) as:
+        local out is []
+        for n in rows:
+            try:
+                throw of 3
+            catch q:
+                n is n + q
+                local g is (d) => d + q
+                append of [out, [n, g of 1]]
+        try:
+            append of [out, ((d) => [d, n]) of 1]
+        catch e:
+            append of [out, e.message]
+        return out
+    local out is nested of xs
+    for m in xs:
+        try:
+            throw of 3
+        catch q:
+            m is m + q
+            local g is (d) => d + q
+            append of [out, [m, g of 1]]
+    try:
+        append of [out, ((d) => [d, m]) of 1]
+    catch e:
+        append of [out, e.message]
+    return out
+print of (with_lambda of ([10, 20]))

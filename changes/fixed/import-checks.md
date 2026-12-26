@@ -1,0 +1,4 @@
+- Compiled programs no longer import what the VM refuses: a package whose `eigs.json` asks for another version of the runtime, or for a part that it wasn't built with, and modules that import each other in a circle (#477). The first was used without a word, the second was refused with a message of the compiler's own.
+- An `import` that finds a folder called `<name>.eigs` stops with the VM's error. The compiler went on to the standard library, or refused the program.
+- A compiled program prints the VM's warning when a module of the project hides one of the standard library.
+- Files and `eval` text that a compiled program runs can import packages that ask for a version of the runtime. They were refused because the program called itself version "aot".

@@ -1,0 +1,1 @@
+- `b is buffer of [n]` makes a buffer with `n` elements in compiled programs, as in the interpreter. It stopped with `buffer: expected a size or [rows, cols]`.

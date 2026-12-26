@@ -1,0 +1,2 @@
+- A file that is loaded while the program runs, also one of the standard library, can define one of the program's functions again, or give its name another value. Compiled calls then use the new one (#468). They went on to the old function without an error, or the program stopped at the load.
+- The same goes for loading a function's own file once more, which counts for `when is`, `prev of` and comparisons.

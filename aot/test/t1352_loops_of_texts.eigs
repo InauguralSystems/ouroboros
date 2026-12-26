@@ -1,0 +1,45 @@
+# Loops of texts that are put together at run time, beside the loops of the function.
+run is eval
+x is 0
+y is 0
+show is "print of [__loop_exit__, __loop_iterations__]"
+define two(p) as:
+    for x in [1, 2]:
+        run of "local k is 0\nloop while k < 1:\n    k is k + 1"
+        run of show
+        local c is 0
+        loop while c < 3:
+            c is c + 1
+            run of "print of __loop_iterations__"
+        run of show
+        for y in [1]:                       # has a scope of its own, without text
+            local d is 0
+            loop while d < 9:
+                d is d + 1
+        run of show
+        try:
+            throw of 1
+        catch e:
+            local d is 0
+            loop while d < 6:
+                d is d + 1
+                if d == 4:
+                    break
+            run of show
+        run of show
+        for z in [1]:                       # has none, so this is x's
+            local d is 0
+            loop while d < 2:
+                d is d + 1
+        run of show
+    return p
+print of (two of 1)
+# A text finds what its own loops leave, also if the function has some.
+define f(n, code) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return eval of code
+print of (f of [3, "local k is 0\nloop while k < 5:\n    k is k + 1\n[__loop_iterations__, __loop_exit__]"])
+print of (f of [3, "define g(m) as:\n    local k is 0\n    loop while k < m:\n        k is k + 1\n    return [__loop_iterations__, __loop_exit__]\ng of 7"])
+print of (f of [3, "for q in [2, 4]:\n    local k is 0\n    loop while k < q:\n        k is k + 1\n        if k == 3:\n            break\n    print of __loop_iterations__"])

@@ -1,2 +1,2 @@
 - A program can load a file that can't be parsed in a branch or in a function: the error is raised when that runs, as in the interpreter. The AOT compiler refused the program.
-- When the AOT compiler can't parse a file that it builds into the program, it names the file and the line that loads it. It only passed on the parser's message, which has a line number but no file.
+- When the AOT compiler can't parse a file that it builds into the program, it names the file and the line that loads it. It only passed on the parser's message, which has no file and, for an unexpected word or sign, had no line either.

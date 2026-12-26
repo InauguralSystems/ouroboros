@@ -1,0 +1,12 @@
+# EXPECT: eval code in 'sizes' names 'size', which belongs to that function
+# The text stands above the assignment, but in the second pass of the loop it finds
+# the variable that the first one has bound (t1327 has the texts that never can).
+# VM: [11, 1, 2]
+size is 10
+define sizes(n) as:
+    local seen is []
+    for i in range of n:
+        append of [seen, eval of "size + 1"]
+        local size is i
+    return seen
+print of (sizes of 3)

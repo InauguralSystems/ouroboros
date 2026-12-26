@@ -61,6 +61,10 @@ if ! EIGS="$EIG" bash test/compiler_unobserved.sh; then
   echo 'FAIL: the compiler runs observed' >&2
   exit 1
 fi
+if ! EIGS="$EIG" bash test/random_seed.sh; then
+  echo 'FAIL: random numbers with a given seed' >&2
+  exit 1
+fi
 if ! python3 test/strict_emission.py --selftest; then
   echo 'FAIL: strict operation emission selftests' >&2
   exit 1

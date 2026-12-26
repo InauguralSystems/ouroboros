@@ -1,0 +1,54 @@
+size is 3
+words is ["a", "b"]
+define literal(k) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of "local size is 10"
+        return [size, k]
+define computed(text) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of text
+        return size
+define goes_on(text) as:
+    local seen is []
+    try:
+        throw of "x"
+    catch e:
+        append of [seen, size]
+        eval of text
+        append of [seen, size]
+        size is size + 1
+        append of [seen, size]
+        size += 5
+        append of [seen, eval of "size"]
+    append of [seen, size]
+    return seen
+define changes(text) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of text
+        append of [words, len of words]
+        words[0] is "changed"
+        return words
+define twice(text) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of text
+        try:
+            throw of size
+        catch e:
+            return [e, size]
+define plain(k) as:
+    return [size, words, k]
+define history(text) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of text
+        size is 50
+        return [size, what is size, prev of size, when is size]

@@ -1,0 +1,11 @@
+# As t1337: a question about an element, here in a text that the compiler knows.
+define early(x) as:
+    return x
+list is [1, 2]
+print of (type of (eval of "what is list[0] at 1"))
+define later(x) as:
+    return x + 1
+print of [early of 1, later of 1]
+define ask(name, line) as:
+    return type of (eval of f"what is {name} at {line}")
+print of [ask of ["early", 30], ask of ["later", 6], ask of ["later", 5]]

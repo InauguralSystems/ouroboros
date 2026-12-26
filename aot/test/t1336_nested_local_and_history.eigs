@@ -1,0 +1,35 @@
+# The variable of a nested function whose `local` may not have run starts out with
+# what the name means outside. That is no assignment, so the history of the name
+# doesn't show it.
+import _t1336_module
+x is 7
+define outer(n) as:
+    local x is n + 20
+    define inner(k) as:
+        if k > 2:
+            local x is 5
+        return x
+    return inner of n
+print of (prev of x)
+print of (outer of 2)
+print of (prev of x)
+print of [outer of 3, outer of 4]
+print of (eval of "[prev of x, x]")
+print of [_t1336_module.outer of 2, _t1336_module.outer of 3]
+print of (prev of x)
+print of (what is x when 2)
+
+# A question about another `x` doesn't concern it.
+point is {"x": 1, "y": 2}
+print of [what is x, what is point.x, report of x]
+define shift(p) as:
+    local x is p.x
+    define moved(by) as:
+        if by != 0:
+            local x is p.x + by
+        return [x, p.x]
+    return [moved of 0, moved of 3]
+print of (shift of point)
+define asks(y) as:
+    return [what is y, prev of y]
+print of (asks of 3)

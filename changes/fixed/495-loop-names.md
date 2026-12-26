@@ -1,3 +1,3 @@
-- `__loop_iterations__` starts at 0 for every loop in compiled programs; it went on from the loop before (#495). Both it and `__loop_exit__` belong to the function, loop body or handler that the loop runs in, so programs that read them and have loops in functions compile now.
+- `__loop_iterations__` starts at 0 for every loop in compiled programs; it went on from the loop before (#495). Both it and `__loop_exit__` belong to the function, loop body or handler that the loop runs in, so programs that read them and have loops in functions compile now. `eval` text finds them there too, also if it is put together at run time, and so does a file that is loaded while the program runs.
 - A lambda made in a loop reads the `__loop_iterations__` and `__loop_exit__` of its own pass. Compiled ones all read those of the last pass.
-- `prev of __loop_exit__` answers in compiled programs instead of raising `undefined variable`.
+- `prev of __loop_exit__` answers in compiled programs, and in the `eval` text that they run, instead of raising `undefined variable`.

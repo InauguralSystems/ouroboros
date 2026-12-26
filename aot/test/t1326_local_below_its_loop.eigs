@@ -1,0 +1,50 @@
+# A function declares `local x`, and something above that binds an `x` too: a loop, a
+# handler or a parameter of a nested function. That is another variable, so the
+# function's own begins with the `local` for certain. The compiler took it for an
+# assignment to the program's variable, which made the function slower, or refused
+# it if it asks about the name. Only a plain assignment of the function itself
+# makes the difference (t1310).
+define after_loop(n) as:
+    local sum is 0
+    for x in [1, 2]:
+        x is x * 10
+        sum is sum + x
+    local x is n
+    x is x + sum
+    return [x, when is x, prev of x]
+define after_handler(n) as:
+    try:
+        throw of "bad"
+    catch x:
+        x is x + "!"
+        n is n + (len of x)
+    local x is n
+    return [x, when is x]
+define after_nested(n) as:
+    define grow(x) as:
+        x is x + 1
+        return x
+    local x is grow of n
+    return [x, when is x]
+print of [after_loop of 5, after_handler of 5, after_nested of 5]
+x is 100
+print of [after_loop of 6, after_handler of 6, after_nested of 6, x]
+
+# The program binds `y` and `z` below the functions, but before anything can call
+# them. So the first assignment is to the program's variable.
+define both(n) as:
+    y is n
+    local y is n + 1
+    y is y * 2
+    return [y, when is y, prev of y]
+define both_in_block(n) as:
+    if n > 1:
+        z is n
+    local z is n * 3
+    return [z, when is z]
+y is 3
+unobserved:
+    z is [1, 2, 3]
+print of [both of 2, y]
+print of [both_in_block of 1, z, both_in_block of 2, z]
+print of [when is y, prev of y]

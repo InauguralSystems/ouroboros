@@ -1,0 +1,8 @@
+x is 7
+define outer(n) as:
+    local x is n
+    define inner(k) as:
+        if k > 2:
+            local x is 5
+        return x
+    return inner of n

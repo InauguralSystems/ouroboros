@@ -1,0 +1,6 @@
+- Compiled programs whose threads compute matrices no longer crash ("double free or corruption"). The threads shared one list of results without a lock.
+- A matrix is released when its variable gets another one. A loop at the top level of a compiled program kept the matrices of all its passes, and a function kept them until it returned.
+- `b is buffer of (f of n)`, where `f` gives `b` another value too, no longer crashes a compiled program. The old buffer was released twice.
+- A compiled function can be called with a buffer in one place and with a matrix in another. It stopped with `undefined variable`.
+- A `try` that ends with an error no longer keeps the matrices that `r is add of [...]` or the arguments of the program's own functions had computed so far. The operands of a list or of another builtin call are still kept (#444). An operand such as `layers.w` no longer keeps its dictionary.
+- The operands of `matmul`, `add` and `relu` can be any expression. Calls, elements and comprehensions were refused with `cannot emit tensor node` (part of #354).

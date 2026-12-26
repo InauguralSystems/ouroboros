@@ -1,0 +1,4 @@
+# Loaded through a value (t1276): the compiler can't see that the program loads
+# this file, so nothing but the running program tells it what the names mean.
+print of [helper of 1, notes[0], passes]
+passes is passes + 1

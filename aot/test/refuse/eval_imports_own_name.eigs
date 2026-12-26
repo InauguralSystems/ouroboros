@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'f' names '_eval_imported', which belongs to that function
+# An `import` in the text gives the function's variable another value, although
+# the text doesn't use the name. Compiled code printed "num".
+# VM: dict
+define f(_eval_imported) as:
+    eval of "import _eval_imported"
+    return type of _eval_imported
+print of (f of 5)

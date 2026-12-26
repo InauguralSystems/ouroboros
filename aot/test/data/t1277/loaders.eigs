@@ -1,0 +1,3 @@
+define load_by_file(n) as:
+    load_file of "by_file.eigs"
+    return n

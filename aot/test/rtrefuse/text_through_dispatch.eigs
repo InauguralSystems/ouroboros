@@ -1,0 +1,6 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# `dispatch` runs the text in the function that calls it.
+k is "outside"
+define pick(k, codes) as:
+    return dispatch of [[eval], 0, codes[0]]
+print of (pick of [2, ["k"]])

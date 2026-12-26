@@ -50,6 +50,17 @@ define waits(a, n) as:
         if i > n:
             return [x, i]
     return [x, i]
+define only_unpacks(b) as:
+    [b] is [b * 0.5]
+    [b] is [b * 0.5]
+    [b] is [b * 0.5]
+    return [b, improving]
+define waits_inside(p, n) as:
+    loop while n > 0:
+        loop while not (stable):
+            break
+        return p
+    return n
 seed is 1.0
 seed is 1.0
 print of (reads of [1, 2])
@@ -63,4 +74,5 @@ print of (unpacks of [[1, 2], 3])
 print of [defaulted of 1, defaulted of [1, 5], defaulted of [1, 5, 6]]
 print of (calls of 8)
 print of (waits of [2.0, 50])
+print of [only_unpacks of 8, waits_inside of [7, 8], waits_inside of [7, 0]]
 print of [stable, report of seed]

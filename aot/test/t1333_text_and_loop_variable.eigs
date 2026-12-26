@@ -1,0 +1,61 @@
+# `eval` text in a loop finds the loop's variable, can give it another value for the
+# rest of the pass, and can declare one of its own with that name.
+i is "outside"
+for i in [1, 2, 3]:
+    eval of "i is i * 10"
+    print of [i, eval of "i"]
+    if i == 20:
+        continue
+    eval of ("local i is [i" + ", 0]")
+    print of i
+print of i
+for word in ["a", "b"]:
+    eval of "word is word + word"
+    print of f"{word} {len of word}"
+for x in buffer of 2:
+    eval of "x is x + 0.5"
+    print of (x * 2)
+for item in [[1], [2]]:
+    eval of "append of [item, 5]"
+    eval of "item[0] is 9"
+    print of item
+for i in range of 2:
+    for i in range of 2:
+        eval of "i is i + 5"
+        print of i
+    print of (eval of "i")
+print of i
+
+# In a function a loop has a scope if its variable is one of the program's names, or
+# if the body makes a function.
+define find(n) as:
+    local out is []
+    for i in [n, n + 1]:
+        eval of "local extra is i"
+        append of [out, eval of "[i, extra]"]
+        if i == 2:
+            eval of "i is 50"
+            append of [out, i]
+    return [out, eval of "i"]
+print of (find of 1)
+define makers(n) as:
+    local out is []
+    for k in [n, n + 1]:
+        define add(x) as:
+            return x + k
+        eval of "k is k + 100"
+        append of [out, add]
+    return [(f of 1) for f in out]
+print of (makers of 1)
+define outer(n) as:
+    define inner(m) as:
+        for j in [m, m + 1]:
+            eval of "local more is j"
+            print of (eval of "[j, more]")
+        return m
+    return inner of (n + 1)
+print of (outer of 3)
+for k in [1, 2]:
+    show is (x) => eval of "[x0, k]"
+    x0 is k
+    print of (show of 1)

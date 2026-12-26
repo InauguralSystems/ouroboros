@@ -1,0 +1,49 @@
+# A function assigns a name without `local`, and a text that it runs names it. If
+# the program has bound the name by then, both mean the program's variable. The
+# compiler can't always tell: here blocks bind it that needn't have run. Where the
+# program hasn't, the variable is the function's own (t1329).
+if (len of "ab") == 2:
+    count is 7
+define set_count(n) as:
+    count is n
+    eval of "count is count + 3"
+    return count
+print of [set_count of 2, count]
+try:
+    level is 1
+    throw of "x"
+catch e:
+    other is e
+define set_level(n) as:
+    level is n
+    define inner(k) as:
+        return eval of "level + 0.5"
+    return [inner of 1, eval of "level * 2"]
+print of [set_level of 4, level]
+for i in range of 3:
+    step is i
+define set_step(n) as:
+    step is n
+    return eval of "[step, step + 1]"
+print of [set_step of 8, step]
+
+# Nothing calls these before the program binds the names below them.
+define set_mode(m) as:
+    mode is m
+    return eval of "mode + \"!\""
+define use_mode(m) as:
+    return [set_mode of m, mode]
+mode is "first"
+print of (use_mode of "second")
+print of mode
+
+# Only a text that runs through a variable calls this one.
+define set_size(n) as:
+    size is n
+    eval of "size is size * 2"
+    return size
+if (len of "ab") == 2:
+    size is 1
+run is eval
+print of (run of ("[set_size of " + "5, size]"))
+print of size

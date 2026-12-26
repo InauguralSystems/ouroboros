@@ -1,0 +1,10 @@
+# EXPECT: eval code in 'measure' names 'size', a variable of that function
+# The first call comes before the program has a `size`, so the assignment makes one for
+# the function.
+define measure(n, expr) as:
+    if n == 1:
+        size is n + 0.5
+    return eval of expr
+print of (measure of [1, "size"])
+size is 40
+print of (measure of [1, "size"])

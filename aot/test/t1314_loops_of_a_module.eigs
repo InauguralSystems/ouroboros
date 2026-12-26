@@ -1,0 +1,8 @@
+# Whether the body of a loop in a function has a scope of its own depends on the
+# names that the function's file assigns outside functions. In an imported module
+# the variable that a loop there assigns in its own body wasn't counted, and a
+# loop inside another one left its last value behind after an error.
+import _t1314_loops
+print of (_t1314_loops.inner_error of 7)
+print of (_t1314_loops.inner_error_kept of 7)
+print of (_t1314_loops.loop_in_handler of 7)

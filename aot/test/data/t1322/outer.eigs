@@ -1,0 +1,3 @@
+load_file of "inner.eigs"
+rest is "ner.eigs"
+load_file of ("in" + rest)

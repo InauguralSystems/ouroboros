@@ -1,0 +1,3 @@
+define step(x) as:
+    return x + 1
+print of ["lib", step of 10]

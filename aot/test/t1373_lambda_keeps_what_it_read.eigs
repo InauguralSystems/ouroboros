@@ -1,0 +1,22 @@
+# A lambda on another thread reads the variable of a loop twice in one expression, and the
+# loop assigns it in between. What was read first is still in use then, for example as the
+# argument of a call. It was released too early.
+ready is channel of 1
+go_on is channel of 1
+define show(first, count, last) as:
+    return first + ", " + (str of count) + ", " + last
+define waits(x) as:
+    send of [ready, 1]
+    return recv of go_on
+for word in ["one", "two"]:
+    word is word + " long enough " + (str of 1)
+    f is (x) => show of [word, (len of [k for k in [1, 2] if ((waits of k) == 1) or (word == "")]), word]
+    t is spawn of [f, 1]
+    recv of ready
+    word is "then " + word
+    send of [go_on, 1]
+    recv of ready
+    word is "now " + word
+    send of [go_on, 1]
+    print of (thread_join of t)
+    print of word

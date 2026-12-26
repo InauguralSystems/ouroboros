@@ -1,0 +1,42 @@
+# A function in a text gives builtins another value: a plain assignment in it
+# finds the name outside, also a builtin's. Compiled code went on with its own
+# versions of these builtins.
+define total(n) as:
+    local s is 0
+    for i in range of n:
+        s is s + i
+    return s
+define size(m) as:
+    return len of m
+define twice(m) as:
+    local r is add of [m, m]
+    return r
+define low(x) as:
+    return (floor of x) + 1
+define look(n) as:
+    return [(total of 3), (size of ([[1, 2]])), (twice of ([[1, 2]])), (low of 2.5)]
+print of (look of 0)
+text is "define set_range(n) as:\n    range is (p) => [7, 7]\n    return n"
+# A nested function, a branch in a loop and a handler do the same.
+eval of "define set_len(n) as:\n    define inner(k) as:\n        len is (p) => \"mine\"\n        return k\n    return inner of n"
+eval of "define set_add(n) as:\n    for k in [1, 2]:\n        if k == n:\n            [add, floor] is [(p) => [[0, k]], (p) => p * 10]\n    return n"
+define run(n) as:
+    eval of "define set_range(n) as:\n    try:\n        throw of \"x\"\n    catch e:\n        range is (p) => [7, 7]\n    return n"
+    return eval of "set_range of 1"
+print of (look of 0)
+print of (run of 1)
+print of (look of 0)
+eval of "set_len of 1"
+print of (look of 0)
+eval of "set_add of 2"
+print of (look of 0)
+# With `local` or as a loop's variable the name is the function's own.
+eval of "define own(n) as:\n    local abs is (p) => \"mine\"\n    for round in [(p) => \"mine\"]:\n        n is n + 1\n    return [abs of n, n]"
+define kept(x) as:
+    return [(abs of x), (round of x)]
+print of (eval of "own of 1")
+print of (kept of -1.5)
+# A file that the compiler reads finds what a text's function did before.
+eval of "define set_dispatch(n) as:\n    dispatch is (a) => \"mine\"\n    return n"
+eval of "set_dispatch of 1"
+load_file of "data/t1297/part.eigs"

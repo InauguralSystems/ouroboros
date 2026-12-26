@@ -1,0 +1,27 @@
+# Loops with eight and with two passes inside each other, in a loop over a buffer.
+# Whether it is time to look for errors is asked once for two passes, not in each
+# (`aot_lane_fits`).
+define sums(out, xs, ys, n) as:
+    i is 0
+    loop while i < n:
+        s is 0.0
+        a is 0
+        loop while a < 8:
+            b is 0
+            loop while b < 2:
+                s is s + xs[b] * ys[a]
+                b is b + 1
+            a is a + 1
+        out[i] is s
+        i is i + 1
+    return s
+xs is buffer of 64
+ys is buffer of 64
+out is buffer of 400
+for j in range of 64:
+    xs[j] is j * 0.25
+    ys[j] is j * 0.5 - 1.0
+file_exists of "/call-cost/begin"
+r is sums of [out, xs, ys, 400]
+file_exists of "/call-cost/end"
+print of [r, out[0], out[399]]

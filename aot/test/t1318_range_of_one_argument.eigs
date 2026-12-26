@@ -1,0 +1,41 @@
+# `range of [a]` passes `a`, as every call with one argument in brackets does
+# (EigenScript#405). A loop that counts in C handed the list with `a` in it to the
+# builtin, so an `a` that holds a list was refused.
+define walk(a) as:
+    local seen is []
+    for i in range of [a]:
+        append of [seen, i]
+    return seen
+define walk_whole(a) as:
+    local seen is []
+    for i in range of ([a]):
+        append of [seen, i]
+    return seen
+define message(f, a) as:
+    try:
+        return f of ([a])[0]
+    catch e:
+        return e.message
+
+print of (walk of ([1, 4]))
+print of (walk of ([5, 0, 0 - 2]))
+print of [walk of 3, walk of 2.0, walk of ([])]
+for value in ["a", null, true, buffer of 2, ["a"], [[1, 4]], {"k": 1}]:
+    print of (message of [walk, value])
+    print of (message of [walk_whole, value])
+print of [message of [walk_whole, 3], message of [walk_whole, [1, 4]]]
+
+# The same at the top level, where the bounds are the program's variables.
+bounds is [2, 5]
+for i in range of [bounds]:
+    print of i
+print of [i for i in range of [bounds]]
+bounds is 2
+for i in range of [bounds]:
+    print of i
+for text in ["abc"]:
+    try:
+        for i in range of [text]:
+            print of i
+    catch e:
+        print of e.message

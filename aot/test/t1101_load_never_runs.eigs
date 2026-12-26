@@ -1,6 +1,5 @@
-# These loads would replace a function that the program uses afterwards, which
-# compiled calls can't follow (rtrefuse/load_replaces_function). Nothing stops
-# a program that never comes to them.
+# These loads would replace a function that the program uses afterwards (t1264),
+# but the program never comes to them.
 define setup() as:
     return "main"
 flag is 0

@@ -1,0 +1,47 @@
+# In a function whose `local total` may not have run yet, `total` still means the program's
+# function: the compiled variable starts out with it. That is no assignment. It isn't in the
+# history that other code asks about, it gives no numbers for `where`, `why` and `how`, and
+# `converged` goes on asking about the variable that was assigned last.
+define total(xs) as:
+    return sum of xs
+define early(n) as:
+    local out is [type of total]
+    if n > 1:
+        local total is n * 2
+        append of [out, total]
+    append of [out, type of total]
+    return out
+print of (early of 1)
+print of (prev of total)
+print of (when is total)
+define asks(n) as:
+    return [what is total when n, who is total when n, where is total when n, why is total when n, how is total when n]
+print of [type of (asks of 1)[0], (asks of 1)[1:], asks of 2]
+print of (early of 3)
+print of [when is total, asks of 2, asks of 3, type of (prev of total)]
+define in_loop(n) as:
+    kinds is []
+    i is 0
+    loop while i < n:
+        append of [kinds, type of total]
+        if i == 1:
+            local total is i + 0.5
+        i is i + 1
+    return kinds
+print of (in_loop of 4)
+print of [when is total, asks of 3]
+define in_try(n) as:
+    try:
+        if n < 2:
+            throw of "no"
+        local total is [n]
+    catch e:
+        print of e
+    return type of total
+print of [in_try of 1, in_try of 2]
+print of [when is total, asks of 3, asks of 4]
+print of (type of (total of [1, 2]))
+steady is 0
+for i in range of 150:
+    steady is 5
+print of [converged, early of 1, converged, early of 2, converged]

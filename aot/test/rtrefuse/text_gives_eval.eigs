@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# The compiler doesn't know that the text's value is `eval`. In the VM it is a text of
+# this function all the same, and finds its variable: 2.
+k is "outside"
+define pick(k) as:
+    local run is eval of ("ev" + "al")
+    return run of "k"
+print of (pick of 2)

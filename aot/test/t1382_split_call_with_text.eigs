@@ -1,0 +1,59 @@
+# Calls over several lines in a program that runs a text put together at run time. The
+# compiler marks calls that run a text, and it notes the line of a call's `of` in the same
+# place, so it took one for the other and failed. The list of calls also has the lines of
+# calls that run a text.
+text is "1 + 1"
+print of (eval of text)
+print of (max of [1,
+    2])
+print of ([3,
+    4] |> max)
+define shown(f, x) as:
+    try:
+        print of (f of x)
+    catch e:
+        print of [e["line"], [frame["line"] for frame in e["frames"]], e["message"]]
+define unset(end) as:
+    q is 1
+    return eval of ("q + r" +
+        end)
+shown of [unset, ""]
+define joined(end) as:
+    q is 1
+    return eval of ("1" +
+        end)
+shown of [joined, " + 1"]
+shown of [joined, " + []"]
+define piped(end) as:
+    q is 1
+    return (("1" +
+        end)
+        |> eval)
+shown of [piped, " + 1"]
+shown of [piped, " + []"]
+define renamed(end) as:
+    q is 1
+    run is eval
+    return run of ("1" +
+        end)
+shown of [renamed, " + 1"]
+shown of [renamed, " + []"]
+define passes(end) as:
+    q is 1
+    eval of (([part +
+        "1" for part in [end]])[0])
+    return -(eval of (([part +
+        "1" for part in [end]])[0]))
+shown of [passes, "1 + "]
+shown of [passes, "[] + "]
+define beside(end) as:
+    q is 1
+    return [eval of ("q" +
+        end), -"x"]
+shown of [beside, ""]
+shown of [beside, " + []"]
+define known(end) as:
+    q is 1
+    return [eval of "5", -("x" +
+        end)]
+shown of [known, "y"]

@@ -43,7 +43,16 @@ current folder. A file that is a symbolic link counts as the file it leads to. T
 folders are **baked in at build time**, so moving or deleting the source tree breaks
 such a `load_file`; rebuild after moving sources. Code loaded this way runs on the
 embedded VM, not natively — see BASELINE.md in EigenMiniSat for what that means for
-speed.
+speed. A file that can't be found when the program is built could ask the observer
+about anything, give any name another value and call any function, so the program
+records everything for it and keeps numbers in boxes. Loops over numbers take about ten
+times as long then, and simple loops over buffers more than a hundred times, about as
+long as in the interpreter; the same goes for a program that runs `eval` text which it puts
+together at run time. If such a file calls a function before the program has given a
+variable its value or defined another function, the program can stop with a message
+that starts with "AOT:" (F-OURO-50). Build the program with the file in its place.
+`eval` text that is put together at run time can't use the variables of the function
+around it: if it names one, the program stops with such a message as well (F-OURO-51).
 
 ## Flat-buffer tensor arc (the AOT measuring its own real-world reach)
 
@@ -619,7 +628,7 @@ variables that a nested function shares, that interpreted code or another file
 can reach, or that the program observes; and everything read from a list or a
 dict. `--dump-inference` prints what each variable became.
 
-`fib(32)` runs **~37× over the VM**. `call_budget.txt` declares what a call, a
+`fib(32)` runs **~50× over the VM**. `call_budget.txt` declares what a call, a
 scan of a buffer, a `range` loop and a call of a function that could run `eval`
 text cost in instructions, and `test/call_cost.py` checks it.
 
@@ -640,13 +649,13 @@ not `f(x)` — EigenScript has no paren-call syntax.)
 **file-scope** `static` vars (not `main` locals), so functions can read them — a
 global constant `DT`, a global buffer `G`. A function's params/locals shadow
 same-named globals; an assignment to a global name updates the file-global.
-`test/t17_globals`. Limits: mixed numeric/buffer returns in one function aren't
-type-checked. A `local` with the name of a module global is a C variable with a
-name of its own, and so is a variable that a function assigns when only another
+`test/t17_globals`. A function that returns a number in one branch and a buffer in
+another returns a boxed value. A `local` with the name of a module global is a C
+variable with a name of its own, and so is a variable that a function assigns when only another
 file binds the name at module level (F-OURO-49, `test/t1005`–`t1007`). If the
 `local` may not have run when the name is used, the name is looked up at run time
-(F-OURO-35, `test/t79`). That is refused for a buffer and for a number that is
-a C variable, as with `DT is 0.5` (integers aren't).
+(F-OURO-35, `test/t79`), or refused if the function also asks about it or has a
+nested function that reads it (F-OURO-50).
 
 ## Neighbor indexing / stencils
 

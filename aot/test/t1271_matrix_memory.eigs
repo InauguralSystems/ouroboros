@@ -1,0 +1,57 @@
+# A matrix is released when its variable gets another one, at the top level and
+# in functions. Compiled code kept all of them until the function ended, or the
+# program: 300 MB here. Linux only (see t943). The runtime frees a list that had
+# two owners some passes later (EigenScript#3308), and more of them in a `for`,
+# so the limit is generous and the loops are `loop while`.
+define peak(x) as:
+    local shown is exec_capture of ["sh", "-c", "grep VmHWM /proc/$PPID/status | tr -dc 0-9"]
+    return num of shown[1]
+define row(n) as:
+    return [(i * 0.5 + n) / 100 for i in range of 32]
+g is relu of [row of k for k in range of 32]
+define in_function(n) as:
+    local w is relu of g
+    local other is w
+    loop while n > 0:
+        w is add of [g, w]
+        other is relu of w
+        g is relu of g
+        n is n - 1
+    return other[1][2] - w[1][2]
+define parameter(m, n) as:
+    loop while n > 0:
+        m is add of [g, relu of m]
+        n is n - 1
+    return m
+define passed(m, n) as:
+    if n < 1:
+        return m
+    return passed of [add of [m, g], n - 1]
+define corner(m) as:
+    return m[0][0] + m[1][2]
+define passed_on(n) as:
+    local m is relu of g
+    local total is 0
+    loop while n > 0:
+        m is relu of m
+        total is total + (corner of m)
+        n is n - 1
+    return total
+w is add of [g, g]
+in_function of 2
+passed_on of 2
+before is peak of 0
+i is 0
+loop while i < 6000:
+    w is add of [g, g]
+    v is relu of w
+    i is i + 1
+loop while i < 9000:
+    w is relu of (add of [w, g])
+    corner of w
+    i is i + 1
+print of [w[1][2], v[1][2], in_function of 3000, (parameter of [g, 3000])[1][2], (passed of [g, 100])[1][2], passed_on of 3000]
+grown is (peak of 0) - before
+if grown < 150000:
+    grown is "flat"
+print of grown

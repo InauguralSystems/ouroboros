@@ -1,0 +1,7 @@
+# EXPECT: eval code in 'scaled' names 'by', a variable of that function
+# In the VM a text that is put together at run time finds the parameter. Compiled
+# code keeps it in a C variable. The text would find the program's variable.
+by is 10
+define scaled(expr, by) as:
+    return eval of ("(" + expr + ") * by")
+print of (scaled of ["3", 2])

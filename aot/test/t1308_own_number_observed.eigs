@@ -1,0 +1,25 @@
+# The same as in t1307 for a number that the program asks the observer about: what a
+# call assigned while the module had no such variable became the module's.
+ready is 0
+if ready == 1:
+    speed is 7.5
+define run(n) as:
+    speed is 0.5
+    for i in range of n:
+        speed is 0.25
+    return [speed, report of speed, stable of speed]
+define idle() as:
+    speed is 2.5
+    return speed
+define show() as:
+    print of [run of 1, run of 3, idle of []]
+    try:
+        print of speed
+    catch e:
+        print of e.message
+show of []
+if ready == 0:
+    speed is 1.5
+print of [speed, report of speed]
+show of []
+print of [speed, report of speed, improving of speed]

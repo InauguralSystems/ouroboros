@@ -1,0 +1,3 @@
+load_file of "data/t1322/part.eigs"
+define use(n) as:
+    return (bump of (n * 10)) + _hidden

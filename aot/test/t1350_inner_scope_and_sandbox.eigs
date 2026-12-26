@@ -1,0 +1,17 @@
+# Code in `sandbox_run` doesn't see the variables around the call, so what an inner loop
+# assigns to the variable of a loop around it stays in a C variable.
+x is 0
+define outer(code) as:
+    define inner(n) as:
+        local out is []
+        for i in range of n:
+            for x in ["a", "b"]:
+                append of [out, i]
+                append of [out, (sandbox_run of [code, 1000]).ok]
+                i is x
+                append of [out, i]
+            append of [out, i]
+        return out
+    return inner of 2
+print of (outer of "1 + 1")
+print of (outer of "i")

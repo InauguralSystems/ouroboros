@@ -1,0 +1,110 @@
+# The list of calls in an error gives the line of the `of` for a call that waits for
+# another one, also if its arguments end on a later line or its function on an earlier one.
+# The compiled program gave that line, for every way to call something.
+define bad(a, b) as:
+    return -"bad"
+define bad1(a) as:
+    return -"bad"
+define silent(a) as:
+    x is -"bad"
+define negated(a) as:
+    return -a
+define fine(a) as:
+    return a
+define no_result(a) as:
+    x is a
+define two(n, k) as:
+    return bad of [n + 1,
+        n *
+        k]
+define one(n, k) as:
+    return bad1 of (n *
+        k)
+define compared(n, k) as:
+    return bad1 of ((str of n) ==
+        k)
+define statement(n, k) as:
+    silent of (n *
+        k)
+define nothing_returned(n, k) as:
+    return [(silent of (n *
+        k))]
+define sorts(n, k) as:
+    return sort_by of [[n, k *
+        2], bad1]
+tab is [bad1, silent]
+define dispatches(n, k) as:
+    return dispatch of [tab, 0,
+        k * 2]
+define dispatches_computed(n, k) as:
+    return dispatch of [tab, k -
+        2, 0]
+define pipes(n, k) as:
+    return ((n *
+        k)
+        |> bad1)
+define compares_pipe(n, k) as:
+    return bad1 of (n ==
+        ((n * k)
+        |> fine))
+define second_call(n, k) as:
+    return [n *
+        k, bad1 of (n *
+        k)]
+define call_inside(n, k) as:
+    return bad1 of (n * k + (len of [n,
+        k]))
+define line_after_call(n, k) as:
+    return [fine of (n *
+        k), bad1 of 1,
+        3]
+define after_no_result(n, k) as:
+    return [no_result of (n *
+        k), bad1 of k]
+define of_field(n, k) as:
+    m is {"f": bad1}
+    return m.f of (n *
+        k)
+define by_variable(n, k) as:
+    f is bad1
+    return f of (n *
+        k)
+define too_many(n, k) as:
+    f is bad
+    return f of [n, k,
+        n * k]
+define rest(a, b is 5) as:
+    return -[a, b]
+define with_default(n, k) as:
+    return rest of (n *
+        k)
+define whole_list(n, k) as:
+    return bad1 of [n,
+        n * k]
+define whole_list_used(n, k) as:
+    return negated of [n,
+        n * k]
+define function_above(n, k) as:
+    return ([bad1, silent][k -
+        2]
+        of n)
+define piped_into(n, k) as:
+    return (n
+        |> [bad1, silent][k -
+        2])
+define nested(n, k) as:
+    define inner(a) as:
+        return -[a, n]
+    return inner of (n *
+        k)
+ways is [two, one, compared, statement, nothing_returned, sorts, dispatches, dispatches_computed, pipes, compares_pipe, second_call, call_inside, line_after_call, after_no_result, of_field, by_variable, too_many, with_default, whole_list, whole_list_used, function_above, piped_into, nested]
+for f in ways:
+    try:
+        print of (f of [1, 2])
+    catch e:
+        print of [[q.line for q in e.frames], e.line, e.message]
+try:
+    print of (bad1 of (1 +
+        2))
+catch e:
+    print of [[q.line for q in e.frames], e.line, e.message]

@@ -1,0 +1,29 @@
+# A file that is loaded while the program runs finds a compiled function as soon as
+# the function's `define` has run, not before. (Such programs were refused if the
+# load stands above the `define`.)
+seen is 0
+define load_it() as:
+    load_file of "data/t1259/uses.eigs"
+    return seen
+define try_it(what) as:
+    try:
+        return load_it of []
+    catch e:
+        return [what, e.message]
+print of (try_it of "nothing is defined")
+define twice(x) as:
+    return x * 2
+print of (try_it of "the builtin's max")
+define max(pair) as:
+    return "own"
+print of (try_it of "own max")
+# `later` is the file's, and what it calls comes last.
+define call_later(what) as:
+    try:
+        return eval of "later of 5"
+    catch e:
+        return [what, e.message]
+print of (call_later of "last_one isn't defined")
+define last_one(x) as:
+    return x + 100
+print of (call_later of "it is")

@@ -1,0 +1,31 @@
+# `who is e` and `what is e` in a lambda, about the variable of the loop or `catch`
+# around it, in a program that runs a text which it puts together itself. The lambda
+# finds the variable in its scope there and holds no copy; the compiler stopped with an
+# internal error.
+code is "1 + " + (str of 1)
+print of (eval of code)
+try:
+    throw of 4
+catch e:
+    g is (x) => [x, who is e]
+    print of (g of 1)
+for i in [5]:
+    g is (x) => [x, who is i, what is i, i]
+    print of (g of 2)
+    print of (eval of "i + 1")
+define make(n) as:
+    try:
+        throw of n
+    catch e:
+        return (x) => [x, what is e, who is e]
+print of ((make of 6) of 3)
+define both(n) as:
+    out is []
+    try:
+        throw of n
+    catch e:
+        g is (x) => [x, who is e, what is e]
+        append of [out, g of 1]
+        append of [out, eval of "e + 1"]
+    return out
+print of (both of 3)

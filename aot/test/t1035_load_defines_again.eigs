@@ -1,6 +1,5 @@
 # A file that is loaded while the program runs defines one of the program's
-# functions. That compiles if it is the file the function comes from, or if the
-# program doesn't use the function by name any more after the load.
+# functions: the one that the function comes from, or another one (t1264).
 load_file of "_t1035_total.eigs"
 print of (add of 5)
 define again(n) as:

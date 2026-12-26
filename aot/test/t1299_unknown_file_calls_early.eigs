@@ -1,0 +1,87 @@
+# A file that is loaded through a variable can call the program's functions, and
+# the compiler doesn't know which: also before the program has given a variable its
+# value, or reached the `define` of another function.
+define later(n) as:
+    return (helper of n) + 1
+define taken(n) as:
+    return [later, helper]
+define read_total(n) as:
+    return total + n
+# These assign names that the program binds later. Until then such a name is a
+# variable of the call.
+define refill(n) as:
+    total is n
+    grid is buffer of n
+    return [total, (len of grid)]
+define average(xs) as:
+    total is 0
+    for x in xs:
+        total is total + x
+    return total / (len of xs)
+define outer(n) as:
+    define inner(k) as:
+        count is k
+        return count + 1
+    return inner of n
+# A text in a default can mean the name too.
+define chosen(n, more is (eval of "mode + 1")) as:
+    mode is n
+    return [mode, more]
+# These ask about the name or bind it in a loop. They work from then on. (Before
+# that a call stops the program when it gets to the first assignment:
+# rtrefuse/unknown_text_assigns_early.eigs.)
+define asks(n) as:
+    if n == 0:
+        return "nothing to count"
+    count is n
+    count is count + 1
+    return [count, (prev of count)]
+define walks(n) as:
+    count is n
+    for count in range of 2:
+        total is count
+    return count
+define both(n) as:
+    return [(asks of n), (walks of n)]
+ready is 0
+run is load_file
+run of "data/t1299/early.eigs"
+try:
+    print of total
+catch e:
+    print of e.message
+total is 10
+grid is buffer of 7
+count is 3
+mode is 20
+define helper(n) as:
+    return n * 2
+print of [total, (len of grid), count]
+print of [(refill of 2), total, (len of grid)]
+print of [(later of 4), (read_total of 1), (average of [1, 2]), total]
+print of [(both of 8), (outer of 1), count, total]
+print of [(chosen of 1), mode]
+ready is 1
+run of "data/t1299/early.eigs"
+print of [total, (len of grid), count]
+# Whether the module has bound `maybe` when this runs depends on the run. That is
+# no reason to stop: such a function always looks the name up.
+define notes(n) as:
+    maybe is n
+    maybe is maybe + 1
+    return [maybe, (prev of maybe)]
+try:
+    maybe is [1][3]
+catch e:
+    print of e.message
+print of (notes of 7)
+maybe is 5
+print of [(notes of 2), maybe]
+# A function that a file defines again is a variable, which gets its value once.
+define counted(n) as:
+    return n
+define define_again(n) as:
+    load_file of "data/t1299/again.eigs"
+    return [(when is counted), (counted of n)]
+print of [(when is counted), (counted of 1)]
+print of [(define_again of 2), (when is counted), (type of (prev of counted))]

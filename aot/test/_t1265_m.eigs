@@ -1,0 +1,18 @@
+define helper(x) as:
+    return x + 1
+define _hidden(x) as:
+    return x + 1
+define use_hidden(x) as:
+    return _hidden of (helper of x)
+define _fails(x) as:
+    return x + "a" + [1]
+define fails(x) as:
+    return _fails of x
+define go(n) as:
+    local before is [helper of n, _hidden of n, use_hidden of n]
+    load_file of "data/t1265/again.eigs"
+    return [before, helper of n, _hidden of n, use_hidden of n]
+define by_text(n) as:
+    local before is [helper of n, _hidden of n]
+    eval of "load_file of \"data/t1265/again.eigs\""
+    return [before, helper of n, _hidden of n]

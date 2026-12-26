@@ -1,0 +1,11 @@
+# Files and texts that the interpreter runs import a package that asks for a
+# version of the runtime. A compiled program has the version of the runtime that
+# it is built with.
+if 1 == 1:
+    load_file of "data/t1286/late.eigs"
+
+# A path that is shorter than "lib/", which one more step of the search takes off.
+try:
+    load_file of "a"
+catch e:
+    print of e.kind

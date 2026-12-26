@@ -1,1 +1,2 @@
 - `local x` in a function compiles in more programs where the module, or the language, has an `x` too: a nested function can read it, a loop or `catch` can use the name, and it can be a buffer or hold another type of value than the module's (#446).
+- A `local` in a branch or loop of a nested function stays in that function when the one around it assigns the program's variable of that name.

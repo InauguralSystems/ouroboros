@@ -1,0 +1,50 @@
+# Matrices in variables, parameters, defaults, results and operands: each is
+# released once.
+define square(n) as:
+    return [[n, 1], [2, n]]
+w is zeros of [2, 2]
+define locals(n) as:
+    local a is add of [w, square of n]
+    local b is relu of a
+    if n > 3:
+        return b
+    a is matmul of [a, b]
+    b is a
+    return add of [a, b]
+define parameter(m, n) as:
+    loop while n > 0:
+        m is add of [w, relu of m]
+        n is n - 1
+    return m
+define kept(m, n) as:
+    local other is m
+    m is relu of other
+    return [m, other][n]
+define given(n, m is add of [w, w]) as:
+    if n > 2:
+        m is matmul of [m, m]
+    return relu of m
+define left_early(m, n) as:
+    for k in range of n:
+        local a is add of [m, m]
+        if k > 1:
+            return a
+        m is relu of a
+    return m
+define module_variable(n) as:
+    w is add of [w, square of n]
+    return (relu of w)[0][0]
+define captured(n) as:
+    local a is add of [w, w]
+    define inner(k) as:
+        return (add of [a, a])[0][k]
+    return inner of n
+total is 0
+for i in range of 20:
+    w is relu of (add of [w, square of i])
+    x is locals of i
+    x is add of [x, parameter of [x, i]]
+    total is total + x[0][0] + (kept of [w, i % 2])[0][0] + (given of i)[0][1]
+    total is total + (given of [i, w])[1][1] + (left_early of [w, i])[0][0]
+    total is total + (module_variable of i) + (captured of 1)
+print of total

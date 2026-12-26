@@ -1,0 +1,11 @@
+# EXPECT: AOT: function 'collect' calls `eval`, which it got from code that the compiler didn't know
+# The function runs a text of its own, so it is prepared for one, but the loop isn't. The
+# text would have found the program's `q`.
+q is 100
+define collect(n) as:
+    local out is [eval of "1 + 1", str of "2"]
+    for q in [n, n + 1]:
+        append of [out, str of "q"]
+    return out
+eval of ("st" + "r is eval")
+print of (collect of 5)

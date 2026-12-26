@@ -1,0 +1,12 @@
+# EXPECT: AOT: function 'collect' calls `eval`, which it got from code that the compiler didn't know
+# The compiled program has a form of its own for a variable that starts with `buffer of`. It
+# looked the name up without asking what it means now, and the text found the program's `q`.
+q is 100
+define collect(n) as:
+    local out is [eval of "1"]
+    for q in [n, n + 1]:
+        b is buffer of "q"
+        append of [out, b]
+    return out
+eval of ("buf" + "fer is eval")
+print of (collect of 5)

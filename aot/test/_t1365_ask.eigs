@@ -1,0 +1,8 @@
+define askit(a) as:
+    return converged
+asklam is (x) => converged
+define asknum(a) as:
+    if converged:
+        return a
+    return 0 - a
+table is [askit]

@@ -1,0 +1,5 @@
+# Loaded by the module _t1265_m: it defines two of its functions again.
+define helper(x) as:
+    return x * 100
+define _hidden(x) as:
+    return x * 100

@@ -1,0 +1,11 @@
+# EXPECT: calls a function that uses 'max' before the program defines it
+# Until its `define` has run, `max` means the builtin. The compiler doesn't know
+# which texts the program runs. Looking the name up in every call would be slow, so
+# a call that comes too early stops the program.
+define largest(xs) as:
+    return max of xs
+run is eval
+print of (run of "largest of [3, 8]")
+define max(xs) as:
+    return [xs, "the program's"]
+print of (largest of [3, 8])

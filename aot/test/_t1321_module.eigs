@@ -1,0 +1,5 @@
+kept is [1, 2]
+define past(n) as:
+    return prev of kept
+define present(n) as:
+    return [what is kept, when is kept]

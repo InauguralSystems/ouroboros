@@ -1,0 +1,76 @@
+# A function that a file or a text makes while the program runs can ask a bare predicate.
+# That is about the variable that was assigned last, so also about one of the compiled
+# function that calls it. The compiled function kept nothing about its variables, and the
+# answer was `false`.
+if 1 == 1:
+    load_file of "_t1365_ask.eigs"
+eval of "define asktext(a) as:\n    return converged"
+define by_name(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return askit of 1
+define by_text(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return asktext of 1
+define by_value(f, n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return f of n
+define by_parameter(n) as:
+    local i is 0
+    loop while i < 150:
+        i is i + 1
+        n is 5
+    return askit of 1
+define by_dispatch(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return dispatch of [[askit, asklam], 1, n]
+define by_sort(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return sort_by of [[3, 1, 2], asknum]
+define by_field(n) as:
+    local d is {"ask": askit}
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return [d.ask of 1, table[0] of 1]
+define inner(n) as:
+    return askit of n
+define outer(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return inner of n
+define nested(n) as:
+    local k is 0
+    define deep(m) as:
+        return askit of m
+    for i in range of 150:
+        k is 5
+    return deep of n
+define moving(n) as:
+    local k is 0
+    for i in range of 150:
+        k is k + i * 3
+    return askit of 1
+print of [by_name of 1, by_text of 1, by_value of [askit, 1], by_value of [asklam, 1]]
+print of [by_parameter of 1, by_dispatch of 1, by_sort of 1, by_field of 1]
+print of [outer of 1, nested of 1, moving of 1]
+# The variables of a call that is over are gone.
+define silent(n) as:
+    local k is 0
+    for i in range of 150:
+        k is 5
+    return k
+print of [silent of 1, askit of 1]
+for i in range of 150:
+    settled is 5
+print of (askit of 1)

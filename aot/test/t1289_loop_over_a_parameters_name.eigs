@@ -1,0 +1,49 @@
+# A loop variable has the name of a parameter that is a buffer or a matrix, in a
+# function that asks about it. Inside the loop the name is the loop's variable,
+# after it the parameter again, with what the parameter had.
+define buffers(b) as:
+    for b in [buffer of 2, buffer of 3]:
+        b[0] is 5
+        print of [len of b, b[0], report of b]
+        b is buffer of 4
+        print of [len of b, b[0], when is b]
+    return [len of b, report of b]
+q is buffer of 1
+print of (buffers of q)
+define given(b, all) as:
+    for b in all:
+        b[0] is 9
+    return [b[0], report of b, len of b]
+x is buffer of 3
+y is buffer of 2
+print of [given of [x, [y, y]], x[0], y[0]]
+define matrices(m) as:
+    for m in [[[1, 2]], [[3, 4]]]:
+        m is add of [m, m]
+        print of [m, report of m]
+    return m
+print of (matrices of (add of [[[1, 2]], [[3, 4]]]))
+define branches(m) as:
+    for m in [[[1, 2], [0, 1]], [[3, 4], [5, 0 - 6]]]:
+        m is relu of m
+        if m[0][0] > 2:
+            print of ["big", m]
+    print of [report of m]
+    return m
+print of (branches of (relu of ([[7, 2], [3, 4]])))
+define with_handler(m, all) as:
+    try:
+        for m in all:
+            m is add of [m, 1]
+            if (sum of m) > 6:
+                throw of "stop"
+    catch e:
+        return [e, m]
+    return ["end", m]
+print of (with_handler of [relu of ([1, 2]), [[1, 1], [2, 2]]])
+print of (with_handler of [relu of ([1, 2]), [[1, 1], [3, 2]]])
+define number(i, all) as:
+    for i in all:
+        i is i * 0.5
+    return [i, report of i, when is i]
+print of (number of [5, [1, 2, 3]])

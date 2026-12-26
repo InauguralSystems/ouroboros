@@ -1,0 +1,68 @@
+# A file that is loaded while the program runs finds the program's variables by
+# their names. One that only gets numbers like `0.2` is a C variable, and such a
+# file didn't find it: an error, or silently the other branch if the file's function
+# has a `try`. It is put into the environment each time it is assigned now, like a
+# buffer (t1251). It was copied once, when the file was loaded.
+rate is 0.2
+limit is 1.5
+_hidden is 0.125
+load_file of "_t1324_constants.eigs"        # compiled in
+define set_limit(n) as:
+    if n > 1:
+        limit is 2.5
+    return n
+define plug_in() as:
+    load_file of "_t1324_late.eigs"
+plug_in of []
+print of at_load
+print of [tax of 100, safe_tax of 100]
+rate is 0.75
+print of [tax of 100, safe_tax of 100]
+set_limit of 1
+print of (capped of 9)
+set_limit of 2
+print of (capped of 9)
+if rate > 0.5:
+    rate is 0.5
+unobserved:
+    limit is 3.5
+print of [tax of 100, capped of 9]
+
+# A number that the program binds in a branch and a function assigns: that has
+# two C variables, the module's and one for calls before the branch has run.
+if (len of "ab") == 2:
+    portion is 0.25
+define set_portion(n) as:
+    portion is 0.5
+    return portion + n
+print of (part_of of 8)
+print of [set_portion of 1, part_of of 8, portion]
+
+# The names of a parameter, a loop and a function's own variable aren't meant.
+define with_rate(rate) as:
+    rate is 0.25
+    return [rate, tax of 100]
+define over_rates() as:
+    local sum is 0
+    for rate in [0.5, 0.25]:
+        rate is 0.0625
+        sum is sum + rate + (tax of 100)
+    return sum
+define own_rate() as:
+    local rate is 0.375
+    return [rate, tax of 100]
+print of [with_rate of 1, over_rates of [], own_rate of []]
+for rate in [0.5, 0.25]:
+    print of [rate, tax of 100]
+print of [rate, tax of 100]
+
+# A text and another such file load one, too.
+eval of "load_file of \"_t1324_again.eigs\""
+print of (again of 2)
+gravity is 1.625
+print of (again of 2)
+
+# The file finds nothing until the program has given the name a value.
+print of (early_name of [])
+later is 0.5
+print of (early_name of [])

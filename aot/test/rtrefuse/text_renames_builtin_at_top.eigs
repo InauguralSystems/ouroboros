@@ -1,0 +1,7 @@
+# EXPECT: AOT: a loop, comprehension or `catch` calls `eval`, which it got from code that the compiler didn't know
+# Outside of the loop the text finds everything. In it, it would have found the `q` of the
+# program.
+q is 100
+eval of ("st" + "r is eval")
+print of (str of "q")
+print of [str of "q" for q in [1, 2]]

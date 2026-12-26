@@ -1,0 +1,139 @@
+# A file that is loaded while the program runs gives functions of the program
+# another definition or value. From then on every use means the new one: calls
+# anywhere, values, handlers, threads.
+define direct(x) as:
+    return x + 1
+define uses_direct(x) as:
+    return direct of x
+define in_function(x) as:
+    return x + 1
+define loads(n) as:
+    local before is in_function of n
+    load_file of "data/t1264/one.eigs"
+    return [before, in_function of n]
+define down(n) as:
+    if n == 2:
+        load_file of "data/t1264/down.eigs"
+    if n < 1:
+        return ["own", n]
+    return down of (n - 1)
+define step(n) as:
+    return n + 1
+define key(a) as:
+    return a
+define asked(x) as:
+    return x + 1
+define use_early(x) as:
+    return early of x
+
+# A file that may load the others changes nothing until it does.
+if 1 == 1:
+    load_file of "data/t1264/unused.eigs"
+print of [direct of 1, uses_direct of 2, when is asked]
+print of [(loads of 3), (in_function of 1), (loads of 3)]
+print of [(down of 1), (down of 4), (down of 4)]
+x is 0
+i is 0
+loop while i < 4:
+    x is step of x
+    if i == 1:
+        load_file of "data/t1264/step.eigs"
+    i is i + 1
+print of x
+
+if 1 == 1:
+    load_file of "data/t1264/before.eigs"
+print of [early of 1, use_early of 1]
+define early(x) as:
+    return ["own", x]
+print of [early of 1, use_early of 1]
+
+define hidden(x) as:
+    return x + 1
+define by_parameter(hidden) as:
+    return hidden + 1
+define by_local(x) as:
+    local hidden is x * 2
+    return hidden
+define by_nested(x) as:
+    define hidden(y) as:
+        return ["nested", y]
+    return hidden of x
+define by_loop(x) as:
+    r is []
+    for hidden in range of 2:
+        append of [r, hidden]
+    return [r, hidden of x]
+print of (trim of " ab ")
+define trim(x) as:
+    return ["own", x]
+print of (trim of " ab ")
+define base(x) as:
+    return x + 1
+define by_default(x, y is base of 2) as:
+    return [x, y]
+define job(x) as:
+    return x + 1
+define captures(x) as:
+    define inner(y) as:
+        return [job of y, x]
+    return inner
+define reassigned(x) as:
+    return x + 1
+define swapped(x) as:
+    return x + 1
+added is 5
+define swap_it(n) as:
+    swapped is (x) => x + added
+    return 0
+define params(x, y is 5) as:
+    return [y, x]
+define buffers(b, k) as:
+    b[k] is b[k] + 1.5
+    return b
+define number(x) as:
+    return x
+inner is captures of 5
+b is buffer of 3
+s is 0.0
+i is 0
+loop while i < 5:
+    b is buffers of [b, i % 3]
+    s is s + b[0]
+    i is i + 1
+define every(note) as:
+    print of [note, direct of 1, uses_direct of 2, [direct of v for v in [1, 2]]]
+    f is direct
+    print of [f of 3, sort_by of [[3, 1, 2], key], dispatch of [[key], 0, 5]]
+    print of [asked of 1, by_parameter of 1, by_local of 1, by_nested of 1, by_loop of 1, hidden of 1]
+    print of [trim of " ab ", by_default of 1, inner of 1, reassigned of 1, swapped of 1]
+    t is spawn of [job, 1]
+    print of [thread_join of t, ((x) => job of x) of 2, type of number]
+    print of [params of [1, 2], buffers of [b, 1]]
+    try:
+        print of (params of [1, 2, 3])
+    catch e:
+        print of e.message
+    try:
+        print of (params of 1)
+    catch e:
+        print of e.message
+    return 0
+every of "own"
+print of [s, b[0], b[1], when is asked, when is direct]
+first is direct
+if 1 == 1:
+    load_file of "data/t1264/again.eigs"
+every of "file"
+print of [when is asked, when is direct, first == direct, first of 1]
+reassigned is (x) => 0 - x
+swap_it of 5
+print of [reassigned of 1, swapped of 1]
+
+# A name that the file gives a value with an `import`.
+define t1264_module(n) as:
+    return n + 1
+print of (t1264_module of 2)
+if 1 == 1:
+    load_file of "data/t1264/imports.eigs"
+print of [type of t1264_module, t1264_module.f of 2]

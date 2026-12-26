@@ -1,0 +1,6 @@
+try:
+    load_file of "first.eigs"
+catch e:
+    print of e.kind
+import shared
+print of shared.value

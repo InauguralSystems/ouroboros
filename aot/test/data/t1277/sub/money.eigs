@@ -1,0 +1,7 @@
+define money(x) as:
+    return x * 2
+define go(n) as:
+    load_file of "late.eigs"
+    return n
+go of 1
+print of (money of 4)

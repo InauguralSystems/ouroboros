@@ -1,0 +1,38 @@
+# What `relu`, `add` and `matmul` get: `relu of [x]` passes the element,
+# `relu of ([x])` the list, and one operand that is a list isn't two.
+print of [relu of 3, relu of (0 - 2), relu of [0 - 1], relu of ([0 - 1])]
+print of [relu of ([[1, 0 - 2]]), relu of [[1, 0 - 2]]]
+define forms(x) as:
+    local a is relu of x
+    local b is relu of ([x])
+    local c is relu of ([[x, 0 - x]])
+    local d is relu of [[x, 0 - x]]
+    return [a, b, c, d]
+print of (forms of 2)
+define from_list(m) as:
+    local r is matmul of m
+    return r
+print of (from_list of ([[[1, 0], [0, 1]], [[1, 2], [3, 4]]]))
+define attempt(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.kind, e.message, e.line]
+define three(m) as:
+    local r is add of [m, m, m]
+    return r
+define three_factors(m) as:
+    local r is matmul of [m, m, m]
+    return r
+define lone(m) as:
+    local r is add of [m]
+    return r
+define relu_of_two(m) as:
+    local r is relu of [m, m]
+    return r
+define texts(m) as:
+    local r is add of [m, "x"]
+    return r
+m is [[1, 2], [3, 4]]
+for f in [three, three_factors, lone, relu_of_two, texts]:
+    print of (attempt of [f, m])

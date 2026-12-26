@@ -1,0 +1,1 @@
+- The AOT compiler no longer stops with an internal error if the first of several targets or parameters has the name of one of its kinds of syntax, like `call`, `dict`, `func`, `index` or `interrogate`: `[dict, n] is pair`, `define f(call, x) as`.

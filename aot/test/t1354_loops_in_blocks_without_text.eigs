@@ -1,0 +1,53 @@
+# At the top level a `for` or `catch` has a scope of its own, and what a `loop while` in it
+# leaves is gone after it. So `eval` text that comes later finds what the loop before the
+# block left. Here the block's loop had overwritten that.
+import _t1354_module
+load_file of "_t1354_file.eigs"
+count is "[__loop_iterations__, __loop" + "_exit__]"
+i is 0
+loop while i < 5:
+    i is i + 1
+for y in [1]:
+    j is 0
+    loop while j < 2:
+        j is j + 1
+print of (eval of count)
+try:
+    throw of 1
+catch q:
+    j is 0
+    loop while j < 3:
+        j is j + 1
+        if j == 2:
+            break
+print of (eval of count)
+for y in [1, 2]:
+    x is 8
+    loop while not converged:
+        x is x * 0.5
+print of (eval of count)
+print of (x < 1)
+run is eval
+for q in [1, 2]:
+    run of "local k is 0\nloop while k < 4 + q:\n    k is k + 1"
+    for y in [1]:
+        j is 0
+        loop while j < 2:
+            j is j + 1
+    run of ("print of " + count)
+    loop while j < 9:
+        j is j + 1
+    run of ("print of " + count)
+print of (eval of count)
+if j == 9:
+    loop while j > 6:
+        j is j - 1
+print of (eval of count)
+print of [file_count, _t1354_module.found]
+define late(n) as:
+    for q in [n]:
+        local k is 0
+        loop while k < n:
+            k is k + 1
+    return eval of count
+print of (late of 7)

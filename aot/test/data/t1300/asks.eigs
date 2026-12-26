@@ -1,0 +1,10 @@
+print of [(when is level), (prev of level), (report of level)]
+print of (early of 5)
+try:
+    print of total
+catch problem:
+    print of problem.message
+try:
+    print of (needs_late of 1)
+catch problem:
+    print of problem.message

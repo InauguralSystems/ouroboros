@@ -1,0 +1,71 @@
+# Loaded and imported by t1316. Nothing here binds `x` and `y` outside functions
+# except the file that is loaded at the end.
+define in_branch(n) as:
+    if n > 1:
+        x is n
+    return x
+define floats(n) as:
+    if n > 1:
+        x is 1.5
+    return x
+define in_loop(n) as:
+    for i in range of (n - 1):
+        x is i
+    return x
+define in_match(n) as:
+    match n:
+        case 2:
+            [x, y] is ["two", n]
+    return [x, y]
+define in_try(n) as:
+    try:
+        if n < 2:
+            throw of "small"
+        x is n
+    catch e:
+        return [x, e]
+    return x
+define adds(n) as:
+    if n > 1:
+        x += n
+    return x
+define walks(n) as:
+    local seen is []
+    if n > 1:
+        x is n
+    for x in [7, 8]:
+        append of [seen, x]
+    append of [seen, x]
+    return seen
+define kept(n) as:
+    if n > 1:
+        x is buffer of n
+        x[0] is n
+    return x
+define again(n) as:
+    if n > 1:
+        x is [n, again of (n - 1)]
+    return x
+# Here the name is the function's own from the `local` on, also in the closure.
+define own_from_there(xs) as:
+    local first is size_of of xs
+    local size_of is first + 1
+    define add(v) as:
+        return v + size_of
+    return [first, size_of, add of 1]
+define ask(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of (contains of [e.message, "undefined variable 'x'"])
+define ask_all(n) as:
+    for f in [in_branch, floats, in_loop, in_match, in_try, adds, walks, kept, again]:
+        ask of [f, 1]
+        ask of [f, 2]
+print of "nothing is loaded"
+ask_all of 1
+if 1 == 1:
+    load_file of "_t1316_values.eigs"
+print of "loaded"
+ask_all of 1
+print of [x, y, own_from_there of ([5, 6])]

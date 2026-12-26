@@ -1,0 +1,7 @@
+# Interpreted: t1259 loads it in functions. `twice` and `max` are the program's,
+# as soon as their `define` has run.
+seen is seen + 1
+print of ["twice", twice of seen]
+print of ["max", max of [seen, 3]]
+define later(x) as:
+    return (last_one of x) + 1

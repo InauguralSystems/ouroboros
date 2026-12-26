@@ -1,0 +1,4 @@
+from_file is load_file
+calls is eval
+define from_function(n) as:
+    return [eval, load_file][n]

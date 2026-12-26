@@ -1,0 +1,44 @@
+# A text can run another text. Where neither names a variable that they find in the
+# function around them, the program is compiled.
+total is 10
+define add_step(n) as:
+    return eval of "step is 3\neval of \"total is total + step\"\ntotal"
+print of [add_step of 1, add_step of 2, total]
+# A parameter of the text's own function hides the one around the text.
+define hidden(t) as:
+    local by_function is eval of "define g(t) as:\n    return eval of \"t + 1\"\ng of 30"
+    return [t, by_function, eval of "((t) => eval of \"t * 2\") of 40"]
+print of (hidden of 5)
+# The VM keeps this one where the text can't find it; the text makes its own.
+define apart(q) as:
+    unseen is q
+    eval of "eval of \"unseen is 7\""
+    return [unseen, eval of "eval of \"unseen\""]
+print of (apart of 5)
+define apart_import(q) as:
+    _text_imported is q
+    eval of "import _text_imported"
+    return [_text_imported, eval of "_text_imported.top"]
+print of (apart_import of 5)
+# A handler's variable is found by the text, whatever the text does with it.
+define caught(q) as:
+    try:
+        throw of q
+    catch _text_imported:
+        eval of "eval of \"import _text_imported\""
+        return [type of _text_imported, eval of "eval of \"_text_imported.top\""]
+print of (caught of 5)
+# What a function of the text declares before it uses it is its own, and so is what
+# a text that this function runs declares.
+define untouched(_text_imported) as:
+    local by_import is eval of "define g(u) as:\n    import _text_imported\n    return _text_imported.top + u\ng of 30"
+    local by_define is eval of "define g(u) as:\n    define _text_imported(x) as:\n        return x * u\n    return _text_imported of 2\ng of 30"
+    local by_local is eval of "define g(u) as:\n    local _text_imported is u\n    return _text_imported\ng of 30"
+    eval of "define g(u) as:\n    eval of \"import _text_imported\"\n    eval of \"local _text_imported is 7\"\ng of 30"
+    return [_text_imported, by_import, by_define, by_local]
+print of (untouched of 5)
+# At the top level, all of it is the program's.
+eval of "eval of \"made is [total, 1]\""
+print of made
+eval of "eval of \"import _text_imported\""
+print of _text_imported.top

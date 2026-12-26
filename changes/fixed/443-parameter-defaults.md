@@ -4,3 +4,4 @@
 - Functions that ask observer questions can have parameter defaults. A default can ask one itself, also about a parameter (`report of n`), where the compiled program stopped with an error.
 - `prev of x`, `what is x at N` and `when is x` include the value that a default gave parameter `x`.
 - A parameter default that reads a module variable compiles when the function has a `local` of the same name. The build failed, or a nested function's default read nothing.
+- `f of []` uses the default of a function's only parameter also when a compiled program calls a function of a file that is loaded while it runs. The parameter got the empty list.

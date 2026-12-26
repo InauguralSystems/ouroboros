@@ -1,0 +1,5 @@
+# Loaded by t1275 after a text has given `dispatch` a value.
+try:
+    print of (dispatch of [[twice], 0, 4])
+catch e:
+    print of [e.message, e.line]

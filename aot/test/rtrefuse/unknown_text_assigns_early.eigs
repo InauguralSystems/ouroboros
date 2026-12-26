@@ -1,0 +1,16 @@
+# EXPECT: AOT: function 'refill' assigns 'total', and a file or text that the compiler didn't know calls it
+# In the VM, `total` in `refill` is a variable of the call until the program has bound
+# the name, and the program's from then on. A function looks such a name up when it
+# runs, but not one that it asks about. For the calls that it can see, the compiler
+# knows whether that is needed. It can't see the ones in a text or file that the
+# program runs through a variable (or in a file that isn't there when the program is
+# built). Such a call wrote the program's variable. The function checks now that it
+# is there. The VM prints [4, 3] and 10.
+define refill(n) as:
+    total is n
+    total is total + 1
+    return [total, (prev of total)]
+run is eval
+run of ("print of (refill of " + "3)")
+total is 10
+print of total

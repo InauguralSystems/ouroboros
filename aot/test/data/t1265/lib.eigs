@@ -1,0 +1,8 @@
+# Loaded several times.
+define count(x) as:
+    if x > 0:
+        return count of (x - 1)
+    return ["count", x]
+define listed(xs) as:
+    return len of xs
+level is 5

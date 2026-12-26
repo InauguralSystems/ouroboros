@@ -1,0 +1,7 @@
+run is eval of ("ev" + "al")
+q is "the module's"
+define each(n) as:
+    local out is []
+    for q in [n, n + 1]:
+        append of [out, run of "q"]
+    return out

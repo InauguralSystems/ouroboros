@@ -1,0 +1,7 @@
+# EXPECT: eval code in 'adder' names 'by', a variable of that function
+# The function that the text makes would look for `by` in the program.
+by is 10
+define adder(by, code) as:
+    local add is eval of code
+    return add of 1
+print of (adder of [2, "(x) => x + by"])

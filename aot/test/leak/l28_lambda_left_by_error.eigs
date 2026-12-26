@@ -1,0 +1,24 @@
+# A lambda that reads a loop's variable which the loop assigns, left by an error in a call
+# that has the variable as an argument: with and without another thread before it.
+define boom(a, b) as:
+    throw of "no"
+define later(c) as:
+    send of [c, 1]
+    return 0
+define caught(look) as:
+    try:
+        return look of 1
+    catch e:
+        return str of e
+for word in ["a", "b", "c", "dddddddddddddddddddddddd"]:
+    look is (n) => boom of [word, n]
+    word is word + "?"
+    print of ((caught of look) + word)
+done is channel of 1
+t is spawn of [later, done]
+print of (recv of done)
+thread_join of t
+for word in ["a", "b", "c", "dddddddddddddddddddddddd"]:
+    look is (n) => boom of [word, [word, n]]
+    word is word + "?"
+    print of ((caught of look) + word)

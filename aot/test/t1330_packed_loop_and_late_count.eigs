@@ -1,0 +1,30 @@
+# packed loops: 1
+# A file that is loaded while the program runs asks how often `gain` was assigned.
+# The loop that does it several passes at a time left all but the last assignments
+# out: 2 instead of 65. `rate`, which the file only reads, can still be packed.
+xs is buffer of 64
+out is buffer of 64
+gain is 0.25
+rate is 0.5
+for k in range of 64:
+    xs[k] is k
+if (len of "ab") == 2:
+    load_file of "_t1330_late.eigs"
+define amplify(xs, out, n) as:
+    local i is 0
+    loop while i < n:
+        gain is 0.5
+        out[i] is xs[i] * gain
+        i is i + 1
+    return out[n - 1]
+define scale(xs, out, n) as:
+    local i is 0
+    loop while i < n:
+        rate is 1.5
+        out[i] is xs[i] * rate
+        i is i + 1
+    return out[n - 1]
+print of (amplify of [xs, out, 64])
+print of (gain_history of null)
+print of (scale of [xs, out, 64])
+print of (rate_now of null)

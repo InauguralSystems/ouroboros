@@ -1,0 +1,74 @@
+# Three loops, two of which use the same name. The outermost has a scope of its own,
+# because a lambda in its body reads a module variable, and so has the innermost: it is a
+# `catch`, or its variable is also a name of the module (`c`). The one between has none.
+# What the innermost assigns to the name is the variable of the loop around it, not of the
+# outermost one. The assignment was lost.
+c is 1
+d is 2
+define loops(q) as:
+    local out is []
+    for b in [5]:
+        g is ((x) => d) of 0
+        for b in [7]:
+            for c in [1, 2]:
+                append of [out, b]
+                b is 9
+        append of [out, b]
+    return out
+print of (loops of 4)
+define adds(q) as:
+    local out is []
+    for b in [5]:
+        g is ((x) => d) of 0
+        for b in [7]:
+            for c in [1, 2, 3]:
+                b += 1
+            append of [out, b]
+        append of [out, b]
+    return out
+print of (adds of 4)
+define caught(q) as:
+    local out is []
+    for b in [5]:
+        g is ((x) => d) of 0
+        for b in [7]:
+            try:
+                throw of 1
+            catch c:
+                b is 9
+            append of [out, b]
+        append of [out, b]
+    return out
+print of (caught of 4)
+define pairs(q) as:
+    local out is []
+    for b in [5]:
+        g is ((x) => d) of 0
+        for b in [7]:
+            for c in [1, 2]:
+                [b, w] is ["new", 1]
+            append of [out, b]
+    return out
+print of (pairs of 4)
+define rows(q) as:
+    total is 0
+    for row in [[1, 2], [3, 4]]:
+        scale is ((x) => x * d) of row[0]
+        for row in row:
+            for c in [10, 20]:
+                row is row + c
+            total is total + row * scale
+    return total
+print of (rows of 4)
+define other_name(q) as:
+    local out is []
+    for a in [5]:
+        g is ((x) => d) of 0
+        for b in [7]:
+            for c in [1, 2]:
+                append of [out, [a, b]]
+                b is 9
+                a is a + 1
+        append of [out, a]
+    return out
+print of (other_name of 4)

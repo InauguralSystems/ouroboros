@@ -1,0 +1,71 @@
+# A file or a text can give a function of the program another definition although
+# the code that loads it stands further up than the function's own `define`: in a
+# lambda, on a thread, in a function that another file or a text leaves behind.
+# Every function here has a loaded file of its own, so that no case hides another.
+once is (k) => load_file of "data/t1277/by_lambda.eigs"
+if 1 == 1:
+    load_file of "data/t1277/loaders.eigs"
+eval of "define load_by_text(n) as:\n    load_file of \"data/t1277/by_text.eigs\"\n    return n"
+start is channel of null
+worker is spawn of ((n) => [recv of start, load_file of "data/t1277/by_thread.eigs"])
+define load_above(n) as:
+    load_file of "data/t1277/by_function.eigs"
+    return n
+
+define by_lambda(x) as:
+    return ["own", x]
+define by_file(x) as:
+    return ["own", x]
+define by_text(x) as:
+    return ["own", x]
+define by_thread(x) as:
+    return ["own", x]
+define by_function(x) as:
+    return ["own", x]
+define all_of(x) as:
+    return [by_lambda of x, by_file of x, by_text of x, by_thread of x, by_function of x]
+print of (all_of of 1)
+once of 1
+load_by_file of 1
+eval of "load_by_text of 1"
+send of [start, 1]
+done is thread_join of worker
+load_above of 1
+print of (all_of of 2)
+
+# The text of a loaded file defines one, and a function in such a text assigns
+# another; what it says `local` for stays its own.
+define in_text(x) as:
+    return ["own", x]
+define set_by_text(x) as:
+    return ["own", x]
+define untouched(x) as:
+    return ["own", x]
+if 1 == 1:
+    load_file of "data/t1277/texts.eigs"
+print of [in_text of 1, set_by_text of 1, untouched of 1]
+
+# Defined twice, with a load in between and after both.
+define twice(x) as:
+    return ["first", x]
+print of (twice of 1)
+if 1 == 1:
+    load_file of "data/t1277/twice.eigs"
+print of (twice of 2)
+define twice(x) as:
+    return ["second", x]
+print of (twice of 3)
+if 1 == 1:
+    load_file of "data/t1277/twice.eigs"
+print of (twice of 4)
+
+# A definition that came before the program's own counts for `when is`.
+if 1 == 1:
+    load_file of "data/t1277/counted.eigs"
+define counted(x) as:
+    return ["own", x]
+print of [counted of 1, when is counted]
+
+# A path starts at the folder of the file whose code loads it.
+load_file of "data/t1277/sub/money.eigs"
+print of (money of 4)

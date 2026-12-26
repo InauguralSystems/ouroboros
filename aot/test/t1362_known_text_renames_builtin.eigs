@@ -1,0 +1,37 @@
+# A text or a loaded file that the compiler can see gives `eval` the name of a builtin. A
+# call by that name can then run a text, so the function, loop, comprehension or `catch`
+# around it is prepared for one. The text found the program's `q` instead of the loop's.
+q is 100
+eval of "str is eval"
+if q == 100:
+    load_file of "_t1362_names.eigs"
+define plain(n) as:
+    return [n, str of "1 + 1"]
+print of (plain of 2)
+define looped(n) as:
+    local out is []
+    for q in [n, n + 1]:
+        append of [out, str of "q"]
+    return out
+print of (looped of 4)
+define collected(n) as:
+    return [num of "q * 2" for q in [n, n + 1]]
+print of (collected of 5)
+define caught(n) as:
+    try:
+        throw of n
+    catch q:
+        return str_upper of "q + 1"
+print of (caught of 6)
+define binds(n) as:
+    str of "local own is 7"
+    return num of "own + 1"
+print of (binds of 1)
+for q in [1, 2]:
+    print of (str of "q")
+print of [num of "q" for q in [7, 8]]
+try:
+    throw of 9
+catch q:
+    print of (str_upper of "q")
+print of (str of "q")

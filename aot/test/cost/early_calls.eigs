@@ -1,0 +1,23 @@
+# A file that isn't there when the program is built can call a function before the
+# program has given a variable its value or defined another function. The variable is
+# looked up wherever such a function uses it, and each place remembers where it was;
+# the other function is called directly, after a look whether its `define` has run.
+if file_exists of "not_there.eigs":
+    load_file of "not_there.eigs"
+define tick(n) as:
+    frames is frames + 1
+    score is score + (add_up of [n, 1, 2])
+    return score
+define add_up(a, b, c) as:
+    if is_odd of a:
+        return a + b
+    return b + c
+define is_odd(n) as:
+    return (n % 2) == 1
+frames is 0
+score is 0
+file_exists of "/call-cost/begin"
+for i in range of 40:
+    tick of i
+file_exists of "/call-cost/end"
+print of [frames, score]

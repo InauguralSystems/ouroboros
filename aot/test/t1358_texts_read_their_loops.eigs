@@ -1,0 +1,51 @@
+# `eval` text that the compiler doesn't know can read what `loop while` left: its own loops,
+# in an `if`, `try` or `unobserved:`, those of functions that it makes, those that the
+# function around the call has run, and before that the program's. Such programs stopped.
+i is 0
+loop while i < 8:
+    i is i + 1
+define after(n, code) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return eval of code
+print of (after of [2, "__loop_" + "iterations__"])
+print of (after of [3, "if 1 == 1:\n    local k is 0\n    loop while k < 5:\n        k is k + 1\n__loop_iterations__"])
+print of (after of [3, "local k is 0\nloop while k < 3:\n    k is k + 1\n    print of __loop_iterations__\n__loop_exit__"])
+print of (after of [3, "local k is 0\ntry:\n    loop while k < 5:\n        k is k + 1\ncatch e:\n    k is 0\n__loop_iterations__"])
+print of (after of [3, "local k is 0\nunobserved:\n    loop while k < 5:\n        k is k + 1\n__loop_iterations__"])
+print of (after of [3, "local k is 0\nloop while k < 5:\n    k is k + 1\n    if k == 2:\n        break\n[__loop_iterations__, __loop_exit__]"])
+print of (after of [1, "define count(n) as:\n    local k is 0\n    loop while k < n:\n        if k == 3:\n            return __loop_iterations__\n        k is k + 1\n    return 0\ncount of 5"])
+print of (after of [1, "define count(n) as:\n    if n > 2:\n        local k is 0\n        loop while k < n:\n            k is k + 1\n    return __loop_iterations__\n[count of 1, count of 5]"])
+define between(n, code) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    eval of "local k is 0\nloop while k < 4:\n    k is k + 1"
+    return eval of code
+print of (between of [3, "[__loop_iterations__]"])
+define before(code) as:
+    local first is eval of code
+    local i is 0
+    loop while i < 4:
+        i is i + 1
+    for x in [1, 2]:
+        loop while i < 4 + x:
+            i is i + 1
+        eval of "0"
+    return [first, eval of code]
+print of (before of "__loop_iterations__")
+define in_branch(code, n) as:
+    if n > 3:
+        local i is 0
+        loop while i < 4:
+            i is i + 1
+        return i
+    return eval of code
+print of (in_branch of ["__loop_iterations__", 1])
+define settles(x, code) as:
+    loop while not converged:
+        x is x * 0.5
+    return [x < 1, eval of code]
+print of (settles of [8, "[__loop_iterations__ > 9, __loop_exit__]"])
+print of (settles of [0, "[__loop_iterations__, __loop_exit__]"])

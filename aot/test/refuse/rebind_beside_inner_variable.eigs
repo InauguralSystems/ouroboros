@@ -1,0 +1,32 @@
+# EXPECT: nested define 'h' captures 'r', which the enclosing function rebinds after this definition
+# VM: 2
+# VM: [[13, 4], [23, 4]]
+# VM: [1, 8]
+# The `r` that the `catch` in `inner` assigns is its own, which is no reason to refuse a
+# function beside it (t1384). The `r` of `other` is an ordinary variable, assigned in
+# the `else` branch: `h` would keep the 7 without an error.
+code is "1 + " + (str of 1)
+print of (eval of code)
+define inner(xs) as:
+    local out is []
+    for r in xs:
+        try:
+            throw of 3
+        catch q:
+            r is r + q
+            local g is (d) => d + q
+            append of [out, [r, g of 1]]
+    return out
+print of (inner of ([10, 20]))
+define other(n, r) as:
+    local kept is []
+    append of [kept, 0]
+    for i in [1, 0]:
+        if i == 1:
+            define h(d) as:
+                return [d, r]
+            append of [kept, h]
+        else:
+            r is 8
+    return kept[1] of n
+print of (other of [1, 7])

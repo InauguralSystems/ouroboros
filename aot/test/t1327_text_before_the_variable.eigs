@@ -1,0 +1,85 @@
+# `eval` text runs in the environment of the function around it. Until the
+# function has bound its own variable, a name in the text means the one outside.
+# Such texts were refused when functions had got variables of their own, apart
+# from the module's (#450). Still refused are texts that can find the
+# function's variable: refuse/eval_text_next_pass, refuse/eval_text_leaves_function.
+size is 10
+rate is 0.25
+row is buffer of 2
+size is 12
+define next_size(n) as:
+    local size is eval of "size + 1"
+    return [size, n]
+define in_branch(n) as:
+    if n > 1:
+        local size is (eval of "size * 2") + n
+        return size
+    return n
+define first_text(n) as:
+    local before is eval of "[size, rate, len of row]"
+    local size is n
+    local rate is n / 2
+    local row is buffer of 5
+    return [before, size, rate, len of row]
+define with_questions(n) as:
+    local past is eval of "[when is size, prev of size, report of size]"
+    local size is n
+    size is size + 1
+    return [past, size, when is size]
+define in_same_branch(n) as:
+    local seen is "?"
+    if n > 0:
+        if n > 1:
+            seen is eval of "[size, when is size]"
+        local size is n * 4
+    return [seen, size]
+print of (next_size of 1)
+print of [in_branch of 1, in_branch of 2]
+print of [in_same_branch of 0, in_same_branch of 1, in_same_branch of 2]
+print of (first_text of 3)
+print of (with_questions of 5)
+
+# Branches, loops and handlers that are done before the variable is bound.
+define after_blocks(n) as:
+    local seen is []
+    for i in range of 2:
+        append of [seen, eval of "size"]
+    try:
+        eval of "print of (size + nothing_here)"
+    catch e:
+        append of [seen, eval of "e.message"]
+    match n:
+        case 1:
+            append of [seen, eval of "-size"]
+        case _:
+            append of [seen, eval of "size // 5"]
+    [size, rate] is [eval of "size - 5", n]
+    append of [seen, size]
+    return seen
+print of (after_blocks of 1)
+print of [size, rate]
+print of (after_blocks of 2)
+print of [size, rate]
+
+# A builtin's name, and one that nobody has bound.
+define biggest(n) as:
+    local max is eval of "max of [3, 4]"
+    return max + n
+define nobody(n) as:
+    local found is "nothing"
+    try:
+        local lonely is eval of "lonely"
+    catch e:
+        found is e.message
+    lonely is n
+    return [found, lonely]
+print of [biggest of 1, nobody of 2]
+
+# On a thread, and in a function that calls itself first.
+define down(n) as:
+    if n > 0:
+        down of (n - 1)
+    local size is eval of "size + rate"
+    return [n, size]
+print of (thread_join of (spawn of [down, 2]))
+print of [size, rate, len of row]

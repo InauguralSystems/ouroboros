@@ -1,0 +1,45 @@
+# Functions that define a nested function with the name of a builtin, which the
+# program gives to a function of its own further down. Up to there the name means
+# the builtin where the nested function isn't meant.
+define calls_itself(x) as:
+    define len(t) as:
+        if t > 0:
+            return len of (t - 1)
+        return ["nested", x]
+    return len of 3
+define as_value(x) as:
+    define len(t) as:
+        return ["nested", t, x]
+    return len
+define in_catch(x) as:
+    try:
+        throw of "x"
+    catch e:
+        define len(t) as:
+            return ["nested", t, e]
+        a is len of "abc"
+    return [a, len of "abc"]
+define in_default(x, y is len of "abcd") as:
+    define len(t) as:
+        return ["nested", t, y]
+    return len of x
+define as_parameter(x) as:
+    define g(len) as:
+        return len + x
+    return [g of 3, len of "ab"]
+define used_inside(x) as:
+    define g(t) as:
+        return len of t
+    return [g of "abc", len of "ab"]
+define all_of(x) as:
+    print of (calls_itself of x)
+    print of ((as_value of x) of 1)
+    print of (in_catch of x)
+    print of (in_default of x)
+    print of (as_parameter of x)
+    print of (used_inside of x)
+all_of of 2
+define len(t) as:
+    return ["program's", t]
+all_of of 3
+print of (len of "abc")

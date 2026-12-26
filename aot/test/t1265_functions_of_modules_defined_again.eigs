@@ -1,0 +1,44 @@
+# As t1264, for the functions of an imported module, public and private ones,
+# and for a file that is loaded once more: its functions are new ones then.
+import _t1265_m
+print of [_t1265_m.helper of 1, _t1265_m.use_hidden of 1]
+helper_before is _t1265_m.helper
+print of (_t1265_m.go of 3)
+print of [_t1265_m.helper of 1, _t1265_m.use_hidden of 1, helper_before of 1]
+print of [_t1265_m.go of 3, _t1265_m.by_text of 3]
+
+load_file of "data/t1265/lib.eigs"
+print of [count of 1, listed of ([4, 5]), level, when is count, type of (prev of count)]
+first is count
+level is 6
+define load_again(n) as:
+    load_file of "data/t1265/lib.eigs"
+    return [when is count, count of n, first == count]
+print of [load_again of 1, load_again of 2, when is count, level]
+if 1 == 1:
+    load_file of "data/t1265/lib.eigs"
+eval of "load_file of \"data/t1265/lib.eigs\""
+print of [when is count, first == count, first of 1, type of (prev of count), listed of ([4, 5])]
+
+# The lists of calls have the names that the program gives the functions.
+define total(x) as:
+    return x + [1]
+define nested_call(x) as:
+    define inner(y) as:
+        return total of y
+    return inner of x
+define report_calls(f) as:
+    try:
+        print of (f of 1)
+    catch e:
+        print of [e.message, [r.function for r in e.frames]]
+    return 0
+define all_calls() as:
+    for f in [total, nested_call, _t1265_m.fails, (x) => total of x]:
+        report_calls of f
+    return 0
+all_calls of []
+if 1 == 1:
+    load_file of "data/t1265/raises.eigs"
+all_calls of []
+print of total

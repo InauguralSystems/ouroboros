@@ -1,0 +1,21 @@
+# EXPECT: is defined inside a loop body and referenced by name outside that loop
+# VM: ["a", 1]
+# VM: ["b", 1]
+# VM: undefined variable 'g'
+# The loop is over the name of a caught value, a parameter and a program variable. So it has
+# a scope of its own, and the function is gone after it (t1351).
+x is 0
+define f(x) as:
+    try:
+        throw of "stop"
+    catch x:
+        for x in ["a", "b"]:
+            define g(a) as:
+                return [a, 1]
+            print of (g of x)
+        try:
+            print of (g of 5)
+        catch e:
+            print of e.message
+    return x
+f of 7

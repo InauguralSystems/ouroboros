@@ -1,0 +1,27 @@
+# A variable called `eval` that may hold the builtin itself: from a list, from a
+# function, or only where a branch was taken.
+define pick(k) as:
+    return [eval, len][k]
+define before(x) as:
+    return eval of "3 + 4"
+define uses_first(x) as:
+    a is eval of "3 + 4"
+    local eval is (t) => "own " + t
+    return [a, eval of "3 + 4"]
+define in_loop(x) as:
+    r is []
+    for i in range of 2:
+        append of [r, eval of "3 + 4"]
+        local eval is (t) => "own " + t
+    return r
+print of [before of 1, uses_first of 1, in_loop of 1]
+x is 0
+if x > 0:
+    eval is (t) => "own " + t
+print of (eval of "1 + 1")
+eval is pick of 0
+print of [eval of "1 + 2", before of 1]
+eval is pick of 1
+print of [eval of "1 + 2", before of 1]
+eval is [(t) => "own " + t, 3][0]
+print of [eval of "1 + 2", before of 1]

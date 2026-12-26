@@ -1,0 +1,27 @@
+# A lambda on another thread reads a number in the variable of a loop or a `catch` and
+# hands it to a function, and the program assigns the variable before the call. The function
+# gets what was read. It got a number that had been freed: another one, or a crash.
+ready is channel of 1
+go_on is channel of 1
+define three(a, b, c) as:
+    return [a, b, c]
+define waits(x) as:
+    send of [ready, 1]
+    recv of go_on
+    return x
+for n in [1, 2.5, 300]:
+    f is (x) => three of [n, (waits of 0) + n, n * x]
+    t is spawn of [f, 3]
+    recv of ready
+    n is n + 40
+    send of [go_on, 1]
+    print of (thread_join of t)
+try:
+    throw of 7
+catch n:
+    f is (x) => three of [n, waits of 1, n]
+    t is spawn of [f, 0]
+    recv of ready
+    n is n + 0.5
+    send of [go_on, 1]
+    print of (thread_join of t)

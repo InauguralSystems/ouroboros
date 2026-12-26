@@ -1,0 +1,9 @@
+# Text of the program hands the builtin to a variable, and the program gives it
+# to a variable of the builtin's name. The file that this loads calls a function
+# of the program.
+define plus_one(x) as:
+    return x + 1
+eval of "saved is load_file"
+load_file is saved
+load_file of "data/t1279/uses.eigs"
+print of (plus_one of 1)

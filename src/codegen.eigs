@@ -924,10 +924,7 @@ define cg_node(c, node) as:
         # operator's if anything up to here stands on another one. The `+`
         # between the pieces of an f-string has no line (0) and notes none.
         if (c.due != 0) and (node[4] != 0):
-            local ends is node[5]
-            if (len of node) > 6:
-                ends is node[6]
-            if (node[4] != c.due) or (ends != c.due):
+            if (node[4] != c.due) or (node[(len of node) - 1] != c.due):
                 cg_stmt_line of [c, ["_line", node[4], null]]
         cg_emit of [c, cg_binop_code of op]
         return null

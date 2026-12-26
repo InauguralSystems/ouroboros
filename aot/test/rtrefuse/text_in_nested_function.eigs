@@ -1,0 +1,9 @@
+# EXPECT: eval code in 'inner' names 'n', a variable of that function
+# In a nested function a text finds every variable.
+n is 0
+define outer(code) as:
+    define inner(k) as:
+        local n is k * 2
+        return eval of code
+    return inner of 4
+print of (outer of "[n]")

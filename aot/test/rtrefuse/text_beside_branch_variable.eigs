@@ -1,0 +1,9 @@
+# EXPECT: eval code in 'pick' names 'size', a variable of that function
+# In the first call the text means the function's variable, in the second the program's.
+size is 40
+define pick(n, expr) as:
+    if n == 1:
+        local size is 2.5
+    return eval of expr
+print of (pick of [1, "size"])
+print of (pick of [2, "size"])

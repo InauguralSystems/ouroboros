@@ -1,0 +1,104 @@
+# An error is filed under the line that was noted last. After an operator that is the line
+# its right side has left. If that ends in an `and` or `or`, it is the line of the side
+# that decided. A call leaves the line of its argument, although it notes nothing here.
+# The compiled program named the first or the last line of the expression.
+define id(x) as:
+    return x
+define shown(f, x) as:
+    try:
+        print of (f of x)
+    catch e:
+        print of [e["line"], e["message"]]
+define in_operator(b) as:
+    return -(1 and ("x" + (b or
+        "t")))
+shown of [in_operator, "s"]
+shown of [in_operator, 0]
+define in_unary(b) as:
+    return "x" + -(b or
+        2)
+shown of [in_unary, 1]
+shown of [in_unary, 0]
+define in_call(b) as:
+    return -("x" + (str of (b or
+        2)))
+shown of [in_call, 1]
+shown of [in_call, 0]
+define in_index(b) as:
+    return -(["x", "y"][(b or
+        0)])
+shown of [in_index, 1]
+shown of [in_index, 0]
+define in_list(b) as:
+    return -[1, (b or
+        2)]
+shown of [in_list, 1]
+shown of [in_list, 0]
+define in_dict(b) as:
+    return -{"a": (b or
+        2)}
+shown of [in_dict, 1]
+shown of [in_dict, 0]
+define in_slice(b) as:
+    return -([1, 2, 3][0:(b or
+        2)])
+shown of [in_slice, 1]
+shown of [in_slice, 0]
+define after_call(a) as:
+    return -(("x"
+        + (str of a)) or 1)
+shown of [after_call, 1]
+define after_own_call(a) as:
+    return -(1
+        == (id of a))
+shown of [after_own_call, 2]
+n is 0
+b is 2
+loop while (n < (b or
+        3)):
+    n is n + 1
+print of [n, when is __loop_exit__ at 57, when is __loop_exit__ at 58]
+b is 0
+loop while (n < (b or
+        3)):
+    n is n + 1
+print of [n, when is __loop_exit__ at 62, when is __loop_exit__ at 63]
+loop while (n < (id of
+        5)):
+    n is n + 1
+print of [n, when is __loop_exit__ at 66, when is __loop_exit__ at 67]
+# A comparison goes back to the line that its right side leaves.
+define compared_unary(b) as:
+    return -("x" == (not (b or
+        2)))
+shown of [compared_unary, 1]
+shown of [compared_unary, 0]
+define compared_index(b) as:
+    return -("x" == ["x", "y"][(b or
+        0)])
+shown of [compared_index, 1]
+shown of [compared_index, 0]
+define compared_dot(b) as:
+    return -("x" == ({"k": 1} or
+        {"k": b}).k)
+shown of [compared_dot, 1]
+define compared_list(b) as:
+    return -("x" == [1, (b or
+        2)])
+shown of [compared_list, 1]
+shown of [compared_list, 0]
+define compared_dict(b) as:
+    return -("x" == {"a": (b or
+        2)})
+shown of [compared_dict, 1]
+shown of [compared_dict, 0]
+define compared_slice(b) as:
+    return -("x" == [1, 2, 3][0:(b or
+        2)])
+shown of [compared_slice, 1]
+shown of [compared_slice, 0]
+define compared_slice2(b) as:
+    return -("x" == [1, 2, 3][(b or
+        2):])
+shown of [compared_slice2, 1]
+shown of [compared_slice2, 0]

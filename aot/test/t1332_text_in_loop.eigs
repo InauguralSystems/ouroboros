@@ -1,0 +1,68 @@
+# Every pass of a loop at the top level has a scope of its own. What `eval` text in
+# the body declares, defines or imports is in that scope. It is gone when the next
+# pass starts, and a variable of the program with that name keeps its value.
+run is eval
+whole is 1
+half is 0.5
+bytes is buffer of 2
+word is "a"
+none is null
+math is 4
+for i in [1, 2]:
+    eval of "local whole is 5"
+    eval of "local half is [i, half]"
+    eval of ("local bytes " + "is [whole, bytes]")
+    eval of "define word(x) as:\n    return [x, i, whole]"
+    run of "local none is i + 1"
+    print of (eval of "[whole, half, bytes, word of 3, none]")
+print of [whole, half, bytes, word, none]
+for i in [1]:
+    eval of "import math"
+    print of (eval of "math.gcd of [12, 18]")
+print of math
+
+# A plain assignment changes the program's variable. If there is none, it makes one.
+for i in [1, 2]:
+    eval of "whole is whole + i"
+    eval of "[made, bytes] is [i, whole]"
+print of [whole, bytes, eval of "made"]
+
+# In the body's blocks and in loops in it
+for i in range of 2:
+    if i == 1:
+        eval of "local word is i"
+    for j in ["x", "y"]:
+        eval of "local word is [word, i, j]"
+        print of (eval of "word")
+    try:
+        eval of "local word is \"in\""
+        throw of (eval of "word")
+    catch e:
+        print of (eval of "[e, word, i]")
+    local n is 0
+    loop while n < 2:
+        n is n + 1
+        eval of "local word is [n, i]"
+    print of (eval of "word")
+print of word
+
+# However the pass ends
+for i in range of 5:
+    if i == 1:
+        continue
+    eval of "local whole is i"
+    if i == 3:
+        break
+    print of (eval of "whole")
+print of whole
+try:
+    for i in [7]:
+        eval of "local whole is i"
+        throw of "stop"
+catch e:
+    print of [e, whole, eval of "whole"]
+for i in [1, 2]:
+    unobserved:
+        eval of "local whole is [i]"
+    print of (eval of "whole")
+print of whole

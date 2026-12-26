@@ -1,0 +1,8 @@
+# Imported by t1319_spawn_argument_count.
+define three(a, b, c) as:
+    return [a, b, c]
+define attempt(what) as:
+    try:
+        return thread_join of (spawn of what)
+    catch e:
+        return e.message

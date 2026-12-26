@@ -1,0 +1,18 @@
+# An error that nothing catches on the main thread ends the program, but not before
+# its workers are done (#467). What they had to print after it was lost.
+define inner(n) as:
+    usleep of 20000
+    print of ["inner", n]
+    return n * 2
+define job(ends) as:
+    print of (recv of ends)            # nobody sends: the end of the program wakes it
+    k is spawn of [inner, 21]
+    print of (thread_join of k)
+    left is spawn of [inner, 4]        # nobody waits for this one
+    return 1
+define fails(xs) as:
+    return xs[7]
+ends is channel of 1
+h is spawn of [job, ends]
+print of "main"
+fails of ([1, 2])

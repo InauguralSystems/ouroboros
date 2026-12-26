@@ -1,4 +1,4 @@
-# EXPECT: can be read before its `local` has run, and the program asks about its history
+# EXPECT: can be read before its `local` has run, and this function asks a question about it
 # ouroboros#441: the VM's variable has no history from before its `local`; the
 # compiled one would start with the function (VM: [<fn total>]).
 define total(xs) as:

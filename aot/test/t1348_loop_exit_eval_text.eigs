@@ -1,0 +1,11 @@
+# The text reads what the function's own loop left (#495), not what the loop of the
+# program did. (This was a refusal; more in t1346.)
+i is 0
+loop while i < 5:
+    i is i + 1
+define f(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    return eval of "__loop_iterations__"
+print of (f of 3)

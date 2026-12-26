@@ -1,0 +1,58 @@
+# In a function, the name of a builtin means the builtin wherever the function's
+# own variable of that name isn't there: outside its loop, before its `local` has
+# run, and on the right side of `local sqrt is sqrt` (#473, #485).
+define keeps(k) as:
+    local sqrt is sqrt
+    return sqrt of k
+define exchanged(k) as:
+    local max is min
+    return [max of [k, 2], min of [k, 2]]
+print of [keeps of 9, exchanged of 9, max of [9, 2], sqrt of 16]
+import _t1291_module
+print of [_t1291_module.abs of (0 - 3), _t1291_module.twice of (0 - 3), abs of (0 - 4)]
+import math
+print of (math.clamp of [7, 0, 5])
+
+define after_loop(rows) as:
+    local out is 0
+    for max in rows:
+        out is out + max
+    return [out, max of [1, 2]]
+define in_branch(flag) as:
+    if flag:
+        local max is 5
+        return max
+    return max of [1, 2]
+define after_handler(x) as:
+    try:
+        throw of "caught"
+    catch len:
+        print of len
+    return len of [1, 2, 3]
+define after_list(x) as:
+    local r is [abs * 2 for abs in x]
+    return [r, abs of (0 - 3)]
+define passed_on(xs) as:
+    for len in [1, 2]:
+        xs is xs
+    return sort_by of [xs, len]
+print of [after_loop of ([3, 4]), in_branch of (1 == 0), in_branch of (1 == 1)]
+print of [after_handler of 1, after_list of ([1, 2]), passed_on of ([[1, 2], [3], [4, 5, 6]])]
+
+# A name that is no builtin's means nothing there.
+define no_such_loop(rows) as:
+    for row in rows:
+        rows is rows
+    return row
+define no_such_branch(flag) as:
+    if flag:
+        local thing is 5
+    return thing
+try:
+    print of (no_such_loop of ([1, 2]))
+catch e:
+    print of [e.message, e.line]
+try:
+    print of (no_such_branch of (1 == 0))
+catch e:
+    print of [e.message, e.line]

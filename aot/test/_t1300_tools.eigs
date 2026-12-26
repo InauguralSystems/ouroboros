@@ -1,0 +1,4 @@
+# Companion of t1300: hands out the builtins.
+kept is load_file
+define runner(n) as:
+    return [load_file, eval][n]

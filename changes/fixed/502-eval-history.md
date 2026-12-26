@@ -1,3 +1,5 @@
 - `prev of x`, `what is x at N` and `when is x` include what `eval` text and files loaded while the program runs assign, and the same questions in such code include what compiled code assigned. Each side only knew its own assignments (#502).
+- `prev of f`, `what is f at N` and `when is f` include what a `define` in a compiled program bound, from the moment on from which the interpreter keeps a history of the name: from the start if the program asks about its past, otherwise from the first text or loaded file that does, from `record_history of 1`, from a text that asks something like `what is xs[0] at 3`, or for every name from the first `spawn` if the program asks about the past of any name.
+- A nested function may declare a variable with `local` only in a branch if both the function around it and the program (or a builtin) have that name. Such programs were refused; without the program's variable they still are.
 - `when is x` no longer keeps the values that `x` had. A program that asked it about a list, or about a variable of a loop that runs long, grew with every assignment.
 - `import` files the module's name under the line of the `import`.

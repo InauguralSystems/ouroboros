@@ -1,0 +1,19 @@
+# What a file binds belongs to the program, also when a function loads the file. If
+# the compiler doesn't know the file, it can have bound any name: a nested function
+# then assigns the program's variable, and after a loop the name means that one again.
+define load_it(path) as:
+    local loads is load_file
+    loads of path
+    return 0
+define nested(n) as:
+    define inner(k) as:
+        made is [k]
+        return made[0]
+    return inner of n
+define looped(n) as:
+    for seen in range of n:
+        last is seen
+    return [seen, last]
+load_it of "data/t1304/makes.eigs"
+print of [(nested of 2), made]
+print of [(looped of 3), seen]

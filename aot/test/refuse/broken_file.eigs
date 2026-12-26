@@ -1,4 +1,4 @@
-# EXPECT: broken_file.eigs:6, can't be parsed: parse error: unexpected token kw 'is'
+# EXPECT: broken_file.eigs:6, can't be parsed: parse error: unexpected token kw ('is') at line 2
 # The message names the file that can't be parsed (see broken_file_name.eigs) and
 # the place that loads it. The VM reads the file only when it gets there, so it runs
 # this program; the compiler doesn't know that `exit` comes first.

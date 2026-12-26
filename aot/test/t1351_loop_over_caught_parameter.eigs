@@ -1,0 +1,67 @@
+# In a `catch` that binds the name of a parameter anew, the name isn't the parameter. So a
+# loop over it there has a scope of its own if the name is also a variable outside of the
+# function, and text in the loop finds the loop's variable. Otherwise it finds the caught
+# value (EigenScript#3305).
+x is "program"
+define computed(x, code) as:
+    try:
+        throw of "caught"
+    catch x:
+        for x in ["a", "b"]:
+            print of [x, eval of code]
+        print of [x, eval of code]
+    return x
+print of (computed of ["given", "x"])
+define known(x) as:
+    try:
+        throw of "caught"
+    catch x:
+        for x in ["a", "b"]:
+            eval of "x is [x]"
+            print of [x, eval of "x"]
+        print of [x, eval of "x"]
+    return x
+print of (known of "given")
+define only_here(y, code) as:
+    try:
+        throw of "caught"
+    catch y:
+        for y in ["a", "b"]:
+            print of [y, eval of code, eval of "y"]
+        print of [y, eval of code]
+    return y
+print of (only_here of ["given", "y"])
+define around(x) as:
+    define inner(x, code) as:
+        try:
+            throw of "caught"
+        catch x:
+            for x in ["a", "b"]:
+                print of [x, eval of code, eval of "x"]
+            print of [x, eval of code]
+        return x
+    define alone(y, code) as:
+        try:
+            throw of "caught"
+        catch y:
+            for y in ["a", "b"]:
+                print of [y, eval of code]
+            print of [y, eval of code]
+        return y
+    return [inner of ["given", "x"], alone of ["given", "y"]]
+print of (around of "outer")
+
+# A function that the loop defines is the loop's, too.
+define g(a) as:
+    return ["program", a]
+define defines(x) as:
+    try:
+        throw of "caught"
+    catch x:
+        for x in ["a", "b"]:
+            define g(a) as:
+                return ["loop", a]
+            print of (g of x)
+        print of (g of x)
+    return x
+print of (defines of "given")

@@ -1,0 +1,3 @@
+# A file that the interpreter runs has imported this module before, and an import
+# in the module failed. The module isn't run again, so its imports aren't either.
+load_file of "data/t1284/app.eigs"

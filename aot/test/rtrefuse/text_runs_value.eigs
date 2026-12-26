@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# The compiler knows the text, but not what the call in it runs.
+run is eval
+code is "k"
+k is "outside"
+define pick(k) as:
+    return eval of "run of code"
+print of (pick of 2)

@@ -1,0 +1,16 @@
+# A call of `dispatch` that goes through its name, because a text gives it another
+# value: in the list of calls the function waits on the line of the `of`.
+define by_name(n, k) as:
+    return dispatch of [n, k,
+        n * k]
+define last_line(n, k) as:
+    return dispatch of [
+        n + k,
+        k,
+        [n - k]]
+eval of "define fails(a, b, c) as:\n    return -[a, b, c]\ndispatch is fails"
+for f in [by_name, last_line]:
+    try:
+        print of (f of [1, 2])
+    catch e:
+        print of [[q.line for q in e.frames], e.line, e.message]

@@ -1,0 +1,31 @@
+# Whether every pass of a loop has a scope of its own, or all share one that is emptied,
+# goes by whether the body makes a function. The interpreter doesn't look into the
+# patterns of a `match` for that. So here a function that a text made in an earlier pass
+# sees the variable of the current one.
+made is []
+for i in [1, 2]:
+    eval of "append of [made, (x) => [x, i]]"
+    match 2:
+        case ((a) => a + 1) of 1:
+            print of i
+print of [f of 0 for f in made]
+define in_function(n) as:
+    local shown is []
+    for i in [n, n + 1]:
+        append of [shown, eval of ("(x) => " + "[x, i]")]
+        match i:
+            case ((a) => a) of 2:
+                eval of "i is i * 10"
+            case _:
+                eval of "i is i * 100"
+    return [f of 0 for f in shown]
+i is "program"
+print of (in_function of 1)
+# A function in the body itself.
+made is []
+for i in [1, 2]:
+    eval of "append of [made, (x) => [x, i]]"
+    match 2:
+        case 2:
+            keep is () => i
+print of [f of 0 for f in made]

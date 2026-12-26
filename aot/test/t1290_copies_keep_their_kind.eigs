@@ -1,0 +1,102 @@
+# A variable whose only values are copies of other variables was taken for a
+# number that can have a fraction: 3 came out as 3.0, 9007199254740993 as another
+# number, and a text stopped the program (#457, #489, #499).
+define order(a, b) as:
+    if a > b:
+        local t is a
+        a is b
+        b is t
+    return [a, b]
+print of [order of [2, 1], order of ["y", "x"], order of [2.5, 1]]
+define order_inside(z) as:
+    define inner(a, b) as:
+        if a > b:
+            local t is a
+            a is b
+            b is t
+        return [a, b, z]
+    return inner of [2, 1]
+print of (order_inside of 9)
+
+define before(x) as:
+    local old is x
+    x is 0.5
+    return old
+print of [before of 3, before of 9007199254740993, before of "text"]
+define rotate(a, b, c) as:
+    local t is a
+    a is b
+    b is c
+    c is t
+    return [a, b, c]
+print of [rotate of [1, 2, 3], rotate of ["a", 2.5, 9007199254740993]]
+define itself(u) as:
+    local u is u
+    local q is u
+    return q
+print of [itself of 3, itself of "t", (itself of len) of [1, 2]]
+
+n is 3
+m is 5
+define swap(a) as:
+    local k is n
+    n is m
+    m is k
+    return [k, n, m]
+print of (swap of 1)
+print of [n, m]
+define back(a) as:
+    local k is n
+    n is k
+    return [k, n]
+define onto_itself(a) as:
+    local k is n
+    n is n
+    return [k, n]
+print of [back of 1, onto_itself of 1]
+define circle(a) as:
+    local k is n
+    local j is m
+    n is j
+    m is k
+    k is m
+    j is n
+    return [k, j, n, m]
+print of (circle of 1)
+n is 9007199254740993
+print of (swap of 1)
+print of [n, m, m & 1]
+
+for b in ["y", "x"]:
+    c is b
+    b is c
+    print of b
+for b in [1, 2.5, 3]:
+    c is b
+    b is c
+    print of b
+for b in range of 2:
+    c is b
+    b is c
+    print of b
+define copied(all) as:
+    local out is []
+    for b in all:
+        local c is b
+        b is c
+        append of [out, b]
+    return out
+define copied_deeper(all) as:
+    local out is []
+    for b in all:
+        for i in range of 2:
+            local c is b
+            b is c
+        if (len of out) >= 0:
+            local d is b
+            b is d
+        append of [out, b]
+    return out
+for f in [copied, copied_deeper]:
+    print of [f of (["y", "x"]), f of ([1, 2.5, 3]), f of ([1, "a", 2.5])]
+print of [copied of (["y", "x"]), copied_deeper of ([1, "a", 2.5])]

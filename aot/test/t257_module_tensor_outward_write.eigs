@@ -3,10 +3,8 @@
 # so the body read its own empty shadow and never wrote the module value
 # (before round 126 a raw gcc type error; after it a runtime shape error).
 # The module's tensor names are now known before any function is emitted
-# and a plain assign to one is outward. (A `local m` tensor shadow of a
-# module tensor is a named refusal -- tensor-classified shadows live in C
-# variables, not the env -- so the control here is a second module tensor
-# that the function does not touch.)
+# and a plain assign to one is outward. The control is a second module tensor
+# that the function does not touch. (t1271 has a `local` with such a name.)
 a is [1, 2]
 m is add of [a, a]
 define bump() as:

@@ -1,0 +1,38 @@
+# The history of __loop_exit__ has an entry for every loop whose condition became false, in
+# whichever scope it ran. `eval` text that the compiler doesn't know can ask for it, and so
+# can a file that is loaded while the program runs.
+define work(n) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return i
+define ask(text) as:
+    return eval of text
+print of (ask of "what is __loop_exit__ when 1")
+work of 3
+print of (ask of "what is __loop_exit__ when 1")
+work of 2
+for q in [1, 2]:
+    k is 0
+    loop while k < 9:
+        k is k + 1
+        if k == q:
+            break
+    print of (ask of "[what is __loop_exit__ when 2, what is __loop_exit__ when 3]")
+define both(n, first, last) as:
+    eval of first
+    for q in [1]:
+        local i is 0
+        loop while i < n:
+            i is i + 1
+    loop while i > 0:
+        i is i - 1
+    return eval of last
+print of (both of [2, "if 1 == 2:\n    print of (prev of __loop_exit__)", "prev of __loop_exit__"])
+print of (both of [2, "record_history of 1", "what is __loop_exit__ at 30"])
+try:
+    print of (ask of "prev of __loop_exit__")
+catch e:
+    print of e.message
+if (work of 1) == 1:
+    load_file of "_t1356_asks.eigs"

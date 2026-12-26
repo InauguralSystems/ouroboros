@@ -1,0 +1,2 @@
+define early(x) as:
+    return ["before", x]

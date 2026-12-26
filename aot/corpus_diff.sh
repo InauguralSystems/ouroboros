@@ -24,6 +24,9 @@ EIGDIR="${EIGS_ROOT:-$HERE/../../EigenScript}"
 BASE="$HERE/test/canary/corpus_expected.txt"
 EIG="$EIGDIR/src/eigenscript"
 [ -x "$EIG" ] || { echo "corpus: no VM at $EIG (set EIGS_ROOT)"; exit 2; }
+# Two programs draw random numbers without a seed. With one seed for both sides
+# their output can be compared (#340).
+export EIGS_SEED_RANDOM=1
 
 norm() { grep -vE '^\s+[0-9]+ \||^\s+\|.*\^|^  at ' "$1" | sed -E 's/^Error .*:[0-9]+:/Error <file>:/'; }
 got=$(mktemp); n=0

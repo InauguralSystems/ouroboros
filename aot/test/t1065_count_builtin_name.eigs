@@ -31,3 +31,5 @@ sum is [1]
 sum is concat of [sum, [2]]
 print of (when is sum)
 print of [_t1065_counts.max, _t1065_counts.own_file of 1]
+log is []
+print of (when is log)                  # this alone printed 1 (#512)
