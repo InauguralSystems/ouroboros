@@ -1,0 +1,10 @@
+# Nothing catches the error. What it prints lists the compiled functions and the
+# interpreted ones, in the order of the calls (#482).
+eval of "define call1(f, x) as:\n    return f of x\ndefine bad(x) as:\n    return x.no.more"
+define down(k) as:
+    if k == 0:
+        return bad of k
+    return call1 of [down, k - 1]
+define sorted(k) as:
+    return sort_by of [[k, k], down]
+print of (sorted of 2)

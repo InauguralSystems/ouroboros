@@ -1,0 +1,7 @@
+# A thrown value that is no error of the runtime: the calls are listed as well (#482).
+eval of "define call1(f, x) as:\n    return f of x"
+define down(k) as:
+    if k == 0:
+        throw of [1, "two"]
+    return call1 of [down, k - 1]
+print of (down of 2)

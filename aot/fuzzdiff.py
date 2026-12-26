@@ -31,11 +31,10 @@ other line stay exact. The classes:
 A program the VM rejects is a TEST CASE, not a skip (#101 item 4 -- the old
 skip made this class structurally unfindable): the AOT must either refuse to
 build it (a loud build-time reject is a pass) or die too, with byte-exact
-pre-death stdout and the same error kind/message on stderr under the SAME
-normalization contract as aot/test/run.sh's _err class (VM-only source
-excerpt / caret / `at ...` frames dropped, `Error path:N:` blanked; since
-#103 death CODES are compared for equality -- the AOT exits cleanly with the
-VM's uncaught-error code).
+pre-death stdout and the same report on stderr, as in aot/test/run.sh's _err
+class: message, place and the list of calls. Only the VM shows the source line
+and a caret; these are dropped. (Since #103 death CODES are compared for
+equality -- the AOT exits cleanly with the VM's uncaught-error code.)
 
 fuzzdiff is a manual tool, not CI. The #100 family (str-compare, recursion
 with boxed locals, mixed-compare run-past, builtin returns) is FIXED and
@@ -1034,16 +1033,10 @@ def ulp_match(vm, aot, stats):
     return True
 
 def norm_err(s):
-    # The aot/test/run.sh _err normalization, verbatim: drop the VM-only source
-    # excerpt / caret / stack-frame lines, blank the line number the AOT can't
-    # site. Everything else -- error kind, message text, ordering -- must match.
-    out = []
-    for ln in s.splitlines():
-        if re.match(r'^\s+[0-9]+ \|', ln) or re.match(r'^\s+\|.*\^', ln) \
-           or ln.startswith("  at "):
-            continue
-        out.append(re.sub(r'^Error .*:[0-9]+:', 'Error <file>:', ln))
-    return "\n".join(out)
+    # As in aot/test/run.sh: drop the source line and the caret, which only the
+    # VM shows. The rest has to be the same: message, place, list of calls.
+    return "\n".join(ln for ln in s.splitlines()
+                     if not re.match(r'^\s+[0-9]+ \||^\s+\|.*\^', ln))
 
 def main():
     global EIGS

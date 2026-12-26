@@ -1,0 +1,25 @@
+# Loops in the body of a packed loop that make many passes together. A packed loop
+# sees an error late, so it looks for one every now and then; it used to give up
+# there and leave all such work to the ordinary loop.
+define pairs(out, xs, n, m) as:
+    i is 0
+    loop while i < n:
+        s is 0
+        d is 0
+        loop while d < m:
+            e is 0
+            loop while e < m:
+                s is s + xs[d] * xs[e + i]
+                e is e + 1
+            d is d + 1
+        out[i] is s
+        i is i + 1
+    return s
+xs is buffer of 100
+for k in range of 100:
+    xs[k] is (k % 7) * 0.25
+out is buffer of 4
+file_exists of "/call-cost/begin"
+last is pairs of [out, xs, 4, 80]
+file_exists of "/call-cost/end"
+print of [last, out[0], out[3]]

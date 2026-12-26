@@ -158,7 +158,7 @@ for prog in test/*.eigs; do
   # an unnecessary source-line store on every loop back-edge.
   if [ "$name" = "t540_loop_scalar_no_restamp.eigs" ]; then
     scalar_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" 2>&1); scalar_gen_rc=$?
-    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(aot_set_location\(aot_current_file, __aot_ln = [0-9]+\),' >/dev/null; then
+    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(aot_set_line\(__aot_ln = [0-9]+\),' >/dev/null; then
       echo "FAIL: $name: non-raising scalar loop condition emitted a per-iteration line store"
       fail=1; rm -f "$bin"; continue
     fi
@@ -229,12 +229,12 @@ PY
       [ "$ref" = "$got" ] && match=1
       ;;
     *_err.eigs)
-      # Live VM errors can include source excerpts and column carets derived
-      # from bytecode offsets. Native calls use statement stamps. Compare the
-      # error location, message and preceding output across these renderers.
+      # Only the VM shows the source line and a caret (#268). The rest has to be
+      # the same: what was printed before, the message, its place and the list
+      # of calls.
       norm() {
         printf '%s\n' "$1" \
-          | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^|^  at '
+          | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^'
       }
       [ "$(norm "$ref")" = "$(norm "$got")" ] && match=1
       ;;

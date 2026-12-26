@@ -1,0 +1,5 @@
+define text_there(x) as:
+
+    return eval of "null + 1"
+define apply_there(f, x) as:
+    return f of x

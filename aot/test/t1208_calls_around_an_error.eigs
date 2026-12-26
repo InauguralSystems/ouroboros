@@ -1,0 +1,88 @@
+# Functions that the interpreter runs (`eval` text defines them here) call compiled
+# ones, and these call interpreted ones again. `e.frames` lists all of them in the
+# order of the calls (#482). It used to end at the first change from one to the other.
+load_file of "data/t1208_lib.eigs"
+eval of "define call1(f, x) as:\n    return f of x\ndefine bad(x) as:\n    return x.no.more\ndefine catcher(f, x) as:\n    try:\n        return f of x\n    catch e:\n        return e\ndefine again(f, x) as:\n    try:\n        return f of x\n    catch e:\n        throw of e\ndefine instead(f, x) as:\n    try:\n        return f of x\n    catch e:\n        print of [\"caught\", e.message]\n    return x.no.other"
+define last_part(path) as:
+    return (split of [path, "/"])[-1]
+define told(e) as:
+    if (type of e) != "dict":
+        return ["a value", e]
+    if (has_key of [e, "frames"]) == false:
+        return ["no list", e.message]
+    return [e.message, e.line, last_part of e.file, [[f.function, f.line, last_part of f.file] for f in e.frames]]
+
+# An error that compiled code raises, and one that interpreted code does.
+define in_text(k) as:
+    if k == 0:
+        return bad of k
+    return call1 of [in_text, k - 1]
+define in_compiled(k) as:
+    if k == 0:
+        return k[3]
+    return call1 of [in_compiled, k - 1]
+define in_eval(k) as:
+    if k == 0:
+        return eval of "\nnull + 1"
+    return call1 of [in_eval, k - 1]
+define throws(k) as:
+    if k == 0:
+        throw of {"kind": "own", "message": "mine"}
+    return call1 of [throws, k - 1]
+define throws_text(k) as:
+    if k == 0:
+        throw of "a text"
+    return call1 of [throws_text, k - 1]
+define nested(k) as:
+    define deeper(j) as:
+        return call1 of [in_compiled, j]
+    local quick is (y) => deeper of y
+    return quick of k
+for f in [in_text, in_compiled, in_eval, throws, throws_text, nested]:
+    try:
+        f of 2
+    catch e:
+        print of (told of e)
+
+# Interpreted code catches it, throws it again or raises another one.
+for f in [in_compiled, throws, throws_text, nested]:
+    print of ["catcher", told of (catcher of [f, 1])]
+    print of ["catcher", told of (call1 of [(x) => catcher of [f, x], 1])]
+for f in [in_text, in_compiled, in_eval, throws, throws_text]:
+    try:
+        again of [f, 1]
+    catch e:
+        print of ["again", told of e]
+    try:
+        instead of [f, 1]
+    catch e:
+        print of ["instead", told of e]
+
+# Builtins that call functions.
+define sorted(k) as:
+    return sort_by of [[k, k - 1], in_compiled]
+define dispatched(k) as:
+    return dispatch of [[in_text, sorted], 1, k]
+define gradient(k) as:
+    return numerical_grad of [dispatched, [1.0], 0.001]
+for f in [sorted, dispatched, gradient]:
+    try:
+        call1 of [f, 2]
+    catch e:
+        print of (told of e)
+
+# Another file, and an error as the cause of a new one.
+define raises(k) as:
+    return k.no.name
+define wraps(k) as:
+    try:
+        call1 of [(x) => apply_there of [raises, x], k]
+    catch e:
+        throw of {"kind": "own", "message": "wrapped", "cause": e}
+for f in [text_there, (x) => apply_there of [raises, x], wraps]:
+    try:
+        call1 of [f, 1]
+    catch e:
+        print of (told of e)
+        if has_key of [e, "cause"]:
+            print of ["cause", told of e.cause]

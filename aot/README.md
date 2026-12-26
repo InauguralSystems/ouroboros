@@ -279,11 +279,13 @@ if no pass reads what the loop has stored.
 
 What the loop has to look like (F-OURO-55):
 
-- `loop while x < bound` or `<=` (not `for`), and `x is x + 1` as the last
-  statement, the only one that assigns `x`; nothing in the body changes the bound;
-- in the body only `name is …`, `buffer[…] is …`, `buffer[…] += …` with an index
-  that grows by one from pass to pass, and loops `loop while d < bound` that count
-  `d` up by a whole number, the same in all lanes;
+- `loop while x < bound` or `<=` (not `for`, not `bound > x`), and `x is x + 1` or
+  `x += 1` as the last statement, the only one that assigns `x`; nothing in the
+  body changes the bound;
+- in the body only assignments to names and to `buffer[…]`, with `is`, `+=`, `-=`,
+  `*=` or `/=` and an index that grows by one from pass to pass, and loops `loop
+  while d < bound` or `<=` that count `d` up by a whole number, the same in all
+  lanes;
 - numbers, variables, elements of buffers (not of a buffer in a dict or a list),
   `len of buffer`, `+ - * /`, a leading minus, and `// % & | ^` of integers that are
   the same in all passes of a group, so not `x % 2`. No `if`, and no calls;

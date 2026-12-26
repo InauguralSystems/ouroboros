@@ -3217,6 +3217,9 @@ the calls apart.
 
 **What decides now.**
 
+- *`import` and a module's `define` bind a name without the observer.* A bare
+  predicate afterwards still asks about the variable that was assigned before
+  (`binds_quietly`, `t1206`).
 - *A question word only adds records.* A variable stays where it would be without
   the question, and an assignment to it is recorded where the VM records it: a
   variable the VM keeps by name always, one in a slot only if its own function
@@ -3283,8 +3286,8 @@ observes its variables, and each closure holds the environment of its call. Such
 a call takes about as long as on the VM: 200,000 of them 0.3 to 0.4 s, against
 0.06 s when nothing asks.
 
-**Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056` and
-`t1089`–`t1091`; `t1054` and `leak/l21_loop_names_error` for memory;
+**Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056`,
+`t1089`–`t1091` and `t1206`; `t1054` and `leak/l21_loop_names_error` for memory;
 `test/programs/loop_counting`. The compiler before this fix gives wrong answers
 in `t999`, `t1003` and `t1004`, crashes in the last, and refuses the others up to
 there.
@@ -3522,6 +3525,17 @@ print of (prev of x)               VM 2   AOT 1
   of a name, the variable that was observed last, `math_flags`. The compiler looked
   at the text itself only, so nothing was kept for such a question
   (`interpreted_code`, `t1199`, `t1203`).
+- *`import` and `load_file` in text start in the folder of the file that runs the
+  text*, not in that of the program (`aot_current_folder`, `t1207`). Where both had
+  a module of that name, it was the wrong one.
+- *The calls around an error are in one list* (#482). Compiled code keeps its own
+  and the interpreter has another. Whenever the interpreter calls compiled code,
+  `aot_run_callback` notes how long both are, so `aot_add_calls` can put them in
+  order: for `e.frames`, and for what an error prints that nothing catches (`t956`,
+  `t1208`–`t1213`). For that, the suite compares the whole report of an error now.
+- *The running code's file is that of its frame* (`aot_current_file`). It was kept
+  in a variable, too, which still named the other file after a call into one: then
+  errors had the wrong `e.file` (`t1207`).
 
 **Refused, each with a program in `aot/test/refuse/`:** text that names a
 compiled function (#270) or a variable that belongs to a function, also one that
@@ -3538,18 +3552,21 @@ branches doesn't find what text made of it, and a nested function doesn't find
 what a file made that such text loads. In a loop whose body has a scope of its own
 in the VM, `define` and `local` in text belong to one pass; in compiled code they
 belong to the whole call. When such text gives the name of a compiled function
-another value, calls of that name still run the compiled function (all #484). The
-frames of an error raised in text end at the function that called `eval`; the VM
-lists its callers too. A file that is loaded in a function, branch or loop is run by
-the interpreter, which doesn't count the compiled calls around it: recursion in it
-ends that many calls later than in the VM. The frame of a file that imports another
-one has the line of the `import` here, and in the VM that of the last call before it
-(EigenScript#3326, `t1202`).
+another value, calls of that name still run the compiled function (all #484). An
+error that interpreted code raises and catches itself has one frame `<module>` in
+`<native>` in place of the compiled functions around that code: the interpreter
+makes the list and compiled code never sees it (#482). A file that is loaded in a
+function, branch or loop is run by the interpreter, which doesn't count the
+compiled calls around it: recursion in it ends that many calls later than in the VM.
+The frame of a file that imports another one has the line of the `import` here, and
+in the VM that of the last call before it (EigenScript#3326, `t1202`). When a builtin
+gets `eval` as a value and calls it (`sort_by of [texts, eval]`) in a file of another
+folder, `import` in the text still starts in the main program's.
 
 **Fixtures.** Parity `t1021`–`t1025`, `t1029`–`t1035`, `t1061`, `t1065`,
 `t1066`, `t1101`, `t1111`–`t1114`, `t1117`, `t1127`, `t1128`, `t1139`, `t1140`,
 `t1144`, `t1145`, `t1151`–`t1157`, `t1172`–`t1174`, `t1178`, `t1199`, `t1200`,
-`t1202` and `t1203`. Up to `t1101`, the compiler before this fix
+`t1202`, `t1203` and `t1207`–`t1213`. Up to `t1101`, the compiler before this fix
 gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`, `t1061` and `t1066`,
 stops with an error in `t1029`, passes `t1101` and refuses the others.
 
@@ -3809,13 +3826,15 @@ buffer, the C code finds out before it starts.
 is a float, counts down or is increased before the last statement; indexes that
 grow by something else than 1 from pass to pass (`w[o * n]`); `if` and builtins in
 the body; `// % & | ^` with the counter (`x % 2`); an index `base + d` when nothing
-is known about `base`; buffers in dicts and lists; a loop in a function that asks
-the observer something, and every loop of a program that asks `math_flags`.
+is known about `base`; buffers in dicts and lists; a loop in the body that makes
+more than 2^28 passes; a loop in a function that asks the observer something, and
+every loop of a program that asks `math_flags`.
 
 **Fixtures.** A test or a benchmark says how many packed loops it has in a line
-`# packed loops: N`, and `aot/test/run.sh` counts them in the emitted C.
-`aot/test/cost/packed_product.eigs` counts instructions, since a packed loop that
-always gives up prints the same. `t1163` to `t1171`, `t1179` to `t1198` and `t1204`
+`# packed loops: N`, and `aot/test/run.sh` counts them in the emitted C. A packed
+loop that always gives up prints the same, so `packed_product`, `packed_long` and
+`packed_steps` in `aot/test/cost/` count instructions. `t1163` to `t1171`, `t1179`
+to `t1198`, `t1204` and `t1214`
 are about what can go wrong: each condition in `packed_loop` was switched off in
 turn, and every one that can change a result is noticed by one of these.
 
@@ -3834,9 +3853,10 @@ The AOT compiler never asks, but three things in its files count as asking:
 - The interpreter in `src/frontend.eigs`, which no compiler uses. It asks
   questions, and it has `load_file` as a value.
 
-The records cost more than the compiling: DMG took 25 s and takes 11 s now. The
-generated C is the same. A list or dict that is assigned to a variable is worst,
-because the VM looks at all its elements (`local cache is G_LGM_CACHE[0]`).
+The records cost more than the compiling: DMG takes 17 s with them and 8 s without.
+(Before, it was 23 s; the passes also walked the program more often.) The generated
+C is the same. A list or dict that is assigned to a variable is worst, because the
+VM looks at all its elements (`local cache is G_LGM_CACHE[0]`).
 
 **Now.** The interpreter has its own file, `src/evaluator.eigs`. The compiler
 takes the builtins' names from `eigenscript --api`, and it asks for one name of

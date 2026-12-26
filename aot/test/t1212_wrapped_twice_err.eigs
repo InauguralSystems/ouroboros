@@ -1,0 +1,18 @@
+# An error that is the cause of another one, which interpreted code throws and
+# compiled code wraps again. Each lists its own calls, of both kinds (#482).
+eval of "define call1(f, x) as:\n    return f of x\ndefine wraps(x) as:\n    throw of {\"kind\": \"own\", \"message\": \"wrapped\", \"cause\": x}"
+define down(k) as:
+    if k == 0:
+        return k.no
+    return call1 of [down, k - 1]
+define first(k) as:
+    try:
+        down of k
+    catch e:
+        wraps of e
+define second(k) as:
+    try:
+        call1 of [first, k]
+    catch e:
+        throw of {"kind": "own", "message": "wrapped again", "cause": e}
+call1 of [second, 2]

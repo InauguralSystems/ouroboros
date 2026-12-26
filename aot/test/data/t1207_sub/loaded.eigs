@@ -1,0 +1,22 @@
+import inner
+at_load is eval of "import _t1207_names\n_t1207_names.place"
+define their_import(k) as:
+    return eval of "import _t1207_names\n_t1207_names.place"
+define their_load(k) as:
+    return eval of "load_file of \"_t1207_part.eigs\"\ngot"
+define their_module(k) as:
+    return [inner.at_import, inner.ask of k]
+define their_value(k) as:
+    local run is eval
+    return run of "import _t1207_names\n_t1207_names.place"
+define their_inner(k) as:
+    define deeper(j) as:
+        return eval of "import _t1207_names\n_t1207_names.place"
+    local quick is (y) => eval of "import _t1207_names\n_t1207_names.place"
+    return [deeper of k, quick of k]
+define after_another(f) as:
+    return [(f of 0), eval of "import _t1207_names\n_t1207_names.place"]
+define their_error(f) as:
+    return (f of 0) + null
+define text_error(k) as:
+    return eval of "import _t1207_names\n_t1207_names.nothing + 1"

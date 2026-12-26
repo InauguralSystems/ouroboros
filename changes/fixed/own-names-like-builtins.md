@@ -1,0 +1,1 @@
+- Parameters, variables and functions inside a function can be called `task_spawn`. The AOT compiler took them for the builtin, which it refuses.

@@ -1,0 +1,9 @@
+# An error in the text of an `eval` whose caller was itself called by interpreted
+# code: it was reported twice, and without the callers (#482).
+eval of "define call1(f, x) as:\n    return f of x"
+define runs_text(x) as:
+    return eval of "\nnull + 1"
+define around(x) as:
+    return call1 of [runs_text, x]
+print of "before"
+around of 1

@@ -1,0 +1,35 @@
+# `import` and `load_file` in `eval` text start in the folder of the file that
+# runs the text. Compiled code took the main program's folder, so with a module of
+# the same name in both, text in a loaded file got the wrong one.
+load_file of "data/t1207_sub/loaded.eigs"
+define own_import(k) as:
+    return eval of "import _t1207_names\n_t1207_names.place"
+print of ["while loading", at_load]
+print of ["own", own_import of 0]
+print of ["theirs", their_import of 0]
+print of ["own again", own_import of 0]
+print of ["load_file", their_load of 0, eval of "load_file of \"_t1207_part.eigs\"\ngot"]
+print of ["a module there", their_module of 0]
+print of ["eval as a value", their_value of 0]
+print of ["nested", their_inner of 0]
+
+# After a call into the other file it is the file of the running code again. An
+# error names it too: that was wrong for every error after such a call.
+print of ["after a call", after_another of own_import]
+print of [their_import of 0, eval of "import _t1207_names\n_t1207_names.place"]
+define last_part(path) as:
+    return (split of [path, "/"])[-1]
+define told(e) as:
+    return [e.message, last_part of e.file, e.line, [[f.function, last_part of f.file, f.line] for f in e.frames]]
+try:
+    their_error of own_import
+catch e:
+    print of (told of e)
+try:
+    print of ((their_import of 0) + null)
+catch e:
+    print of (told of e)
+try:
+    text_error of 0
+catch e:
+    print of (told of e)

@@ -1,0 +1,2 @@
+- An error in a compiled program lists all functions that were running, those that the interpreter runs as well (`eval` text, files loaded later), in `e.frames` and in what an error prints that nothing catches (#482). The list used to end where one kind called the other, and some of these errors were reported twice.
+- An error after a call into another file names the file it happened in. It named the other one.

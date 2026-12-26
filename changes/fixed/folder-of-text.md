@@ -1,0 +1,1 @@
+- In a compiled program, `import` and `load_file` in `eval` text start in the folder of the file that runs the text, as in the interpreter. They started in the main program's folder, so a module with the same name there was taken for the right one.

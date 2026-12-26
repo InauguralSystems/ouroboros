@@ -51,6 +51,10 @@ def check(path, source, code):
             if len(stamp) == 6 and stamp[1:6:2] == ["(", ",", ")"] and stamp[4].isdigit():
                 file = Path(stamp[2].strip('"')).resolve()
                 sites.append((i, file, int(stamp[4])))
+        elif token == "aot_set_line" and sites:
+            stamp = tokens[i:i + 4]
+            if len(stamp) == 4 and stamp[1] == "(" and stamp[2].isdigit() and stamp[3] == ")":
+                sites.append((i, sites[-1][1], int(stamp[2])))
     seen = {}
     expected_file = path.resolve()
     ends = [site[0] for site in sites[1:]] + [len(tokens)]

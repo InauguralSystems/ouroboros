@@ -682,20 +682,22 @@ define has_interrogate(node) as:
 
 # A module's name for something that it doesn't bind (see module_free_name) can
 # mean the builtin. The checks that ask whether a program uses a builtin at all
-# compare these names; whoever emits the builtin itself must not.
+# compare these names; whoever emits the builtin itself must not. A parameter
+# with the name, or the variable of a loop, `catch`, comprehension or lambda, is
+# something else.
 G_FREE_NAMES is {}
 define outer_name(name) as:
     if G_FREE_NAMES[name] != null:
         return G_FREE_NAMES[name]
     return name
 define mentions_builtin(node, name) as:
-    if (type of node) != "list":
-        return 0
-    if (len of node) == 0:
+    if (nst_is_node of node) == 0:
         return 0
     if (node[0] == "ident") and ((outer_name of node[1]) == name):
         return 1
-    for part in nst_parts of node:
+    if (node[0] == "func") and (list_contains of [node[2], name]):
+        return 0
+    for part in parts_seeing of [node, name]:
         if (mentions_builtin of [part, name]) == 1:
             return 1
     return 0
@@ -704,7 +706,8 @@ define mentions_builtin(node, name) as:
 # an element store. One walk before them notes which kinds of nodes the program
 # has and which names it mentions (see outer_name). A pass that would find
 # nothing then leaves out its own walk. This is about the program's own code,
-# not about a text or a file that the interpreter runs.
+# not about a text or a file that the interpreter runs. A name noted here can
+# still be one of the program's own: keep_files_apart renames these only later.
 G_CONTENTS_KNOWN is [0]
 G_KINDS_USED is {}
 G_NAMES_USED is {}
@@ -732,6 +735,13 @@ define has_name(names) as:
     for name in names:
         if G_NAMES_USED[name] == 1:
             return 1
+    return 0
+# Does this code mention one of these builtins?
+define mentions_any(code, names) as:
+    for name in names:
+        if (has_name of ([name])) == 1:
+            if (mentions_builtin of [code, name]) == 1:
+                return 1
     return 0
 define program_observes(code) as:
     if ((has_kind of "predicate") == 0) and ((has_name of (["report", "report_value", "trajectory", "observe"])) == 0):
@@ -2561,7 +2571,7 @@ define on_operator_line(n, use) as:
     local rhs is unwrap of n[3]
     if (rhs[0] == "binop") or (rhs[0] == "call"):
         return use
-    return "aot_set_location(aot_current_file, " + after + "); __aot_ln = " + after + "; " + use
+    return "aot_set_line(" + after + "); __aot_ln = " + after + "; " + use
 
 # Where the parts of an expression stand on several lines, the parser notes in
 # an operator which line is in force after it (src/frontend.eigs, _p_operator
@@ -2576,7 +2586,7 @@ define after_unary(n, use) as:
     return use
 define noted_at(line, use) as:
     line is str of line
-    return "({ aot_set_location(aot_current_file, " + line + "); __aot_ln = " + line + "; " + use + "; })"
+    return "({ aot_set_line(" + line + "); __aot_ln = " + line + "; " + use + "; })"
 # The C code `use` of `part`: the right side of an `and` or `or`, or a filter,
 # that begins on a line of its own.
 define on_own_line(line, part, use) as:
@@ -3477,8 +3487,6 @@ define call_expression(node, nm, bt) as:
         local base is unwrap of callee[1]
         if base[0] == "ident":
             dispatch is "aot_call_member(\"" + (c_escape of ((shown_name of base[1]) + "." + callee[2])) + "\", "
-    elif callee[0] == "ident":
-        dispatch is (host_fn_stamp of (outer_name of callee[1])) + dispatch
     return ordered_dynamic_call of [(emit_val of [node[1], nm, bt]), node[2], nm, bt, dispatch, 0]
 
 # The functions of the program that something can use before their `define` has
@@ -3522,7 +3530,7 @@ define only_passed(name, bt) as:
 
 define emit_val(node, nm, bt) as:
     if node[0] == "_noted":
-        return "({ aot_set_location(aot_current_file, __aot_ln = " + (str of node[1]) + "); " + (emit_val of [node[2], nm, bt]) + "; })"
+        return "({ aot_set_line(__aot_ln = " + (str of node[1]) + "); " + (emit_val of [node[2], nm, bt]) + "; })"
     local binding_node is unwrap of node
     if binding_node[0] == "ident":
         if (g_cur_fresh_for[binding_node[1]] == 1) and (g_cur_active_for[binding_node[1]] != 1):
@@ -3745,7 +3753,7 @@ define emit_val(node, nm, bt) as:
         local key is history_key of node[8]
         if (reads_past of key) == 1:
             binder_name is "AOT_KEY(\"" + key + "\")"
-        local stamp is "aot_set_location(aot_current_file, __aot_ln = " + (str of node[5]) + "); "
+        local stamp is "aot_set_line(__aot_ln = " + (str of node[5]) + "); "
         local code is "({ AotComprehension " + state + "; aot_comp_begin(&" + state + "); "
         code is code + "aot_comp_source(&" + state + ", " + source + "); for (;;) { "
         code is code + stamp + "if (!aot_comp_next(&" + state + ", " + binder_name + ")) break; "
@@ -4037,7 +4045,7 @@ define emit_val(node, nm, bt) as:
         local resolve is "aot_call_resolve(" + (callee_at of callee) + ", " + hc[1] + ")"
         if ((outer_name of called) == "dispatch") and (barg[0] == "list") and ((len of barg) == 2) and ((len of barg[1]) == 3):
             return "({ " + hc[0] + (dispatch_by_name of [callee, resolve, barg[1], nm, bt]) + "; })"
-        local dispatch is (host_fn_stamp of callee[1]) + "aot_call_dispatch("
+        local dispatch is "aot_call_dispatch("
         local runs_nothing is 0
         if ((means_builtin of [called, nm]) == 1) and (RUNS_CODE[called] != 1):
             runs_nothing is 1
@@ -4474,7 +4482,7 @@ define new_counter(name, body, ind) as:
 define emit_own_scope(name, value, line, body, ind, nm, bt) as:
     local out is ""
     if ((traced_name of name) == 1) and ((keeps_past of name) == 1):
-        out is ind + "aot_set_location(aot_current_file, " + (str of line) + "); { Value* _ev = " + value + "; aot_trace_own_val(\"" + (history_key of name) + "\", _ev); val_decref(_ev); }\n"
+        out is ind + "aot_set_line(" + (str of line) + "); { Value* _ev = " + value + "; aot_trace_own_val(\"" + (history_key of name) + "\", _ev); val_decref(_ev); }\n"
     if g_cur_params[name] == 1:
         # A loop that uses a parameter: its counter goes on (#362).
         if g_cur_ordinals[name] == 1:
@@ -5063,7 +5071,7 @@ define note_line_in(node, line) as:
 # boundary before tracing an assignment, after all operand evaluation.
 define assignment_restamp() as:
     local line is str of g_emit_stmt_line[0]
-    return "aot_set_location(aot_current_file, " + line + "); __aot_ln = " + line + "; "
+    return "aot_set_line(" + line + "); __aot_ln = " + line + "; "
 
 # `name is expr` for a variable in a C slot.
 define emit_slot_store(name, expr, ind, nm, bt) as:
@@ -5293,6 +5301,16 @@ define quiet_back() as:
     list_remove_at of [G_QUIET_KEPT, (len of G_QUIET_KEPT) - 1]
     return " _quiet = _quiet_" + (str of kept) + ";"
 
+# `import` and a module's `define` bind their name, but the observer doesn't look:
+# a bare predicate still asks about the variable that was assigned before.
+define binds_quietly(value) as:
+    local from is unwrap of value
+    if from[0] != "ident":
+        return 0
+    if (G_MODULE_IMPLS[from[1]] != null) or (starts_with of [from[1], "__moddict_"]):
+        return 1
+    return 0
+
 define emit_stmt_inner(node, ind, nm, bt) as:
     local t is node[0]
     if t == "_line":
@@ -5374,6 +5392,14 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         return ind + "aot_set(__eigs_g, \"__moddict_" + node[1] + "\", aot_module_publish(&" + me + ", __modkey_" + (cn of node[1]) + ")); aot_set(__eigs_g, \"__modhold_" + node[1] + "\", make_null()); }" + (quiet_back of []) + " }\n"
     if t == "assign":
         local name is node[1]
+        if (g_observed == 1) and ((binds_quietly of node[2]) == 1):
+            g_observed is 0
+            local outward is g_outward_obs
+            g_outward_obs is {}
+            local bound is emit_stmt_inner of [node, ind, nm, bt]
+            g_outward_obs is outward
+            g_observed is 1
+            return bound
         if g_cur_for_slot[name] != null:
             local fs_rhs is emit_val of [node[2], nm, bt]
             local fs_trace is ""
@@ -5837,7 +5863,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         local loop_source_line is str of g_emit_stmt_line[0]
         local loop_restamp is ""
         if (loop_condition_can_raise of [node[1], nm, bt]) == 1:
-            loop_restamp is "aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "); "
+            loop_restamp is "aot_set_line(__aot_ln = " + loop_source_line + "); "
         # What the VM does around a loop (compiler.c, AST_LOOP), as far as it
         # matters here. After every pass, also one that `continue` ends, comes
         # a step. It counts the pass, and stops a loop that waits for a bare
@@ -5885,7 +5911,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         # unlike a body-tail store, `continue` cannot skip it.
         local plain_condition is emit_cond of [node[1], nm, bt]
         if loop_restamp != "":
-            plain_condition is "(aot_set_location(aot_current_file, __aot_ln = " + loop_source_line + "), " + plain_condition + ")"
+            plain_condition is "(aot_set_line(__aot_ln = " + loop_source_line + "), " + plain_condition + ")"
         local s is ind + "while (" + plain_condition + ") {\n"
         local packed is packed_loop of [node, ind + "    ", nm, bt]
         PK[0] is null
@@ -6143,7 +6169,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         if traced == 1:
             # Each element is recorded under the line of the `for`
             # (EigenScript#1381), not the last line of the pass before.
-            fo is fo + ind + "    aot_set_location(aot_current_file, " + (str of g_emit_stmt_line[0]) + ");\n"
+            fo is fo + ind + "    aot_set_line(" + (str of g_emit_stmt_line[0]) + ");\n"
         local lscope is _lsc_early
         local lsc_seeded is 0
         local lsc_nm_prev is null
@@ -6802,8 +6828,10 @@ define pk_element(n) as:
     pk.loaded[target[1]] is 1
     if at.form == "one":
         local element is pk_value of ["float", "one", pk_new of "_e", at.level]
-        pk_leave_if of [at.level, "(uint64_t)" + at.code + " >= (uint64_t)_n" + buffer]
-        pk_put of [at.level, "double " + element.code + " = _p" + buffer + "[" + at.code + "];"]
+        local place is pk_new of "_i"
+        pk_put of [at.level, "int64_t " + place + ";"]
+        pk_leave_if of [at.level, "aot_lane_place(" + at.code + ", _n" + buffer + ", &" + place + ")"]
+        pk_put of [at.level, "double " + element.code + " = _p" + buffer + "[" + place + "];"]
         return element
     if at.step != 1:
         return null
@@ -7041,7 +7069,17 @@ define pk_inner(n) as:
         return 0
     if (left.kind != "int") or (left.form != "one") or (bound.form != "one") or (bound.level >= level):
         return 0
-    pk_leave_if of [level - 1, "aot_lane_long(&_left, " + left.code + ", " + bound.code + ")"]
+    pk_leave_if of [level - 1, "aot_lane_long(" + left.code + ", " + bound.code + ", " + (str of by[1]) + ", &_left)"]
+    # After some passes, has one gone wrong already?
+    local seen is ""
+    for name in keys of pk.own:
+        if pk.types[name] != null:
+            if (pk.types[name])[0] != "int":
+                local lanes is "_l_" + (cn of name)
+                seen is seen + "_bad = aot_vadd(_bad, aot_vsub(" + lanes + ", " + lanes + ")); "
+    if seen != "":
+        pk.checks is 1
+        pk_put of [level - 1, "if (_left < 0) { _left = AOT_LANE_LOOK; " + seen + "if (aot_vnanany(_bad)) goto " + pk.out + "; }"]
     pk_put of [level, "if (!(" + left.code + " " + cond[1] + " " + bound.code + ")) break;"]
     for st in n[2]:
         local inner is unwrap of st
@@ -7339,7 +7377,7 @@ define packed_loop(node, ind, nm, bt) as:
     if pk.checks == 1:
         s is s + i4 + "aot_vec _bad = aot_vset(0.0);\n"
     if pk.number > 0:
-        s is s + i4 + "int64_t _left = AOT_LANE_PASSES;\n"
+        s is s + i4 + "int64_t _left = AOT_LANE_LOOK;\n"
     for text in pk.blocks[1]:
         s is s + i4 + text + "\n"
     if pk.checks == 1:
@@ -11503,6 +11541,9 @@ define keep_files_apart(stmts) as:
             local slots is []
             local says_local is {}
             nst_declared of [fn[3], says_local]
+            local assigned is {}
+            local above is {}
+            note_order of [fn[3], {}, assigned, above]
             for name in keys of (collect_assigns of [fn[3], {}]):
                 if list_contains of [fn[2], name]:
                     continue
@@ -11511,12 +11552,12 @@ define keep_files_apart(stmts) as:
                         refuse_default_closure of [fn, name]
                         own_local of [fn[3], name, fn]
                     continue
-                if (assigns_name of [fn[3], name]) == 0:
+                if assigned[name] != 1:
                     continue
                 refuse_default_closure of [fn, name]
                 local slot is (no_slot_names of fn)[name] != 1
                 local before is (read_above of [fn_defaults of fn, name, [0]]) == 1     # in a default
-                before is before or (slot and ((read_above of [fn[3], name, [0]]) == 1))
+                before is before or (slot and (above[name] == 1))
                 if (bound[name] == 1) or ((aot_is_builtin_name of (source_spelling of name)) == 1) or before:
                     local own is own_variable of [fn, name]
                     if slot:
@@ -11562,11 +11603,19 @@ G_TEXT_IN is {}            # function -> those in the text that it runs
 G_TEXT_MADE is {}          # nested function -> those that it assigns
 define names_code_binds(code) as:
     local out is {}
-    for tree in trees_of of code:
+    for tree in code.texts:
         note_code_names of [tree, out]
+    for file in keys of code.files:
+        if G_FILE_BINDS[file] == null:
+            G_FILE_BINDS[file] is {}
+            note_code_names of [code.files[file], G_FILE_BINDS[file]]
+        for name in keys of G_FILE_BINDS[file]:
+            out[name] is 1
     if code.other == 1:
         out["@any"] is 1
     return out
+
+G_FILE_BINDS is {}
 
 # The names that such code can have made where the top-level function `fn`, or
 # a function in it, looks for them. `runs` is 0 if `fn` runs no text.
@@ -11750,6 +11799,43 @@ define read_above(node, name, passed) as:
             return 1
     if (statement_binds of node)[name] == 1:
         passed[0] is 1
+    return 0
+
+# The same for all names at once: `above` gets those that are read further up
+# than their first assignment, `assigned` those that are assigned (assigns_name).
+# `hidden` are those that a loop, a handler or a comprehension around `node` has.
+define note_order(node, hidden, assigned, above) as:
+    if ((nst_is_node of node) == 0) or (node[0] == "func") or (node[0] == "lambda"):
+        return 0
+    if node[0] == "ident":
+        if (hidden[node[1]] != 1) and (assigned[node[1]] != 1):
+            above[node[1]] is 1
+        return 0
+    local own is null
+    local outside is 0                  # this part doesn't see that name (parts_seeing)
+    if node[0] == "for":
+        own is node[1]
+        outside is 2
+    elif node[0] == "try":
+        own is node[2]
+        outside is 1
+    elif node[0] == "listcomp":
+        own is node[2]
+        outside is 3
+    if own == null:
+        for part in parts_read of node:
+            note_order of [part, hidden, assigned, above]
+    else:
+        local inside is copy_map of hidden
+        inside[own] is 1
+        for i in range of (len of node):
+            if i == outside:
+                note_order of [node[i], hidden, assigned, above]
+            else:
+                note_order of [node[i], inside, assigned, above]
+    for name in keys of (statement_binds of node):
+        if hidden[name] != 1:
+            assigned[name] is 1
     return 0
 
 # A slot is null until its variable is assigned, which a loop, a `match` or a
@@ -13460,6 +13546,7 @@ define lift_lambdas(node, enclosing, out_funcs) as:
         if ((len of node) == 3) and ((len of caps) == 0) and ((G_OWN_CLOSURES[0] == 0) or ((enclosing[".#module"] == 1) and (enclosing[".#block"] != 1))):
             node[0] is "ident"
             node[1] is lname
+            list_truncate of [node, 2]
             return 0
         # It captures something, or its body uses a nested function (nst_rename
         # added the scope), or it holds a scope that can be asked about later
@@ -13975,7 +14062,7 @@ define lift_nested_block(stmts, after, cx, out_funcs) as:
 
 # An error in the pattern of a `match`, or in comparing it, names its `case`.
 define case_stamp(arm, same) as:
-    return "(aot_set_location(aot_current_file, __aot_ln = " + (str of arm[2]) + "), " + same + ")"
+    return "(aot_set_line(__aot_ln = " + (str of arm[2]) + "), " + same + ")"
 
 define refuse_function_write(name, within) as:
     throw of ("AOT: `" + (module_fn_name of name) + " is ...` inside function '" + within + "' assigns the name of a compiled module function. On the VM that rebinds the module binding outward (the function is gone afterwards); a C function cannot be rebound, so it is refused rather than dying at run time (ouroboros#162).")
@@ -14230,20 +14317,76 @@ define parsed_text(text) as:
 # texts written out in `eval` calls, and the files that are loaded while the
 # program runs. `other` is 1 if there can be more that finds the program's
 # variables by their names; `sandbox_run` keeps them from the code it runs.
-# `modules` is what such code imports, and the texts and files of these modules.
-# They have variables of their own, but share with the program what the observer
-# saw last, the history of each name and the flags of the arithmetic. `unknown`
-# is 1 if there can be more that does.
+# `modules` is what such code imports; these have variables of their own, but
+# share with the program what the observer saw last, the history of each name and
+# the flags of the arithmetic, as do the texts and files that they run
+# (`module_texts` and `modules`). `unknown` is 1 if there can be more that does.
+# `found`: the files and modules again, in the order in which they were found.
+define no_code() as:
+    return {"texts": [], "files": {}, "modules": {}, "module_texts": [], "found": [], "other": 0, "unknown": 0}
 define interpreted_code(node) as:
-    local code is {"texts": [], "files": {}, "modules": {}, "other": 0, "unknown": 0}
-    if (has_name of (["eval", "vm_run_bytecode", "load_file"])) == 1:
-        add_interpreted_code of [node, G_MAIN_FILE[0], code, "program"]
+    local code is no_code of []
+    if (has_name of (["eval", "vm_run_bytecode", "load_file"])) == 0:
+        return code
+    local base is file_of of node
+    if base == null:
+        base is G_MAIN_FILE[0]
+    add_interpreted_code of [node, base, code, "program"]
+    local at is 0
+    loop while at < (len of code.found):
+        local file is code.found[at]
+        local more is code_in_file of [file[0], file[1], file[2]]
+        for text in more.texts:
+            append of [code.texts, text]
+        for text in more.module_texts:
+            append of [code.module_texts, text]
+        for inner in more.found:
+            add_found of [code, inner[0], inner[1], inner[2]]
+        if more.other == 1:
+            code.other is 1
+        if more.unknown == 1:
+            code.unknown is 1
+        at is at + 1
     return code
-# `where` is "program" for code that is compiled, "run" for code that the
-# interpreter runs, and "module" for that of a module it imports.
+# The code that this file runs, but not what the files that it loads or imports
+# run in turn. Many functions can run the same file, so this is kept.
+G_FILE_CODE is {}
+define code_in_file(file, tree, where) as:
+    local key is where + " " + file
+    if G_FILE_CODE[key] == null:
+        G_FILE_CODE[key] is no_code of []
+        add_interpreted_code of [tree, file, G_FILE_CODE[key], where]
+    return G_FILE_CODE[key]
+define add_found(code, file, tree, where) as:
+    local known is code.files
+    if where == "module":
+        known is code.modules
+    if known[file] == null:
+        known[file] is tree
+        append of [code.found, [file, tree, where]]
+    return 0
+
+# The file of the first statement under `node`, or null.
+define file_of(node) as:
+    if (nst_is_node of node) == 0:
+        return null
+    if (node[0] == "_line") and ((len of node) > 3):
+        return node[3]
+    for part in nst_parts of node:
+        local file is file_of of part
+        if file != null:
+            return file
+    return null
+
+# `base` is the file that the code stands in: paths start at its folder. `where`
+# is "program" for code that is compiled, "run" for code that the interpreter
+# runs, and "module" for that of a module it imports.
 define add_interpreted_code(node, base, code, where) as:
     if (nst_is_node of node) == 0:
         return 0
+    if (node[0] == "_line") and ((len of node) > 3):
+        if node[3] != null:
+            base is node[3]
     if node[0] == "ident":
         local runner is outer_name of node[1]
         if (runner == "eval") or (runner == "vm_run_bytecode") or (runner == "load_file"):
@@ -14260,14 +14403,13 @@ define add_interpreted_code(node, base, code, where) as:
         return 0
     if node[0] == "call":
         local text is literal_text of node
-        if (text != null) and (where == "module"):
-            if code.modules[text] == null:
-                code.modules[text] is parsed_text of text
-                add_interpreted_code of [code.modules[text], base, code, "module"]
-            return 0
         if text != null:
-            append of [code.texts, parsed_text of text]
-            return add_interpreted_code of [code.texts[-1], base, code, "run"]
+            local tree is parsed_text of text
+            if where == "module":
+                append of [code.module_texts, tree]
+                return add_interpreted_code of [tree, base, code, "module"]
+            append of [code.texts, tree]
+            return add_interpreted_code of [tree, base, code, "run"]
         local path is _lf_target of node
         if path != null:
             local found is _lf_resolve of [base, path]
@@ -14275,26 +14417,23 @@ define add_interpreted_code(node, base, code, where) as:
                 return 0
             if where == "module":
                 return add_module_code of [found[0], code]
-            if (found[1] == "static") and (code.files[found[0]] == null):
-                code.files[found[0]] is loaded_tree of (found[0])
-                add_interpreted_code of [code.files[found[0]], found[0], code, "run"]
+            if found[1] == "static":
+                add_found of [code, found[0], loaded_tree of (found[0]), "run"]
             return 0
     for part in nst_parts of node:
         add_interpreted_code of [part, base, code, where]
     return 0
 define add_module_code(file, code) as:
-    if code.modules[file] != null:
-        return 0
-    code.modules[file] is ["block", []]
+    local tree is ["block", []]
     try:
-        code.modules[file] is loaded_tree of file
+        tree is loaded_tree of file
     catch e:
         code.unknown is 1
-    return add_interpreted_code of [code.modules[file], file, code, "module"]
+    return add_found of [code, file, tree, "module"]
 define trees_of(code) as:
     return concat of [code.texts, [code.files[path] for path in keys of code.files]]
 define modules_of(code) as:
-    return [code.modules[path] for path in keys of code.modules]
+    return concat of [code.module_texts, [code.modules[path] for path in keys of code.modules]]
 
 # Every name in this code.
 define names_in(node) as:
@@ -14423,10 +14562,18 @@ define mark_loop_scopes(node, in_fn, reachable) as:
 
 # Can this code ask a bare predicate, leaving aside what it calls?
 define asks_last(node) as:
-    local code is interpreted_code of node
-    if (code.unknown == 1) or (((has_kind of "predicate") == 1) and ((names_last of node) == 1)):
+    if ((has_kind of "predicate") == 1) and ((names_last of node) == 1):
         return 1
-    return names_last of [trees_of of code, modules_of of code]
+    local code is interpreted_code of node
+    if (code.unknown == 1) or ((names_last of [code.texts, code.module_texts]) == 1):
+        return 1
+    for file in code.found:
+        if G_FILE_ASKS_LAST[file[0]] == null:
+            G_FILE_ASKS_LAST[file[0]] is names_last of file[1]
+        if G_FILE_ASKS_LAST[file[0]] == 1:
+            return 1
+    return 0
+G_FILE_ASKS_LAST is {}
 define names_last(node) as:
     if (type of node) != "list":
         return 0
@@ -15074,7 +15221,8 @@ define fw_trusted(tgt, fn, assigns) as:
 # `rom_len is buf_len of bytes / mem.rom_len is rom_len` is a number by the
 # NUM_RET builtin, which only this one knows). Context as func_ret_type_inner
 # sets it, or the module census's (no parameters, no body walk).
-define fw_rnn(v, fn, bt, rba) as:
+# `known`: what holds for all stores of this function, once one has asked.
+define fw_rnn(v, fn, bt, rba, known) as:
     local _p0 is g_cur_params_rt
     local _b0 is g_cur_ret_body
     local _d0 is G_DBR_RET[0]
@@ -15089,8 +15237,11 @@ define fw_rnn(v, fn, bt, rba) as:
     local ftt is {}
     if fn != null:
         g_cur_ret_body is fn[3]
-        G_DBR_RET[0] is def_before_reads_all of [fn[3], (keys of rba)]
-        ftt is infer_tensors of [fn[3], fn[2]]
+        if known.assigned_first == null:
+            known.assigned_first is def_before_reads_all of [fn[3], (keys of rba)]
+            known.tensors is infer_tensors of [fn[3], fn[2]]
+        G_DBR_RET[0] is known.assigned_first
+        ftt is copy_map of known.tensors
         local pt is (g_funcs[fn[1]])["ptypes"]
         for q in range of (len of fn[2]):
             g_cur_params_rt[((fn[2])[q])] is 1
@@ -15134,6 +15285,7 @@ define field_write_pass(scopes, fin) as:
         g_cur_params is {}
         local fn is sc[0]
         local body is sc[2]
+        local known is {}
         if fn == null:
             g_cur_fmap is local_gen_map_for of ["<module>", body]
             if need == 1:
@@ -15169,7 +15321,7 @@ define field_write_pass(scopes, fin) as:
                 if pv == null:
                     pv is is_num_expr of [(unwrap of wr[1]), nm, bt]
                     if pv == 0:
-                        pv is fw_rnn of [wr[1], fn, bt, rba]
+                        pv is fw_rnn of [wr[1], fn, bt, rba, known]
                     if (pv == 0) and (fin != null):
                         # The final maps have only what is a C double, but
                         # the kinds are known by now.
@@ -15185,7 +15337,7 @@ define field_write_pass(scopes, fin) as:
                     if (pk == null) and (pv == 0):
                         pk is is_num_expr of [(unwrap of wr[2]), nm, bt]
                         if pk == 0:
-                            pk is fw_rnn of [wr[2], fn, bt, rba]
+                            pk is fw_rnn of [wr[2], fn, bt, rba, known]
                     if (pv == 0) and (pk != 1):
                         G_FIELD_ANY[0] is 1
                         n is n + 1
@@ -15236,7 +15388,7 @@ define field_write_census(funcs, rest) as:
     # unnameable dynamic-key write below, except the key and value are both
     # absent.  Static load_file targets have already been spliced into `rest`
     # by the driver; computed load_file is refused before emit_program.
-    if ((has_name of (["eval", "sandbox_run"])) == 1) and (G_FIELD_ANY[0] == 0):
+    if (G_FIELD_ANY[0] == 0) and ((mentions_any of [[rest, funcs], ["eval", "sandbox_run"]]) == 1):
         G_FIELD_ANY[0] is 1
         total is total + 1
     local more is 1
@@ -15548,7 +15700,7 @@ define emit_program(ast) as:
     g_history_all is code.unknown * 2
     if (mentions_builtin of [texts, "state_at"]) == 1:
         g_history_all is 2
-    if (has_name of (["state_at"])) == 1:
+    if (mentions_any of [ast, ["state_at"]]) == 1:
         g_history_all is 1
     g_prog_traced is has_kind of "interrogate"
     if g_prog_traced == 0:
@@ -15567,8 +15719,8 @@ define emit_program(ast) as:
         for s in stmts:
             collect_history_reads of s
     G_ASKED_AT_START[0] is questions_by_file of stmts
-    local loads_files is has_name of (["load_file"])     # those that are left run later
-    g_evals is has_name of _code_runners
+    local loads_files is mentions_any of [ast, ["load_file"]]     # those that are left run later
+    g_evals is mentions_any of [ast, _code_runners]
     g_runner_values is 0
     if g_evals == 1:
         g_runner_values is names_runner_value of ast
@@ -15581,7 +15733,7 @@ define emit_program(ast) as:
                 if (mentions_builtin of [loaded_tree of file, runner]) == 1:
                     g_text_rebinds is 1
     g_threads is g_evals
-    if (loads_files == 1) or ((has_name of (["spawn"])) == 1):
+    if (loads_files == 1) or ((mentions_any of [ast, ["spawn"]]) == 1):
         g_threads is 1
     # (round 134, #192) the underflow flag gate: the VM sets
     # EIGS_MATH_UNDERFLOW on every zero product/quotient of nonzero
@@ -15589,7 +15741,7 @@ define emit_program(ast) as:
     # silent at rc 0). Mirrored only when the program READS math_flags --
     # the same mention gate as the observer's -- so no hot multiply pays
     # for a flag nothing reads.
-    g_uf_gate is has_name of (["math_flags"])
+    g_uf_gate is mentions_any of [ast, ["math_flags"]]
     PK_ALLOWED[1] is 1
     if ((len of texts) > 0) or (code.unknown == 1):
         PK_ALLOWED[1] is 0
@@ -15842,7 +15994,7 @@ define emit_program(ast) as:
                 append of [rest, concat of [[st[0], st[1], ["_record_def", ["ident", u[1]]]], st[3:]]]
         else:
             rest is (append of [rest, stmts[k]])
-    if (has_name of (["eval"])) == 1:
+    if (mentions_any of [stmts, ["eval"]]) == 1:
         eval_compiled_refusal_scan of [stmts, funcs, {"names": {}, "fn": "<module>", "top": null, "facts": null, "binders": {}, "caught": {}, "hidden": {}}]
     # #278: anonymous functions are values. Lift them before names and
     # parameter classes are seeded so every later pass sees an ordinary
@@ -15911,7 +16063,7 @@ define emit_program(ast) as:
         g_func_names[(funcs[k])[1]] is 1
     # (#233 tier 1a) One whole-program scan, over EVERY function body and
     # every top-level statement, before any emission decides anything.
-    g_uses_dict_remove is has_name of (["dict_remove"])
+    g_uses_dict_remove is mentions_any of [[funcs, rest], ["dict_remove"]]
     # (#86) lift nested defines into ordinary top-level fns BEFORE the
     # ptypes build (the loop below re-reads len(funcs) after appends).
     for k in range of (len of funcs):
@@ -16112,7 +16264,7 @@ define emit_program(ast) as:
     # null, rc 0 both. task_spawn is the only scheduler entry point; without
     # it the other task_* builtins already match the VM's no-scheduler
     # behaviour, so the predicate need not be wider.
-    if (has_name of (["task_spawn"])) == 1:
+    if (mentions_any of [[funcs, rest], ["task_spawn"]]) == 1:
         throw of ("AOT: task_spawn -- cooperative tasks are pumped by the VM run loop (vm.c CASE(CALL) at base_frame 0 -> vm_suspend_halt); native main() has no run loop, so a spawned task never runs and task_join/task_recv return their placeholder null (VM 42 / AOT null, rc 0 both). Refused by name; a native scheduler needs a coroutine substrate the AOT does not have (ouroboros#188).")
     # (#86) call-site widening: add the evidence body-only inference cannot
     # see, monotonically (num -> gen), to a fixpoint. No-op on programs that
@@ -17020,14 +17172,6 @@ define nested_bind_lines() as:
         if G_LATE_DEFS[fname] == null:        # see "_defined"
             o is o + "    " + (nested_bind_line of fname)
     return o
-
-# (round 188, #203) a call site of a VM builtin that runs a chunk stamps the
-# compiled caller's name for the synthetic host frame (aot_rt.h); every
-# other builtin call emits nothing.
-define host_fn_stamp(callee) as:
-    if (callee == "vm_run_bytecode") or (callee == "sandbox_run") or (callee == "eval"):
-        return "aot_host_fn = \"" + (c_escape of (G_CUR_FN[0])) + "\"; "
-    return ""
 
 define _lf_target(st) as:
     local u is unwrap of st

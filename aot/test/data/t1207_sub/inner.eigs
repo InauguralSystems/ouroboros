@@ -1,0 +1,3 @@
+define ask(k) as:
+    return eval of "import _t1207_names\n_t1207_names.place"
+at_import is eval of "import _t1207_names\n_t1207_names.place"

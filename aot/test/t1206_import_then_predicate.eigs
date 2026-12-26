@@ -1,0 +1,40 @@
+# A bare predicate asks about the variable that was observed last. `import` binds
+# the module's name without the observer, and so does a `define` in the module.
+# Compiled code observed both, so a predicate afterwards asked about the module or
+# the function: "not converged".
+for i in range of 20:
+    held is 4
+print of ["held", converged, stable]
+import _t1206_empty
+print of ["after an empty module", converged, stable]
+import _t1206_plain
+print of ["after a function in a module", converged, stable, _t1206_plain.twice of 21]
+import _t1206_asks
+print of ["in the module", _t1206_asks.settled, _t1206_asks.settled_too]
+print of ["its function", _t1206_asks.about of 0]
+for i in range of 20:
+    held is 4
+import _t1206_plain
+print of ["imported again", converged, stable]
+load_file of "_t1206_loads.eigs"
+print of ["in a loaded file", settled_there]
+for i in range of 20:
+    held is 4
+load_file of "_t1206_loads.eigs"
+print of ["loaded again", settled_there]
+
+# The module's name was never observed, and an ordinary assignment still is.
+print of [report of _t1206_plain, where is _t1206_plain, how is _t1206_plain, why is _t1206_plain]
+print of [stable of _t1206_plain, when is _t1206_plain]
+moved is 1
+for i in range of 12:
+    moved is moved * 3
+print of ["moved", converged, diverging]
+again is _t1206_plain
+print of ["a module in a variable", converged, report of again, when is again]
+define in_function(k) as:
+    local far is k
+    for i in range of 20:
+        far is 5
+    return [converged, stable, report of far]
+print of (in_function of 3)

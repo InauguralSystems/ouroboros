@@ -7,8 +7,8 @@
 # earned it. Don't copy a measurement here only to make the check pass.
 #
 # Compilers and CPUs differ a little: gcc 12, 13 and 14 for x86-64, x86-64-v3
-# and -march=native stay within 7% of the numbers below. Only packed_product
-# depends on how many numbers a vector of the CPU holds.
+# and -march=native stay within 7% of the numbers below. Only the packed_ rows
+# depend on how many numbers a vector of the CPU holds.
 #
 # The first four programs before #422 was fixed (d9a8a8d): 240458, 150116, 507562,
 # 316241. On the VM (v0.49.0): 532843, 530243, 423744, 202335. text_call and
@@ -30,3 +30,5 @@ asks_last   263000  20    The same loop with a bare `converged`: both variables 
 module_loop  40000  20    The same loop outside functions at 380 a pass: its variables are in the environment, boxed.
 text_asks   481500  20    text_nested in a program that also has a bare `converged`, at 2400 a pass: the values that a call stores in the function's own variables aren't observed, since nobody can ask about them once it has ended. Observing them too took 640000.
 packed_product 90000 40   The product of two 24 x 24 matrices, 13824 times `acc + a[...] * b[...]`: about 60500 with four lanes to a vector (AVX2) and 119000 with two (SSE2), hence the wide tolerance. The loop over the columns does as many passes at once as there are lanes (#508); one after the other they took 9590000.
+packed_long   78000 45    Loops in the body that make 6400 passes for each pass of the packed one: about 49000 with four lanes, 108000 with two. The program looks for an error after 4096 passes (AOT_LANE_LOOK). If it gave up there, the ordinary loop would do the work with its sum in a box, for millions.
+packed_steps  24000 40    A loop in the body whose five passes are 100000000 apart, and `w[-1]`: about 17700 with four lanes, 30700 with two. The packed loop once gave up on both, and three times this work took 5400000.
