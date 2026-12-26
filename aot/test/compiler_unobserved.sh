@@ -1,0 +1,30 @@
+#!/bin/bash
+# If a program asks the observer something, the VM follows every assignment in it.
+# Mentioning `eval` is enough for that, and so is a question word used as a name
+# (`why is "dict"`). The compiler did both without need, and that doubled its time:
+# DMG took 25 s to compile instead of 11. So the VM has to call each file of the
+# compiler unobserved. A copy that does mention `eval` shows that this can fail.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+EIG="${EIGS:-../../EigenScript/src/eigenscript}"
+T=$(mktemp -d /tmp/aot_unobserved.XXXXXX)
+trap 'rm -rf "$T"' EXIT
+echo 'print of 1' > "$T/one.eigs"
+# What the VM says about the files it loads, each verdict once: "observed", "unobserved".
+verdicts() {
+    EIGS_OBS_GATE_STATS=1 "$EIG" "$1" "$T/one.eigs" 2>&1 >/dev/null |
+        sed -n 's/^obs-gate: \([a-z]*\) <.*/\1/p' | sort -u | tr '\n' ' '
+}
+got=$(verdicts compile.eigs)
+if [ "$got" != "unobserved " ]; then
+    echo "FAIL: compiler_unobserved (the VM's verdict on the compiler's files: '${got:-none}')"
+    exit 1
+fi
+mkdir "$T/aot" && cp -r ../eigs.json ../src "$T/" &&
+    { cat compile.eigs; printf 'define planted(x) as:\n    return eval of x\n'; } > "$T/aot/compile.eigs" || exit 1
+got=$(verdicts "$T/aot/compile.eigs")
+if [ "$got" != "observed " ]; then
+    echo "FAIL: compiler_unobserved (with an \`eval\` planted in the compiler: '${got:-none}')"
+    exit 1
+fi
+echo "PASS: the compiler runs with the observer off"

@@ -1,0 +1,41 @@
+# Two functions reach `shared`: the one defined first is used after `v` has its
+# value, the other one before. The earliest use counts, so `shared` has to check
+# whether `v` is there. Through a chain of calls and a circle as well.
+define used_late(n) as:
+    return shared of n
+
+define used_early(n) as:
+    return shared of n
+
+define shared(n) as:
+    return v + n
+
+define tried(f, n) as:
+    try:
+        return f of n
+    catch e:
+        return [e.kind, e.message, e.line]
+
+print of (tried of [used_early, 1])
+v is 5.5
+print of (tried of [used_early, 1])
+print of (used_late of 2)
+
+define first_step(n) as:
+    return second_step of n
+
+define second_step(n) as:
+    if n == 0:
+        return w * 2
+    return first_step of (n - 1)
+
+define other_way(n) as:
+    return second_step of n
+
+try:
+    print of (other_way of 3)
+catch e:
+    print of [e.kind, e.message, e.line]
+w is 21.25
+print of (first_step of 2)
+print of (other_way of 1)

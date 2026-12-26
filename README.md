@@ -91,6 +91,7 @@ performance arc.
 
     src/frontend.eigs   tokenizer + parser (vendored from lib/eigen.eigs)
     src/codegen.eigs    AST -> bytecode (the self-hosted back-end)
+    src/evaluator.eigs  the interpreter from lib/eigen.eigs; no compiler loads it
     aot/                native AOT compiler (AST -> C); see aot/README.md
     ouroboros.eigs      CLI: compile + run a source file
     test/programs/      sample programs

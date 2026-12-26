@@ -5,6 +5,7 @@
 # the same expression natively; any disagreement THROWS, so the parity tier's
 # reference run dies (both sides print the same lines otherwise).
 load_file of "src/frontend.eigs"
+load_file of "src/evaluator.eigs"
 define meta(src) as:
     try:
         local v is eigen_run of src

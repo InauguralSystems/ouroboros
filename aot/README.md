@@ -14,7 +14,8 @@ machinery *between* the native pieces can be deleted (F-OURO-15/28/29/30).
 - **Front-end reuse** — tokenize/parse come from ouroboros's `src/frontend.eigs`
   (vendored from EigenScript's `lib/eigen.eigs`). AOT adds only a backend.
 - **Emitter** — `compile.eigs` walks the AST emitting C (one case per node kind,
-  mirroring `eigen_eval`'s semantics and ouroboros's `cg_node` structure).
+  mirroring the semantics of `eigen_eval` in `src/evaluator.eigs` and
+  ouroboros's `cg_node` structure).
 - **Support layer** — `aot_rt.h`: a thin wrapper over the runtime with one rule —
   **operands are consumed, result is owned** (mirrors the stack VM's
   pop-operands/push-result), so generated C is leak-clean by linear value flow.

@@ -700,6 +700,48 @@ define mentions_builtin(node, name) as:
             return 1
     return 0
 
+# Many passes look for something that few programs have: a question, an `eval`,
+# an element store. One walk before them notes which kinds of nodes the program
+# has and which names it mentions (see outer_name). A pass that would find
+# nothing then leaves out its own walk. This is about the program's own code,
+# not about a text or a file that the interpreter runs.
+G_CONTENTS_KNOWN is [0]
+G_KINDS_USED is {}
+G_NAMES_USED is {}
+define note_contents(node) as:
+    if (type of node) != "list":
+        return 0
+    if (len of node) == 0:
+        return 0
+    if node[0] == "ident":
+        G_NAMES_USED[outer_name of node[1]] is 1
+        return 0
+    if (type of node[0]) == "str":
+        G_KINDS_USED[node[0]] is 1
+    for part in nst_parts of node:
+        note_contents of part
+    return 0
+# 0 if the program has no such node, or doesn't mention any of these names.
+define has_kind(kind) as:
+    if (G_CONTENTS_KNOWN[0] == 1) and (G_KINDS_USED[kind] != 1):
+        return 0
+    return 1
+define has_name(names) as:
+    if G_CONTENTS_KNOWN[0] == 0:
+        return 1
+    for name in names:
+        if G_NAMES_USED[name] == 1:
+            return 1
+    return 0
+define program_observes(code) as:
+    if ((has_kind of "predicate") == 0) and ((has_name of (["report", "report_value", "trajectory", "observe"])) == 0):
+        return 0
+    return uses_observer of code
+define program_asks(code, out) as:
+    if (has_kind of "interrogate") == 1:
+        collect_interrogated of [code, out]
+    return 0
+
 # Does this AST mention identifier NAME anywhere -- as a callee (`name of x`
 # is ["call", ["ident", name], ...]) or as a bare value reference (`spawn of
 # reader` passes `reader` as ["ident", "reader"])? Round 108's refusals key
@@ -886,7 +928,7 @@ g_func_names is {}
 g_boxed_arg is {}
 # fn name -> {"<param index>": 1} for parameters the body computes with -- i.e.
 # exactly the parameters the numeric pin restores to num. Computed ONCE by
-# widen_ptypes (find_numeric_use_direct is purely syntactic, so it cannot change
+# widen_ptypes (numeric_uses is purely syntactic, so it cannot change
 # across fixpoint rounds) and read by arg_gen_grounded, so the stability test and
 # the pin cannot disagree about what "pinnable" means.
 g_pinned is {}
@@ -1202,20 +1244,27 @@ define names_runner_value(node) as:
 # loaded. Such a call gets a name of its own as soon as its file is parsed. If
 # only the running program can tell what the name is then, the call is marked
 # with the variable that says so, and the result is that variable's number.
-G_DISPATCH_BOUND is [0]      # 1: a file being loaded now can find the name bound
 G_DISPATCH_FILES is [0]      # how many such variables there are
-define note_dispatch(st) as:
-    if G_DISPATCH_BOUND[0] == 1:
-        return 0
-    local names is {}
-    note_code_names of [st, names]
-    local code is interpreted_code of st
-    if (names["dispatch"] == 1) or (code.other == 1) or ((binds_name of [(trees_of of code), "dispatch"]) == 1):
-        G_DISPATCH_BOUND[0] is 1
-define fix_dispatch(ast, bound) as:
+# Can a file that is loaded now find the name bound? The statements before it
+# are looked at when a file wants to know.
+G_DISPATCH_BOUND is [0]
+G_DISPATCH_BEFORE is []
+define dispatch_bound() as:
+    for st in G_DISPATCH_BEFORE:
+        if G_DISPATCH_BOUND[0] == 0:
+            local names is {}
+            note_code_names of [st, names]
+            local code is interpreted_code of st
+            if (names["dispatch"] == 1) or (code.other == 1) or ((binds_name of [(trees_of of code), "dispatch"]) == 1):
+                G_DISPATCH_BOUND[0] is 1
+    list_truncate of [G_DISPATCH_BEFORE, 0]
+    return G_DISPATCH_BOUND[0]
+define fix_dispatch(ast, text, is_loaded) as:
+    if not (contains of [text, "dispatch"]):
+        return null
     if ((mentions_ident of [ast, "eval"]) == 1) or ((binds_name of [ast, "dispatch"]) == 1):
         return null
-    if bound == 0:
+    if (is_loaded == 0) or ((dispatch_bound of []) == 0):
         name_dispatch of [ast, null]
         return null
     local id is G_DISPATCH_FILES[0]
@@ -3159,7 +3208,7 @@ define type_by_kind(funcs) as:
         local own is g_kinds[name]
         if KIND_CTYPE[g_result_kinds[name]] != null:
             info["ret"] is KIND_CTYPE[g_result_kinds[name]]
-        if ((uses_observer of fn[3]) == 1) or (g_last_askers[name] == 1) or ((has_interrogate of fn[3]) == 1):
+        if ((program_observes of fn[3]) == 1) or (g_last_askers[name] == 1) or (((has_kind of "interrogate") == 1) and ((has_interrogate of fn[3]) == 1)):
             continue
         local loops is {}
         collect_for_binders of [fn[3], loops]
@@ -3233,14 +3282,14 @@ define emit_num(node, nm, bt) as:
         # it is NOT in the env, so the boxed fallback below would silently read
         # null (aot_num -> 0.0, a wrong number). Fail loudly instead.
         if (bt[node[1]] == 1) or (g_dict[node[1]] == 1) or (g_tensor[node[1]] == 1):
-            local why is "buf"
+            local kind is "buf"
             if g_dict[node[1]] == 1:
-                why is "dict"
+                kind is "dict"
             if g_tensor[node[1]] == 1:
-                why is "tensor"
+                kind is "tensor"
             # A buffer, dict or tensor is NEVER a number, in any execution, so
             # this is wrong at BUILD time and refusing is right.
-            throw of ("AOT: Value-typed name '" + (shown_name of node[1]) + "' (" + why + ", in " + (G_CUR_FN[0]) + ") read in a numeric context (the VM raises here)")
+            throw of ("AOT: Value-typed name '" + (shown_name of node[1]) + "' (" + kind + ", in " + (G_CUR_FN[0]) + ") read in a numeric context (the VM raises here)")
         if g_func_names[node[1]] == 1:
             # (round 99) a compiled FUNCTION name, same reasoning one class
             # over: never a number in any execution, and it is not in the
@@ -4800,7 +4849,7 @@ define assigned_bound_bit(st, ind) as:
     return ""
 
 define emit_stmts(stmts, ind, nm, bt) as:
-    local out is ""
+    local out is []
     local homes is G_LOOP_HOMES[0]
     for i in range of (len of stmts):
         local _tu is g_stmt_tmp_used
@@ -4822,12 +4871,12 @@ define emit_stmts(stmts, ind, nm, bt) as:
             # under it. Marked per statement so a loop body still releases
             # per iteration.
             one is ind + "int " + g_stmt_tmp_mark + " = aot_tmp_mark();\n" + one + ind + "aot_tmp_drain_to(" + g_stmt_tmp_mark + ");\n"
-        out is out + one
-        out is out + (sh_after_stmt of [stmts[i], ind, nm, bt])
+        append of [out, one]
+        append of [out, sh_after_stmt of [stmts[i], ind, nm, bt]]
         g_stmt_tmp_used is _tu
         g_stmt_tmp_mark is _tm
     G_LOOP_HOMES[0] is homes
-    return out
+    return join of [out, ""]
 
 # (round 139, #172) a C-variable buffer REBIND releases the previous value:
 # `eig_b = <owned expr>;` leaked the whole old buffer on every rebind (200k
@@ -8061,7 +8110,7 @@ STR_ARG_BUILTINS is {"split": 1, "trim": 1, "substr": 1, "str_replace": 1, "cont
 # (see local_gen_map).
 # Is `name` handed to a call as (or inside) an argument? Passing it to a
 # callee whose parameter is numeric is numeric evidence that
-# find_numeric_use_direct deliberately does not count, and the ptypes fixpoint
+# numeric_uses deliberately does not count, and the ptypes fixpoint
 # cannot be consulted from inside func_ptypes without circularity. Used only to
 # hold back the value-reference boxing below (#130) — conservative in the safe
 # direction: a param that is passed onward keeps whatever the body inferred.
@@ -8104,19 +8153,22 @@ define plus_side_numeric(n) as:
         return plus_side_numeric of u[2]
     return 0
 
-define find_numeric_use_direct(node, name) as:
+# The names in `node` that certainly hold a number, or the program raises: the
+# operands of arithmetic and of `<`, `>`, `<=`, `>=`, and indexes. One walk for
+# all names; it only looks at the shape of the code.
+define numeric_uses(node, out) as:
     if (type of node) != "list":
-        return 0
+        return out
     if (len of node) == 0:
-        return 0
-    if node[0] == "binop":
+        return out
+    if (node[0] == "binop") and ((len of node) > 3):
+        local l is unwrap of node[2]
+        local r is unwrap of node[3]
         if (NUMONLY_OPS[node[1]] == 1) or (node[1] == "<") or (node[1] == ">") or (node[1] == "<=") or (node[1] == ">="):
-            local l is unwrap of node[2]
-            local r is unwrap of node[3]
-            if (l[0] == "ident") and (l[1] == name):
-                return 1
-            if (r[0] == "ident") and (r[1] == name):
-                return 1
+            if l[0] == "ident":
+                out[l[1]] is 1
+            if r[0] == "ident":
+                out[r[1]] is 1
         if node[1] == "+":
             # (round 156) `name + <positively numeric>` (or mirrored): the
             # VM raises on num + non-num, so a non-number here dies either
@@ -8124,20 +8176,18 @@ define find_numeric_use_direct(node, name) as:
             # operation. `(bank * 0x4000) + offset` (DMG read_rom_bank) was
             # no evidence at all, and every caller's address parameter
             # widened to boxed through the #86 fixpoint.
-            local pl is unwrap of node[2]
-            local pr is unwrap of node[3]
-            if (pl[0] == "ident") and (pl[1] == name) and ((plus_side_numeric of pr) == 1):
-                return 1
-            if (pr[0] == "ident") and (pr[1] == name) and ((plus_side_numeric of pl) == 1):
-                return 1
-    if node[0] == "index":
+            if (l[0] == "ident") and ((plus_side_numeric of r) == 1):
+                out[l[1]] is 1
+            if (r[0] == "ident") and ((plus_side_numeric of l) == 1):
+                out[r[1]] is 1
+    if (node[0] == "index") and ((len of node) > 2):
         local ix is unwrap of node[2]
-        if (ix[0] == "ident") and (ix[1] == name):
-            return 1
-    for k in range of (len of node):
-        if (find_numeric_use_direct of [node[k], name]) == 1:
-            return 1
-    return 0
+        if ix[0] == "ident":
+            out[ix[1]] is 1
+    for part in node:
+        if (type of part) == "list":
+            numeric_uses of [part, out]
+    return out
 
 define chain_has_str(node) as:
     local n is unwrap of node
@@ -8511,8 +8561,10 @@ define func_ptypes(fn) as:
     # Applied HERE rather than at the single build site because the ptypes
     # fixpoint re-derives them up to four times.
     local fnval is 0
+    local numbers is {}
     if g_fnval_params[fn[1]] == 1:
         fnval is 1
+        numbers is numeric_uses of [body, {}]
     for p in range of (len of params):
         local cls is "num"
         if fnval == 1:
@@ -8527,7 +8579,7 @@ define func_ptypes(fn) as:
             # "non-numeric value in a numeric context at producer parameter
             # 0 (type dict)", rc 1, VM rc 0). Only a compiled callee's
             # numeric position is evidence now.
-            if (find_numeric_use_direct of [body, params[p]]) == 0:
+            if numbers[params[p]] != 1:
                 if (param_in_compiled_num_arg of [body, params[p]]) == 0:
                     cls is "gen"
         if (uses_as_dot of [body, params[p]]) == 1:
@@ -9014,7 +9066,7 @@ define arg_class(node, caller_pt, caller_params, caller_locals) as:
 # `out is []` / `asg is copy_assignment of ...` shapes). Numeric-used
 # names are excluded: a name doing arithmetic is not widened on our say-so.
 # Memoized per FUNCTION NAME (#86). local_gen_map walks the whole body,
-# runs collect_assigns, and does a find_numeric_use_direct per name; the
+# runs collect_assigns and numeric_uses; the
 # param-field propagation calls it once per function per round, which on a
 # 218-function consumer pushed compile time past 10 minutes. Bodies do not
 # change during inference, so one computation per function is sound.
@@ -9055,6 +9107,7 @@ define local_gen_map_seeded(body, seed) as:
         out[sk[si]] is seed[sk[si]]
     local assigns is collect_assigns of [body, {}]
     local names is keys of assigns
+    local numbers is null
     for i in range of (len of names):
         local v is names[i]
         local rhss is assigns[v]
@@ -9095,7 +9148,7 @@ define local_gen_map_seeded(body, seed) as:
                 # load_rom a COMPILED function instead of an interpreted one.
                 #
                 # Safe by the same veto every other signal here relies on:
-                # find_numeric_use_direct below drops any name with direct
+                # numeric_uses below drops any name with direct
                 # arithmetic use, so `x is buf[i]` followed by `x + 1` is not
                 # widened. Over-widening costs a boxed read; UNDER-widening is
                 # a wrong emission, which is the asymmetry this pass exists for.
@@ -9137,7 +9190,9 @@ define local_gen_map_seeded(body, seed) as:
         # DIRECT numeric evidence only (arithmetic / index position) — a
         # "passed to a num param" signal would deadlock: that param's class
         # is exactly what this evidence is meant to decide.
-        if (isgen_lit == 1) or ((isgen == 1) and ((find_numeric_use_direct of [body, v]) == 0)):
+        if (isgen == 1) and (isgen_lit != 1) and (numbers == null):
+            numbers is numeric_uses of [body, {}]
+        if (isgen_lit == 1) or ((isgen == 1) and (numbers[v] != 1)):
             out[v] is "gen"
         # Field types of a name built from a dict LITERAL, stored under a
         # side key so arg_class can resolve `name.field` statically.
@@ -9209,50 +9264,55 @@ define local_gen_map_seeded(body, seed) as:
     # elements (`for line in lines` where lines came from split/read_lines
     # — EigenMiniSat's DIMACS parser). Two rounds settle the common
     # split-then-iterate chain.
-    local fr is 0
-    loop while fr < 2:
-        for_var_gen_scan of [body, out]
-        fr is fr + 1
+    local loops is for_loops of [body, []]
+    for again in range of 2:
+        for loop_node in loops:
+            for_var_gen of [loop_node, out]
     return out
 
-# Mark for-in loop variables whose iterable is a boxed value.
-define for_var_gen_scan(node, out) as:
+# The `for` loops in `node`, in the order of the source.
+define for_loops(node, out) as:
     if (type of node) != "list":
-        return 0
+        return out
     if (len of node) == 0:
-        return 0
+        return out
     if node[0] == "for":
-        local it is unwrap of node[2]
-        local boxed is 0
-        if (it[0] == "ident") and (out[it[1]] == "gen"):
+        append of [out, node]
+    for part in node:
+        if (type of part) == "list":
+            for_loops of [part, out]
+    return out
+
+# Mark the variable of a for-in loop whose iterable is a boxed value.
+define for_var_gen(node, out) as:
+    local it is unwrap of node[2]
+    local boxed is 0
+    if (it[0] == "ident") and (out[it[1]] == "gen"):
+        boxed is 1
+    if it[0] == "call":
+        local ic is unwrap of it[1]
+        if (ic[0] == "ident") and (BOXED_RET_BUILTINS[ic[1]] == 1) and (ic[1] != "range"):
             boxed is 1
-        if it[0] == "call":
-            local ic is unwrap of it[1]
-            if (ic[0] == "ident") and (BOXED_RET_BUILTINS[ic[1]] == 1) and (ic[1] != "range"):
+    if it[0] == "list":
+        # (#377) a LITERAL iterable: the binder takes each element in
+        # turn, so it is boxed unless EVERY element is numeric-or-raise.
+        # This arm was missing, so the binder had no class, and a call
+        # passing it defaulted the callee's parameter to a double:
+        #
+        #   for target in [xs, b]: show of [target, 0]
+        #   VM  1 / 0, rc 0
+        #   AOT "non-numeric value in a numeric context at <module>:
+        #       name target (type list)", rc 1
+        #
+        # An element is not judged by its NAME's class: inside a
+        # function a module list like `xs` is in no local map, and a
+        # buffer global is a Value* the binder holds boxed either way.
+        local lel is it[1]
+        for li in range of (len of lel):
+            if (is_num_expr of [lel[li], {}, {}]) == 0:
                 boxed is 1
-        if it[0] == "list":
-            # (#377) a LITERAL iterable: the binder takes each element in
-            # turn, so it is boxed unless EVERY element is numeric-or-raise.
-            # This arm was missing, so the binder had no class, and a call
-            # passing it defaulted the callee's parameter to a double:
-            #
-            #   for target in [xs, b]: show of [target, 0]
-            #   VM  1 / 0, rc 0
-            #   AOT "non-numeric value in a numeric context at <module>:
-            #       name target (type list)", rc 1
-            #
-            # An element is not judged by its NAME's class: inside a
-            # function a module list like `xs` is in no local map, and a
-            # buffer global is a Value* the binder holds boxed either way.
-            local lel is it[1]
-            for li in range of (len of lel):
-                if (is_num_expr of [lel[li], {}, {}]) == 0:
-                    boxed is 1
-        if (boxed == 1) and ((find_numeric_use_direct of [node[3], node[1]]) == 0):
-            out[node[1]] is "gen"
-    for k in range of (len of node):
-        for_var_gen_scan of [node[k], out]
-    return 0
+    if (boxed == 1) and ((numeric_uses of [node[3], {}])[node[1]] != 1):
+        out[node[1]] is "gen"
 
 # Record every (callee, parameter index) that some call site fills with a call
 # to a function that has NO return statement. Mirrors widen_scan's argument
@@ -9313,7 +9373,7 @@ define arg_gen_grounded(node, caller_pt, caller_params, caller_locals, caller_fn
                     #
                     # `f of (rows[0])` is an index node, which arg_class calls
                     # "unknown", so f#0 never gets a record -- yet x IS stable:
-                    # find_numeric_use_direct(f, x) is 0, so the pin can never
+                    # numeric_uses of [f, {}] lacks x, so the pin can never
                     # touch it. Testing the pin directly is also the only
                     # version that survives `pinned` later being computed
                     # differently; a downstream side-map would silently drift.
@@ -9683,7 +9743,7 @@ define widen_ptypes(funcs, rest) as:
     # were "recomputed EVERY round from the CURRENT classes ... a param passed
     # into a callee's num param counts as a numeric use, so pins must dissolve
     # as that callee widens", crediting t58's `passthru`. That is false, and was
-    # disproved by execution rather than by reading: find_numeric_use_direct is
+    # disproved by execution rather than by reading: numeric_uses is
     # purely SYNTACTIC over the function body -- it reads no ptypes and no
     # g_funcs, and its own contract is that it does not count "passed to a
     # numeric param" -- so g_pinned came out bit-identical on all 40 rounds.
@@ -9704,8 +9764,9 @@ define widen_ptypes(funcs, rest) as:
     for k0 in range of (len of funcs):
         local fn0 is funcs[k0]
         local pins is {}
+        local numbers is numeric_uses of [fn0[3], {}]
         for p0 in range of (len of fn0[2]):
-            if (find_numeric_use_direct of [fn0[3], (fn0[2])[p0]]) == 1:
+            if numbers[(fn0[2])[p0]] == 1:
                 # (#1637, round-2 item 3) ...unless the body rebinds it to a
                 # bool, or its default is a non-number: numeric use on one
                 # path and a bool in the slot on another is the boxed case
@@ -9726,7 +9787,7 @@ define widen_ptypes(funcs, rest) as:
             local fn2 is funcs[k]
             # Seed the caller-locals map with the fn's BOXED-ELEMENT params
             # (gen/dict — classes whose elements are boxed values), so
-            # for_var_gen_scan sees `for clause in clauses` where clauses
+            # for_var_gen sees `for clause in clauses` where clauses
             # is a param, not a local (#86 element-class: the loop var is
             # boxed evidence for the callees it flows into). buf/tensor
             # params are deliberately NOT seeded: their elements are
@@ -10206,37 +10267,37 @@ define sh_binds(node, name) as:
             return 1
     return 0
 
-# Is `name` bound to a genuine BUILTIN in the runtime's global env? Cached
-# type-of-eval probe (same mechanism as codegen.eigs's cg_is_builtin): only a
-# real builtin answers type "builtin" — this compiler's own module functions
-# are "function", and an unbound name throws into the catch.
-AOT_BUILTIN_NAMES is {}
+# The names of the builtins, as the runtime that runs this compiler lists them;
+# those of an extension only if the runtime was built with it. (`eval of name`
+# would tell as well. But if a program mentions `eval`, the VM follows every
+# assignment in it, and compiling takes twice as long.)
+G_BUILTINS is {}
+G_EXTENSIONS is {"gfx": (x) => gfx_open, "http": (x) => http_route, "http_request": (x) => http_respond, "db": (x) => db_connect, "net": (x) => net_listen}
+
+define list_builtins() as:
+    local listed is exec_capture of ([exe_path of null, "--api"])
+    local built_with is {}
+    for extension in keys of G_EXTENSIONS:
+        try:
+            (G_EXTENSIONS[extension]) of null
+            built_with[extension] is 1
+        catch missing:
+            built_with[extension] is 0
+    for entry in split of [listed[1], "\n"]:
+        local words is split of [entry, " "]
+        if words[0] == "builtin":
+            G_BUILTINS[words[1]] is 1
+        elif (words[0] == "extension") and (built_with[words[1]] == 1):
+            G_BUILTINS[words[2]] is 1
+    if G_BUILTINS["print"] != 1:
+        throw of ("AOT: `" + (exe_path of null) + " --api` doesn't list the builtins")
+    # A form of the language that only looks like one (EigenScript#1102).
+    G_BUILTINS["report"] is 0
+
 define aot_is_builtin_name(name) as:
-    if has_key of [AOT_BUILTIN_NAMES, name]:
-        return AOT_BUILTIN_NAMES[name]
-    # `report` / `report_value` are reserved observer FORMS since v0.43.0
-    # (EigenScript#1102), never values: `eval of "report"` cannot answer
-    # "builtin", and on the pin it PRINTS the E005 parse error to stderr
-    # before throwing into the catch below. That line then became the FIRST
-    # stderr line of every transpile of a program that mentions `report`,
-    # which is what aot/tools/envelope_census.sh and the #141 stdlib sweep
-    # read as the refusal reason -- `import observer` / `import eigen` were
-    # both misattributed to it (their real refusals are a generic-parameter
-    # rebind in an observed program and a `lambda`). Answered here instead.
-    if (name == "report") or (name == "report_value"):
-        return 0
-    # Nor can a compiler-made name be a builtin; `eval` would print its
-    # syntax error the same way.
-    if (contains of [name, "@"]) or (contains of [name, "$"]):
-        return 0
-    local r is 0
-    try:
-        if (type of (eval of name)) == "builtin":
-            r is 1
-    catch _aot_ib_err:
-        r is 0
-    AOT_BUILTIN_NAMES[name] is r
-    return r
+    if G_BUILTINS[name] == 1:
+        return 1
+    return 0
 
 # (round 161, #196) DEFINITE ASSIGNMENT for a function local: is every read
 # of `name` preceded, on every path, by an assignment? If not, check
@@ -10480,10 +10541,12 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # the VM's rule keys on interrogates in the SAME function. Rebuilt here
     # from this function's own body; emit_program restores the module set.
     g_interrogated_names is {}
-    collect_interrogated of [body, g_interrogated_names]
-    g_obs_traced is has_obs_interrogate of body
+    program_asks of [body, g_interrogated_names]
+    g_obs_traced is 0
+    if (has_kind of "interrogate") == 1:
+        g_obs_traced is has_obs_interrogate of body
     g_observed is 0
-    if ((uses_observer of body) == 1) or (g_last_askers[name] == 1) or ((own_past_asked of body) == 1):
+    if ((program_observes of body) == 1) or (g_last_askers[name] == 1) or ((own_past_asked of body) == 1):
         g_observed is 1
     if g_obs_traced == 1:
         g_observed is 1
@@ -11999,7 +12062,7 @@ G_ASKED is {}          # what the program asks a history question about, anywher
 define set_functions_aside(stmts) as:
     g_hidden_fns is {}
     G_ASKED is {}
-    collect_interrogated of [["block", stmts], G_ASKED]
+    program_asks of [["block", stmts], G_ASKED]
     local bound is {}
     nst_names_bound of [stmts, bound]
     local tops is []
@@ -12078,6 +12141,7 @@ G_ASKED_AT_START is [null]
 define questions_by_file(stmts) as:
     local files is [{"names": {}, "occurrences": {}, "all": 0, "observer": 0}]
     local main is files[0]
+    local asks is (has_kind of "interrogate") or (has_name of (["state_at"]))
     for s in stmts:
         local st is unwrap of s
         if (st[0] == "_aot_file_begin") or (st[0] == "_module_begin"):
@@ -12085,7 +12149,7 @@ define questions_by_file(stmts) as:
             append of [st, files[-1]]
         elif (st[0] == "_aot_file_end") or (st[0] == "_module_end"):
             files is files[:-1]
-        else:
+        elif asks == 1:
             note_questions of [st, files[-1]]
     return main
 
@@ -14172,7 +14236,8 @@ define parsed_text(text) as:
 # is 1 if there can be more that does.
 define interpreted_code(node) as:
     local code is {"texts": [], "files": {}, "modules": {}, "other": 0, "unknown": 0}
-    add_interpreted_code of [node, G_MAIN_FILE[0], code, "program"]
+    if (has_name of (["eval", "vm_run_bytecode", "load_file"])) == 1:
+        add_interpreted_code of [node, G_MAIN_FILE[0], code, "program"]
     return code
 # `where` is "program" for code that is compiled, "run" for code that the
 # interpreter runs, and "module" for that of a module it imports.
@@ -14359,7 +14424,7 @@ define mark_loop_scopes(node, in_fn, reachable) as:
 # Can this code ask a bare predicate, leaving aside what it calls?
 define asks_last(node) as:
     local code is interpreted_code of node
-    if (code.unknown == 1) or ((names_last of node) == 1):
+    if (code.unknown == 1) or (((has_kind of "predicate") == 1) and ((names_last of node) == 1)):
         return 1
     return names_last of [trees_of of code, modules_of of code]
 define names_last(node) as:
@@ -14399,6 +14464,9 @@ g_last_asked is 0
 g_last_askers is {}
 define find_last_askers(funcs, rest) as:
     g_last_askers is {}
+    g_last_asked is 0
+    if ((has_kind of "predicate") == 0) and ((has_name of (["eval", "vm_run_bytecode", "load_file"])) == 0):
+        return null
     g_last_asked is asks_last of rest
     local values is {}
     local callers is {}
@@ -14685,16 +14753,6 @@ define sh_after_stmt(st, ind, nm, bt) as:
 # speedup is recoverable; a stale index reads the WRONG FIELD and returns a
 # plausible number, which is the outcome this repo ranks below a crash.
 g_uses_dict_remove is 0
-define scan_dict_remove(node) as:
-    if (type of node) != "list":
-        return null
-    if (len of node) > 1:
-        if (node[0] == "ident") and ((outer_name of node[1]) == "dict_remove"):
-            g_uses_dict_remove is 1
-            return null
-    for sdi in range of (len of node):
-        scan_dict_remove of (node[sdi])
-    return null
 
 g_cur_fmap is {}
 g_ret_fmap is {}
@@ -15178,13 +15236,7 @@ define field_write_census(funcs, rest) as:
     # unnameable dynamic-key write below, except the key and value are both
     # absent.  Static load_file targets have already been spliced into `rest`
     # by the driver; computed load_file is refused before emit_program.
-    local opaque is (mentions_builtin of [rest, "eval"]) or (mentions_builtin of [rest, "sandbox_run"])
-    for oi in range of (len of funcs):
-        if (mentions_builtin of [(funcs[oi])[3], "eval"]) == 1:
-            opaque is 1
-        if (mentions_builtin of [(funcs[oi])[3], "sandbox_run"]) == 1:
-            opaque is 1
-    if (opaque == 1) and (G_FIELD_ANY[0] == 0):
+    if ((has_name of (["eval", "sandbox_run"])) == 1) and (G_FIELD_ANY[0] == 0):
         G_FIELD_ANY[0] is 1
         total is total + 1
     local more is 1
@@ -15265,6 +15317,9 @@ g_em_nm is {}
 g_em_bt is {}
 define elem_maps_census(funcs, rest) as:
     local acc is {}
+    if (has_kind of "index_assign") == 0:
+        g_elem_maps is acc
+        return 0
     g_em_bt is infer_buffers of rest
     g_em_nm is infer_numeric of [rest, g_em_bt]
     local mod_fmap is local_gen_map_for of ["<module>", rest]
@@ -15297,6 +15352,8 @@ define elem_maps_census(funcs, rest) as:
 # that has element maps: parameter 0's map = {"#elems": <the list's maps>}
 define seed_handler_elems(funcs, rest) as:
     local sites is {}
+    if (has_name of (["dispatch", "@dispatch"])) == 0:
+        return 0
     sh_dispatch_sites of [rest, sites]
     for k in range of (len of funcs):
         sh_dispatch_sites of [(funcs[k])[3], sites]
@@ -15445,6 +15502,35 @@ define loaded_names(node, base, out, seen) as:
         loaded_names of [part, base, out, seen]
     return 0
 
+# A function can run from the first statement on that uses it (g_first_use) or
+# uses a function that reaches it: that mentions it, or mentions a function that
+# does. `mentions[k]` has the names in functions[k]. From the earliest use on,
+# each function hands its number to whatever it reaches and has none yet.
+define spread_first_use(functions, mentions) as:
+    local reaches is {}
+    for fn in functions:
+        reaches[fn[1]] is []
+    for k in range of (len of functions):
+        local from is reaches[(functions[k])[1]]
+        for name in keys of mentions[k]:
+            if reaches[name] != null:
+                append of [from, name]
+    local used is []
+    for name in keys of reaches:
+        if g_first_use[name] != null:
+            append of [used, name]
+    local reached is {}
+    for start in sort_by of [used, (name) => g_first_use[name]]:
+        local waiting is [start]
+        loop while (len of waiting) > 0:
+            local name is waiting[(len of waiting) - 1]
+            list_truncate of [waiting, (len of waiting) - 1]
+            if reached[name] != 1:
+                reached[name] is 1
+                g_first_use[name] is g_first_use[start]
+                for further in reaches[name]:
+                    append of [waiting, further]
+
 define emit_program(ast) as:
     g_native_int is {}
     module_namespace_aliases of ast[1]
@@ -15462,9 +15548,11 @@ define emit_program(ast) as:
     g_history_all is code.unknown * 2
     if (mentions_builtin of [texts, "state_at"]) == 1:
         g_history_all is 2
-    if (mentions_builtin of [ast, "state_at"]) == 1:
+    if (has_name of (["state_at"])) == 1:
         g_history_all is 1
-    g_prog_traced is has_interrogate of [ast, texts]
+    g_prog_traced is has_kind of "interrogate"
+    if g_prog_traced == 0:
+        g_prog_traced is has_interrogate of texts
     if g_history_all != 0:
         g_prog_traced is 1
     g_traced is g_prog_traced
@@ -15475,15 +15563,15 @@ define emit_program(ast) as:
     for name in keys of g_history_read:
         g_history_read[name] is 2
     g_history_count is {}               # the text asks the environment
-    for s in stmts:
-        collect_history_reads of s
+    if (has_kind of "interrogate") == 1:
+        for s in stmts:
+            collect_history_reads of s
     G_ASKED_AT_START[0] is questions_by_file of stmts
-    local loads_files is mentions_builtin of [ast, "load_file"]     # those that are left run later
-    g_evals is 0
-    for runner in _code_runners:
-        if (mentions_builtin of [ast, runner]) == 1:
-            g_evals is 1
-    g_runner_values is names_runner_value of ast
+    local loads_files is has_name of (["load_file"])     # those that are left run later
+    g_evals is has_name of _code_runners
+    g_runner_values is 0
+    if g_evals == 1:
+        g_runner_values is names_runner_value of ast
     g_text_rebinds is g_evals
     if loads_files == 1:
         local loaded is {}
@@ -15493,7 +15581,7 @@ define emit_program(ast) as:
                 if (mentions_builtin of [loaded_tree of file, runner]) == 1:
                     g_text_rebinds is 1
     g_threads is g_evals
-    if (loads_files == 1) or ((mentions_builtin of [ast, "spawn"]) == 1):
+    if (loads_files == 1) or ((has_name of (["spawn"])) == 1):
         g_threads is 1
     # (round 134, #192) the underflow flag gate: the VM sets
     # EIGS_MATH_UNDERFLOW on every zero product/quotient of nonzero
@@ -15501,9 +15589,7 @@ define emit_program(ast) as:
     # silent at rc 0). Mirrored only when the program READS math_flags --
     # the same mention gate as the observer's -- so no hot multiply pays
     # for a flag nothing reads.
-    g_uf_gate is 0
-    if (mentions_builtin of [ast, "math_flags"]) == 1:
-        g_uf_gate is 1
+    g_uf_gate is has_name of (["math_flags"])
     PK_ALLOWED[1] is 1
     if ((len of texts) > 0) or (code.unknown == 1):
         PK_ALLOWED[1] is 0
@@ -15511,12 +15597,14 @@ define emit_program(ast) as:
     if (code.unknown == 1) or ((mentions_builtin of [texts, "math_flags"]) == 1):
         PK_ALLOWED[0] is 0
     # (round 134, #190) the loop-exit bookkeeping gate, same shape
-    g_counts_quiet is counts_quiet of [ast]
+    g_counts_quiet is 0
+    if (has_kind of "predicate") == 1:
+        g_counts_quiet is counts_quiet of [ast]
     g_loopexit_gate is 0
-    if (names_loops of ast) == 1:
-        g_loopexit_gate is 1
+    if (has_name of (["__loop_exit__", "__loop_iterations__", "eval"])) == 1:
+        g_loopexit_gate is names_loops of ast
     g_interrogated_names is {}
-    collect_interrogated of [ast, g_interrogated_names]
+    program_asks of [ast, g_interrogated_names]
     # (this whole-AST set only decides g_prog_traced-adjacent behavior during
     # module emission; each function rebuilds its own PER-SCOPE set, and main's
     # body is re-scanned below after the function partition)
@@ -15585,35 +15673,37 @@ define emit_program(ast) as:
         # above the data globals its handlers write; VM prints 11, AOT
         # refused) while the alias-call-before-bind shape stays refused.
         local tl_call is []
-        local tl_loaded is []     # what the files that statement i loads name
-        local tl_code is []       # the statements that aren't definitions
+        local tl_first is {}      # name -> the first statement, definitions aside,
+                                  # that names it or loads a file that does
         for hci in range of (len of stmts):
             local hcn is unwrap of stmts[hci]
             local hcv is 0
-            append of [tl_loaded, {}]
-            if (loads_files == 1) and (hcn[0] != "func"):
-                loaded_names of [stmts[hci], argv[0], tl_loaded[hci], {}]
-            if ((type of hcn) == "list") and ((len of hcn) > 0):
-                if hcn[0] != "func":
-                    append of [tl_code, hci]
-                    hcv is has_call_node of [hcn]
+            if hcn[0] != "func":
+                local mentioned is {}
+                collect_idents_all of [hcn, mentioned]
+                if loads_files == 1:
+                    loaded_names of [hcn, argv[0], mentioned, {}]
+                for name in keys of mentioned:
+                    if tl_first[name] == null:
+                        tl_first[name] is hci
+                hcv is has_call_node of [hcn]
             tl_call is (append of [tl_call, hcv])
+        # From here on: the first such statement from i on, or null.
+        local calling is null
+        for passed in range of (len of stmts):
+            local place is (len of stmts) - 1 - passed
+            if tl_call[place] == 1:
+                calling is place
+            tl_call[place] is calling
         for mi2 in range of (len of stmts):
             local mnu is unwrap of stmts[mi2]
             if ((type of mnu) == "list") and ((len of mnu) > 0):
                 if mnu[0] == "func":
                     g_module_names[(mnu[1])] is 1
-                    local fnm2 is mnu[1]
-                    for fui in tl_code:
-                        if g_first_use[fnm2] == null:
-                            if ((uses_ident of [stmts[fui], fnm2]) == 1) or ((tl_loaded[fui])[fnm2] == 1):
-                                local sld is fui
-                                loop while (sld < (len of stmts)) and (tl_call[sld] != 1):
-                                    sld is sld + 1
-                                if sld < (len of stmts):
-                                    g_first_use[fnm2] is sld
-        # Transitive closure: min-propagate first-use through function-body
-        # mentions until fixpoint. A function whose closed first-use is still
+                    if tl_first[mnu[1]] != null:
+                        g_first_use[mnu[1]] is tl_call[tl_first[mnu[1]]]
+        # Transitive closure: a function's first use is also the first use of
+        # what its body mentions. A function whose closed first-use is still
         # null is unreachable from the top level -- its writes never execute,
         # so the arm guard treats null-use as safe (dead code), NOT refusable.
         local fdefs is []
@@ -15629,19 +15719,7 @@ define emit_program(ast) as:
             if loads_files == 1:
                 loaded_names of [fdefs[ci2], argv[0], mset, {}]
             fmention is (append of [fmention, mset])
-        local fchanged is 1
-        loop while fchanged == 1:
-            fchanged is 0
-            for ca in range of (len of fdefs):
-                local aname is (fdefs[ca])[1]
-                for cb in range of (len of fdefs):
-                    if ca != cb:
-                        local bname is (fdefs[cb])[1]
-                        if ((fmention[cb])[aname] == 1) and (g_first_use[bname] != null):
-                            local bidx is g_first_use[bname]
-                            if (g_first_use[aname] == null) or (g_first_use[aname] > bidx):
-                                g_first_use[aname] is bidx
-                                fchanged is 1
+        spread_first_use of [fdefs, fmention]
     G_LATE_DEFS is {}
     local defined_at is {}
     for ci in range of (len of stmts):
@@ -15701,10 +15779,12 @@ define emit_program(ast) as:
         if (aot_is_builtin_name of name) == 1:
             append of [stmts, any_type of [name, stmts[(len of stmts) - 1]]]
     # where/why/how need the observer snapshot -> force observed (boxed) + obs-trace.
-    g_obs_traced is has_obs_interrogate of ast
+    g_obs_traced is 0
+    if (has_kind of "interrogate") == 1:
+        g_obs_traced is has_obs_interrogate of ast
     # Observer programs: numeric vars are env-boxed + observed (no unboxing).
     g_observed is 0
-    if ((uses_observer of ast) == 1) or ((interpreted_asks of ast) == 1):
+    if ((program_observes of ast) == 1) or ((interpreted_asks of ast) == 1):
         g_observed is 1
     if g_obs_traced == 1:
         g_observed is 1
@@ -15762,7 +15842,7 @@ define emit_program(ast) as:
                 append of [rest, concat of [[st[0], st[1], ["_record_def", ["ident", u[1]]]], st[3:]]]
         else:
             rest is (append of [rest, stmts[k]])
-    if (mentions_builtin of [stmts, "eval"]) == 1:
+    if (has_name of (["eval"])) == 1:
         eval_compiled_refusal_scan of [stmts, funcs, {"names": {}, "fn": "<module>", "top": null, "facts": null, "binders": {}, "caught": {}, "hidden": {}}]
     # #278: anonymous functions are values. Lift them before names and
     # parameter classes are seeded so every later pass sees an ordinary
@@ -15831,11 +15911,7 @@ define emit_program(ast) as:
         g_func_names[(funcs[k])[1]] is 1
     # (#233 tier 1a) One whole-program scan, over EVERY function body and
     # every top-level statement, before any emission decides anything.
-    g_uses_dict_remove is 0
-    for k in range of (len of funcs):
-        scan_dict_remove of (funcs[k])
-    for k in range of (len of rest):
-        scan_dict_remove of (rest[k])
+    g_uses_dict_remove is has_name of (["dict_remove"])
     # (#86) lift nested defines into ordinary top-level fns BEFORE the
     # ptypes build (the loop below re-reads len(funcs) after appends).
     for k in range of (len of funcs):
@@ -15859,19 +15935,7 @@ define emit_program(ast) as:
         if loads_files == 1:
             loaded_names of [funcs[ck2], argv[0], mset2, {}]
         cl2_mention is (append of [cl2_mention, mset2])
-    local cl2_changed is 1
-    loop while cl2_changed == 1:
-        cl2_changed is 0
-        for ca2 in range of (len of funcs):
-            local an2 is (funcs[ca2])[1]
-            for cb2 in range of (len of funcs):
-                if ca2 != cb2:
-                    local bn2 is (funcs[cb2])[1]
-                    if ((cl2_mention[cb2])[an2] == 1) and (g_first_use[bn2] != null):
-                        local bx2 is g_first_use[bn2]
-                        if (g_first_use[an2] == null) or (g_first_use[an2] > bx2):
-                            g_first_use[an2] is bx2
-                            cl2_changed is 1
+    spread_first_use of [funcs, cl2_mention]
     # (round 60) Redefinitions and define/assign kind-flips previously died
     # as raw gcc errors (redefinition of 'eig_f'; 'eig_v' redeclared as a
     # different kind of symbol) -- loud but UNNAMED, failing the
@@ -16048,7 +16112,7 @@ define emit_program(ast) as:
     # null, rc 0 both. task_spawn is the only scheduler entry point; without
     # it the other task_* builtins already match the VM's no-scheduler
     # behaviour, so the predicate need not be wider.
-    if (mentions_builtin of [ast, "task_spawn"]) == 1:
+    if (has_name of (["task_spawn"])) == 1:
         throw of ("AOT: task_spawn -- cooperative tasks are pumped by the VM run loop (vm.c CASE(CALL) at base_frame 0 -> vm_suspend_halt); native main() has no run loop, so a spawned task never runs and task_join/task_recv return their placeholder null (VM 42 / AOT null, rc 0 both). Refused by name; a native scheduler needs a coroutine substrate the AOT does not have (ouroboros#188).")
     # (#86) call-site widening: add the evidence body-only inference cannot
     # see, monotonically (num -> gen), to a fixpoint. No-op on programs that
@@ -16489,7 +16553,7 @@ define emit_program(ast) as:
     # restore the MODULE body's own interrogated set (each emit_function call
     # above replaced it with that function's per-scope set)
     g_interrogated_names is {}
-    collect_interrogated of [["block", rest], g_interrogated_names]
+    program_asks of [["block", rest], g_interrogated_names]
     # module scope has no shadows (a module-level `local` IS the module
     # binding) — clear the last function's maps before emitting main.
     g_boxshadow is {}
@@ -16927,6 +16991,8 @@ define used_after_load(r, funcs, stmts) as:
     return 0
 
 define nested_load_binds(funcs, stmts, base) as:
+    if (has_name of (["load_file"])) == 0:
+        return 0
     for k in range of (len of funcs):
         local fn is funcs[k]
         nlb_scan of [[fn[3], fn_defaults of fn], base, g_first_use[(fn[1])], "function '" + (module_fn_name of fn[1]) + "'", G_MODULE_OWNERS[fn[1]], fn[1]]
@@ -17612,6 +17678,7 @@ define module_free_name(name, owner) as:
     local key is module_name of [owner + "__@free@", name]
     g_module_live[key] is [owner, name]
     G_FREE_NAMES[key] is name
+    G_NAMES_USED[name] is 1
     return key
 
 # `ren`: the new names of everything that code of the module assigns. The set
@@ -17886,7 +17953,7 @@ define splice_module(mname, line, base, depth, out) as:
             if (msrc == null) or ((len of msrc) == 0):
                 throw of ("AOT: import '" + mname + "' not found (the VM's chain from '" + base + "': containing directory, eigs_modules walk, eigs.json project root, stdlib roots -- for <name>.eigs then lib/<name>.eigs)")
             local mast is eigen_parse of (eigen_tokenize of msrc)
-            fix_dispatch of [mast, 0]
+            fix_dispatch of [mast, msrc, 0]
             stamp_source_file of [mast, mpath]
             local bound_here is {}
             for st in mast[1]:
@@ -18110,14 +18177,14 @@ define splice_static_loads(blk, base, depth) as:
         if mname != null:
             splice_module of [mname, statement_line of st, base, depth, out]
             append of [out, (like_line of [st, ["assign", mname, ["ident", "__moddict_" + mname]]])]
-            note_dispatch of out[-1]
+            append of [G_DISPATCH_BEFORE, out[-1]]
         else:
             local path is _lf_target of st
             if path == null:
                 if depth > 0:
                     _lf_rewrite_nested of [st, base]
                 append of [out, st]
-                note_dispatch of st
+                append of [G_DISPATCH_BEFORE, st]
             else:
                 # The VM's chain, mirrored statically (_lf_resolve, #147 /
                 # EigenScript#1056): containing directory, eigs_modules walk,
@@ -18149,7 +18216,7 @@ define splice_static_loads(blk, base, depth) as:
                     append of [out, st]
                 else:
                     local cast is eigen_parse of (eigen_tokenize of csrc)
-                    local as_loaded is fix_dispatch of [cast, G_DISPATCH_BOUND[0]]
+                    local as_loaded is fix_dispatch of [cast, csrc, 1]
                     # A THIRD `return` semantics, and the one that was left
                     # unguarded. `return` at the top level of a load_file'd
                     # target ends THAT FILE only and yields its value to the
@@ -18213,13 +18280,17 @@ loop while ai < (len of argv):
         # loudly rather than resolving to the wrong thing.
         G_STDLIB[0] is argv[ai]
     ai is ai + 1
+list_builtins of null
 toks is eigen_tokenize of src
 ast is eigen_parse of toks
-fix_dispatch of [ast, 0]
-hide_quiet_variables of ast[1]
+fix_dispatch of [ast, src, 0]
+if contains of [src, "unobserved"]:
+    hide_quiet_variables of ast[1]
 ast is splice_static_loads of [ast, argv[0], 0]
+note_contents of ast
+G_CONTENTS_KNOWN[0] is 1
 specialize_module_builtin_calls of ast
-if (has_computed_load_file of ast) == 1:
+if ((has_name of (["load_file"])) == 1) and ((has_computed_load_file of ast) == 1):
     throw of "AOT: load_file with a computed path cannot be spliced at build time and would run INTERPRETED inside the native program, where the program's compiled functions are not visible by name -- the loaded file transpiles, links, and dies 'undefined variable' at run time (ouroboros#127). Use a literal path (spliced at build time; #147 for the resolution rules) or keep the program on the VM."
 gen_c is emit_program of ast
 if g_dump == 1:

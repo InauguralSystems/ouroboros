@@ -1,7 +1,8 @@
 # Bootstrap fixed-point test — the FULL self-host (front-end + codegen).
 #
 # ouroboros compiles its own front-end and codegen. The compiler that this
-# makes then compiles the same two files and a test program, and has to produce
+# makes then compiles the same two files, a test program and the interpreter in
+# src/evaluator.eigs (as one more large program), and has to produce
 # what the C-hosted original produces, byte for byte — the serpent eats its tail
 # and the bytes don't move.
 #
@@ -23,11 +24,12 @@ load_file of "src/codegen.eigs"
 
 FE is read_text of "src/frontend.eigs"
 CG is read_text of "src/codegen.eigs"
+EV is read_text of "src/evaluator.eigs"
 P is read_text of "test/bootstrap_prog.eigs"
-by_c is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P]
+by_c is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P, ouro_compile of EV]
 
 signed is str_replace of [CG, "\"<module>\"", "\"<self>\""]
-work is "by_self is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P]\n"
+work is "by_self is [ouro_compile of FE, ouro_compile of CG, ouro_compile of P, ouro_compile of EV]\n"
 by_self is null
 vm_run_bytecode of (ouro_compile of (FE + "\n" + signed + "\n" + work))
 
@@ -57,8 +59,8 @@ define same(a, b) as:
             return false
     return a == b
 
-names is ["front-end", "codegen", "test program"]
-for i in range of 3:
+names is ["front-end", "codegen", "test program", "evaluator"]
+for i in range of (len of names):
     if not (same of [by_c[i], by_self[i]]):
         print of ("bootstrap: FAIL — the two compilers disagree about the " + names[i])
         exit of 1

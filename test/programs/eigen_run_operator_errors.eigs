@@ -1,6 +1,7 @@
 # ouroboros#273: eigen_run must raise exactly where the VM raises rather than
 # inventing zero or coercing mixed string operands.
 load_file of "src/frontend.eigs"
+load_file of "src/evaluator.eigs"
 define raises(src, kind) as:
     try:
         eigen_run of src

@@ -1,0 +1,717 @@
+# ============================================================
+# EigenScript's interpreter in EigenScript
+# ============================================================
+#
+#   load_file of "src/frontend.eigs"
+#   load_file of "src/evaluator.eigs"
+#   result is eigen_run of "x is 42\nprint of x"
+#
+#   eigen_eval of [ast, env]    -> value
+#   eigen_run of source         -> evaluate source string
+#
+# No compiler loads this file. It asks the observer questions and mentions
+# `load_file` as a value, and a program that does either makes the VM follow
+# every assignment: compiling would take twice as long.
+
+define _env_new(parent) as:
+    return [[], parent]
+
+define _env_get(env, name) as:
+    bindings is env[0]
+    for i in range of (len of bindings):
+        if bindings[i][0] == name:
+            return bindings[i][1]
+    if env[1] != null:
+        return _env_get of [env[1], name]
+    return null
+
+define _env_set(env, name, val) as:
+    bindings is env[0]
+    for i in range of (len of bindings):
+        if bindings[i][0] == name:
+            set_at of [bindings, i, [name, val]]
+            return null
+    if env[1] != null:
+        parent_val is _env_get of [env[1], name]
+        if parent_val != null:
+            _env_set of [env[1], name, val]
+            return null
+    # New binding in current scope
+    append of [bindings, [name, val]]
+    return null
+
+define _env_set_local(env, name, val) as:
+    bindings is env[0]
+    for i in range of (len of bindings):
+        if bindings[i][0] == name:
+            set_at of [bindings, i, [name, val]]
+            return null
+    append of [bindings, [name, val]]
+    return null
+
+# Return / break / continue mechanism — global flags
+_eigen_returning is 0
+_eigen_return_val is null
+_eigen_breaking is 0
+_eigen_continuing is 0
+
+# Debug hook support — set via eigen_set_hook to intercept each statement
+_eigen_debug_hook is null
+_eigen_current_line is 0
+
+define eigen_set_hook(hook) as:
+    _eigen_debug_hook is hook
+
+# Observer state per binding: [name, value, obs_count, entropy, prev_entropy, dH]
+# For simplicity, we store observer metadata in a separate dict keyed by name.
+_eigen_obs is {}
+
+define _compute_entropy(val) as:
+    t is type of val
+    if t == "num":
+        x is abs of val
+        if (x == 0) or (x == 1):
+            return 0
+        p is 1.0 / (1.0 + x)
+        if (p <= 0) or (p >= 1):
+            return 0
+        return 0 - (p * ((log of p) / (log of 2)) + (1 - p) * ((log of (1 - p)) / (log of 2)))
+    if t == "str":
+        slen is len of val
+        if slen == 0:
+            return 0
+        return (log of (slen + 1)) / (log of 2)
+    if t == "list":
+        llen is len of val
+        if llen == 0:
+            return 0
+        return (log of (llen + 1)) / (log of 2)
+    if t == "dict":
+        dk is keys of val
+        dlen is len of dk
+        if dlen == 0:
+            return 0
+        return (log of (dlen + 1)) / (log of 2)
+    return 0
+
+define _update_observer(name, val) as:
+    new_entropy is _compute_entropy of val
+    if (has_key of [_eigen_obs, name]):
+        old is _eigen_obs[name]
+        obs_count is old[0] + 1
+        prev_ent is old[1]
+        dH is new_entropy - prev_ent
+        dict_set of [_eigen_obs, name, [obs_count, new_entropy, dH, old[3]]]
+    else:
+        dict_set of [_eigen_obs, name, [1, new_entropy, 0, 0]]
+    return null
+
+define _get_observer(name) as:
+    if (has_key of [_eigen_obs, name]):
+        return _eigen_obs[name]
+    return [0, 0, 0, 0]
+
+# Apply a base binary operator to two already-evaluated values (used by the
+# compound index-assignment desugar; mirrors the binop evaluation below).
+define _apply_binop(op, left, right) as:
+    if op == "+":
+        # Delegate type checking to the byte-exact oracle.  In particular,
+        # mixed string addition raises instead of implicitly stringifying.
+        return left + right
+    if op == "-":
+        return left - right
+    if op == "*":
+        return left * right
+    if op == "/":
+        return left / right
+    if op == "//":
+        return left // right
+    if op == "%":
+        return left % right
+    if op == "&":
+        return left & right
+    if op == "|":
+        return left | right
+    if op == "^":
+        return left ^ right
+    if op == "<<":
+        return left << right
+    if op == ">>":
+        return left >> right
+    throw of f"unsupported compound operator {op}"
+
+define eigen_eval(node, env) as:
+    if node == null:
+        return null
+    ntype is node[0]
+
+    # Unwrap _line wrapper (line-number annotation from parser)
+    if ntype == "_line":
+        _eigen_current_line is node[1]
+        return eigen_eval of [node[2], env]
+
+    if ntype == "num":
+        return node[1]
+    if ntype == "str":
+        return node[1]
+    if ntype == "null":
+        return null
+    if ntype == "bool":
+        return node[1] == 1
+
+    if ntype == "ident":
+        val is _env_get of [env, node[1]]
+        if val == null:
+            # Lookup represents both an absent binding and a bound null as null.
+            return null
+        return val
+
+    if ntype == "assign":
+        val is eigen_eval of [node[2], env]
+        # 4th element = local_only marker (`local NAME is e`): bind in the
+        # CURRENT scope only, never walk to an outer binding.
+        if (len of node) >= 4:
+            _env_set_local of [env, node[1], val]
+        else:
+            _env_set of [env, node[1], val]
+        _update_observer of [node[1], val]
+        return val
+
+    if ntype == "binop":
+        op is node[1]
+        # #1637 (EigenScript#1647): value-returning short-circuit, as the C
+        # VM does (and lib/eigen.eigs): `a and b` is a when a is falsy, else
+        # b; `a or b` is a when a is truthy, else b. `if X:` is the host VM's
+        # own truthiness, so the falsy set matches exactly. The old arms
+        # collapsed the result to 1/0 and tested `left == 0`, which now
+        # raises on a bool left operand.
+        if op == "and":
+            left is eigen_eval of [node[2], env]
+            if left:
+                return eigen_eval of [node[3], env]
+            return left
+        if op == "or":
+            left is eigen_eval of [node[2], env]
+            if left:
+                return left
+            return eigen_eval of [node[3], env]
+        left is eigen_eval of [node[2], env]
+        right is eigen_eval of [node[3], env]
+        if op == "+":
+            return left + right
+        if op == "-":
+            return left - right
+        if op == "*":
+            return left * right
+        if op == "/":
+            return left / right
+        if op == "//":
+            return left // right
+        if op == "%":
+            return left % right
+        # #1637: the host's own comparison -- a bool, with the C VM's raise on
+        # bool-vs-number equality and on ordering bools.
+        if op == "==":
+            return left == right
+        if op == "!=":
+            return left != right
+        if op == "<":
+            return left < right
+        if op == ">":
+            return left > right
+        if op == "<=":
+            return left <= right
+        if op == ">=":
+            return left >= right
+
+    if ntype == "unary":
+        operand is eigen_eval of [node[2], env]
+        if node[1] == "-":
+            return 0 - operand
+        if node[1] == "not":
+            return not operand
+
+    if ntype == "call":
+        # The parser deliberately represents the named predicate form as a
+        # call so codegen can select PREDICATE_NAME/SLOT.  Intercept it before
+        # evaluating the callee: a predicate node evaluates to a bool, which
+        # is not callable.
+        local _pcal is node[1]
+        if ((_pcal[0] == "predicate") and (node[2][0] == "ident")):
+            return (_pred_bridges[_pcal[1]]) of (eigen_eval of [node[2], env])
+        # Reserved observer forms (E005, #1102): the parser only lets
+        # `report`/`report_value` through as the callee of `of <ident>`, and
+        # the C builtin can no longer be named as a value to bridge into
+        # this env. The meta-evaluator keeps no assignment history, so it
+        # refuses loudly instead of answering a made-up band.
+        local _rcal is node[1]
+        if ((type of _rcal) == "list") and ((len of _rcal) > 1):
+            if (_rcal[0] == "ident") and ((_rcal[1] == "report") or (_rcal[1] == "report_value")):
+                throw of ("ouroboros meta-evaluator: '" + (_rcal[1]) + " of' is a reserved observer form with no observer history here (EigenScript#1102)")
+        fn is eigen_eval of [node[1], env]
+        arg is eigen_eval of [node[2], env]
+        # Check for eigen function (meta-interpreter defined)
+        if (type of fn) == "list":
+            if (len of fn) >= 4:
+                if fn[0] == "__eigen_fn__":
+                    # fn is [__eigen_fn__, name, params, body, defaults?]
+                    params is fn[2]
+                    body is fn[3]
+                    call_env is _env_new of env
+                    bound_n is 0
+                    if (len of params) > 1:
+                        if (type of arg) == "list":
+                            for pi in range of (len of params):
+                                if pi < (len of arg):
+                                    _env_set_local of [call_env, params[pi], arg[pi]]
+                                    bound_n is bound_n + 1
+                    else:
+                        _env_set_local of [call_env, params[0], arg]
+                        bound_n is 1
+                    # Trailing parameter defaults: fill slots the caller did
+                    # not supply (missing args only — an explicit null stays
+                    # null), evaluated at call time in the callee env.
+                    if (len of fn) >= 5:
+                        fdefs is fn[4]
+                        for pi in range of (len of params):
+                            if (pi >= bound_n) and (pi < (len of fdefs)):
+                                if fdefs[pi] != null:
+                                    _env_set_local of [call_env, params[pi], eigen_eval of [fdefs[pi], call_env]]
+                    _eigen_returning is 0
+                    result is _eval_block of [body, call_env]
+                    if _eigen_returning == 1:
+                        _eigen_returning is 0
+                        return _eigen_return_val
+                    return result
+        # C builtin — call it directly through the host runtime
+        return fn of arg
+
+    if ntype == "list":
+        elems is node[1]
+        result is []
+        for i in range of (len of elems):
+            append of [result, eigen_eval of [elems[i], env]]
+        return result
+
+    if ntype == "dict":
+        pairs is node[1]
+        result is {}
+        for i in range of (len of pairs):
+            pair is pairs[i]
+            k is eigen_eval of [pair[0], env]
+            v is eigen_eval of [pair[1], env]
+            dict_set of [result, str of k, v]
+        return result
+
+    if ntype == "index":
+        target is eigen_eval of [node[1], env]
+        idx is eigen_eval of [node[2], env]
+        return target[idx]
+
+    if ntype == "dot":
+        target is eigen_eval of [node[1], env]
+        key is node[2]
+        if (type of target) == "dict":
+            if (has_key of [target, key]):
+                return target[key]
+            return null
+        throw of f"cannot access .{key} on {type of target}"
+
+    if ntype == "dot_assign":
+        target is eigen_eval of [node[1], env]
+        key is node[2]
+        if (len of node) >= 5:
+            val is _apply_binop of [node[4], target[key], eigen_eval of [node[3], env]]
+        else:
+            val is eigen_eval of [node[3], env]
+        if (type of target) == "dict":
+            dict_set of [target, key, val]
+            return val
+        throw of f"cannot assign .{key} on {type of target}"
+
+    if ntype == "index_assign":
+        target is eigen_eval of [node[1], env]
+        idx is eigen_eval of [node[2], env]
+        val is eigen_eval of [node[3], env]
+        # Compound form (5th element = base op): target/index evaluated once,
+        # read-modify-write, mirroring C's OP_DUP2 lowering.
+        if (len of node) >= 5:
+            val is _apply_binop of [node[4], target[idx], val]
+        if (type of target) == "list":
+            set_at of [target, idx, val]
+            return val
+        if (type of target) == "dict":
+            dict_set of [target, str of idx, val]
+            return val
+        throw of f"cannot index-assign on {type of target}"
+
+    if ntype == "destructure":
+        d_val is eigen_eval of [node[2], env]
+        d_names is node[1]
+        if (type of d_val) != "list":
+            throw of f"destructuring requires a list, got {type of d_val}"
+        if (len of d_val) != (len of d_names):
+            throw of f"destructuring expected list of length {len of d_names}, got {len of d_val}"
+        for di in range of (len of d_names):
+            _env_set of [env, d_names[di], d_val[di]]
+            _update_observer of [d_names[di], d_val[di]]
+        return d_val[(len of d_names) - 1]
+
+    if ntype == "lambda":
+        params is node[1]
+        body_expr is node[2]
+        # Wrap body expression as a return statement
+        body is [["return", body_expr]]
+        # Don't capture env to avoid circular references in value lists
+        return ["__eigen_fn__", "", params, body]
+
+    if ntype == "if":
+        cond is eigen_eval of [node[1], env]
+        if cond:
+            return _eval_block of [node[2], env]
+        else:
+            return _eval_block of [node[3], env]
+
+    if ntype == "loop":
+        result is null
+        max_iter is 1000000
+        running is 1
+        loop while (max_iter > 0) and (running == 1):
+            cond is eigen_eval of [node[1], env]
+            if not cond:
+                running is 0
+            else:
+                result is _eval_block of [node[2], env]
+                if _eigen_returning == 1:
+                    return result
+                if _eigen_breaking == 1:
+                    _eigen_breaking is 0
+                    running is 0
+                elif _eigen_continuing == 1:
+                    _eigen_continuing is 0
+                max_iter is max_iter - 1
+        return result
+
+    if ntype == "for":
+        var_name is node[1]
+        iter is eigen_eval of [node[2], env]
+        result is null
+        for i in range of (len of iter):
+            _env_set_local of [env, var_name, iter[i]]
+            result is _eval_block of [node[3], env]
+            if _eigen_returning == 1:
+                return result
+            if _eigen_breaking == 1:
+                _eigen_breaking is 0
+                break
+            if _eigen_continuing == 1:
+                _eigen_continuing is 0
+        return result
+
+    if ntype == "func":
+        name is node[1]
+        params is node[2]
+        body is node[3]
+        fn_defaults is []
+        if (len of node) >= 5:
+            fn_defaults is node[4]
+        # Don't capture env to avoid circular references in value lists
+        fn_val is ["__eigen_fn__", name, params, body, fn_defaults]
+        _env_set of [env, name, fn_val]
+        return fn_val
+
+    if ntype == "return":
+        val is eigen_eval of [node[1], env]
+        _eigen_returning is 1
+        _eigen_return_val is val
+        return val
+
+    if ntype == "break":
+        _eigen_breaking is 1
+        return null
+
+    if ntype == "continue":
+        _eigen_continuing is 1
+        return null
+
+    if ntype == "block":
+        return _eval_block of [node[1], env]
+
+    if ntype == "try":
+        try_body is node[1]
+        err_name is node[2]
+        catch_body is node[3]
+        _try_result is null
+        _try_caught is 0
+        try:
+            _try_result is _eval_block of [try_body, env]
+        catch err:
+            _try_caught is 1
+            catch_env is _env_new of env
+            _env_set_local of [catch_env, err_name, err]
+            _try_result is _eval_block of [catch_body, catch_env]
+        return _try_result
+
+    if ntype == "match":
+        val is eigen_eval of [node[1], env]
+        cases is node[2]
+        for ci in range of (len of cases):
+            case_pair is cases[ci]
+            pattern is case_pair[0]
+            case_body is case_pair[1]
+            if pattern == null:
+                # Wildcard — always matches
+                return _eval_block of [case_body, env]
+            pat_val is eigen_eval of [pattern, env]
+            if val == pat_val:
+                return _eval_block of [case_body, env]
+        return null
+
+    if ntype == "import":
+        mod_name is node[1]
+        # Use load_file to load lib/NAME.eigs, then run it in isolated env
+        path is "lib/" + mod_name + ".eigs"
+        try:
+            source is read_text of path
+        catch err:
+            throw of f"import: module '{mod_name}' not found"
+        # Imported modules start with a fresh builtin environment.
+        mod_tokens is eigen_tokenize of source
+        mod_ast is eigen_parse of mod_tokens
+        mod_env is _env_new of (_make_default_env of null)
+        eigen_eval of [mod_ast, mod_env]
+        # Collect bindings into a dict
+        mod_dict is {}
+        mod_bindings is mod_env[0]
+        for mi in range of (len of mod_bindings):
+            bname is mod_bindings[mi][0]
+            bval is mod_bindings[mi][1]
+            # Skip private names starting with _
+            if (len of bname) > 0:
+                first_char is char_at of [bname, 0]
+                if first_char != "_":
+                    dict_set of [mod_dict, bname, bval]
+        _env_set of [env, mod_name, mod_dict]
+        return mod_dict
+
+    if ntype == "listcomp":
+        expr_node is node[1]
+        var_name is node[2]
+        iter is eigen_eval of [node[3], env]
+        filter_node is node[4]
+        result is []
+        for i in range of (len of iter):
+            comp_env is _env_new of env
+            _env_set_local of [comp_env, var_name, iter[i]]
+            if filter_node != null:
+                cond is eigen_eval of [filter_node, comp_env]
+                if not cond:
+                    continue
+            val is eigen_eval of [expr_node, comp_env]
+            append of [result, val]
+        return result
+
+    if ntype == "unobserved":
+        # Execute the body — meta-interpreter just runs it normally
+        return _eval_block of [node[1], env]
+
+    if ntype == "interrogate":
+        kind is node[1]
+        target is eigen_eval of [node[2], env]
+        # kind: 0=what, 1=who, 2=when, 3=where, 4=why, 5=how
+        if kind == 0:
+            # what: value / magnitude
+            if (type of target) == "num":
+                return target
+            if (type of target) == "str":
+                return len of target
+            if (type of target) == "list":
+                return len of target
+            return 0
+        if kind == 1:
+            # who: name / type
+            if node[2][0] == "ident":
+                return node[2][1]
+            return type of target
+        if kind == 2:
+            # when: observation count
+            if node[2][0] == "ident":
+                obs is _get_observer of node[2][1]
+                return obs[0]
+            return 0
+        if kind == 3:
+            # where: entropy
+            if node[2][0] == "ident":
+                obs is _get_observer of node[2][1]
+                return obs[1]
+            return _compute_entropy of target
+        if kind == 4:
+            # why: dH (entropy change)
+            if node[2][0] == "ident":
+                obs is _get_observer of node[2][1]
+                return obs[2]
+            return 0
+        if kind == 5:
+            # how: stability score
+            if node[2][0] == "ident":
+                obs is _get_observer of node[2][1]
+                ent is obs[1]
+                prior is obs[3]
+                initial is prior
+                if initial <= 0:
+                    initial is 1.0
+                if ent > 0:
+                    return 1.0 - (ent / initial)
+                return 1.0
+            return 1.0
+        return 0
+
+    # Ask the host observer predicates through fresh parameter bindings.  The
+    # meta-evaluator does not own a host trajectory, so this gives the VM's
+    # false verdict for the incomplete window rather than inventing entropy
+    # and dH values.  It also preserves the VM's distinct bool result type.
+    if ntype == "predicate":
+        return (_pred_bridges[node[1]]) of null
+
+    return null
+
+define _eval_block(stmts, env) as:
+    result is null
+    for i in range of (len of stmts):
+        stmt is stmts[i]
+        # Unwrap _line wrapper to extract line number
+        if (type of stmt) == "list":
+            if (len of stmt) >= 3:
+                if stmt[0] == "_line":
+                    _eigen_current_line is stmt[1]
+                    stmt is stmt[2]
+        # Call debug hook if set
+        if _eigen_debug_hook != null:
+            _eigen_debug_hook of [stmt, env]
+        result is eigen_eval of [stmt, env]
+        if _eigen_returning == 1:
+            return result
+        if _eigen_breaking == 1:
+            return result
+        if _eigen_continuing == 1:
+            return result
+    return result
+
+# ============================================================
+# Built-in functions for the meta-circular environment
+# ============================================================
+
+# Value-only bridges for the reserved observer forms, in _predicates
+# order.  Keeping them as syntax inside lambdas avoids treating a predicate
+# verdict as a first-class callable.
+_pred_bridges is [(v) => converged of v, (v) => stable of v, (v) => improving of v, (v) => oscillating of v, (v) => diverging of v, (v) => equilibrium of v, (v) => chaotic of v]
+
+define _make_default_env as:
+    env is _env_new of null
+    # Bridge ALL C builtins into the meta-interpreter's environment.
+    # Since we're running inside the C runtime, these names resolve to
+    # VAL_BUILTIN values. The evaluator's "call" handler calls them
+    # with `fn of arg` which the C runtime handles natively.
+    _env_set_local of [env, "print", print]
+    _env_set_local of [env, "write", write]
+    _env_set_local of [env, "flush", flush]
+    _env_set_local of [env, "len", len]
+    _env_set_local of [env, "str", str]
+    _env_set_local of [env, "_#fstr", str]
+    _env_set_local of [env, "num", num]
+    _env_set_local of [env, "append", append]
+    _env_set_local of [env, "type", type]
+    # `report` is NOT bridged: since v0.43.0 (#1102) naming it as a value is
+    # parse error E005 in this very file. The evaluator's call arm answers
+    # the reserved forms itself (see eigen_eval "call").
+    _env_set_local of [env, "assert", assert]
+    _env_set_local of [env, "throw", throw]
+    _env_set_local of [env, "keys", keys]
+    _env_set_local of [env, "values", values]
+    _env_set_local of [env, "has_key", has_key]
+    _env_set_local of [env, "dict_set", dict_set]
+    _env_set_local of [env, "dict_remove", dict_remove]
+    _env_set_local of [env, "observe", observe]
+    _env_set_local of [env, "contains", contains]
+    _env_set_local of [env, "starts_with", starts_with]
+    _env_set_local of [env, "ends_with", ends_with]
+    _env_set_local of [env, "split", split]
+    _env_set_local of [env, "trim", trim]
+    _env_set_local of [env, "str_replace", str_replace]
+    _env_set_local of [env, "str_lower", str_lower]
+    _env_set_local of [env, "str_upper", str_upper]
+    _env_set_local of [env, "char_at", char_at]
+    _env_set_local of [env, "index_of", index_of]
+    _env_set_local of [env, "join", join]
+    _env_set_local of [env, "concat", concat]
+    _env_set_local of [env, "range", range]
+    _env_set_local of [env, "abs", abs]
+    _env_set_local of [env, "floor", floor]
+    _env_set_local of [env, "ceil", ceil]
+    _env_set_local of [env, "round", round]
+    _env_set_local of [env, "min", min]
+    _env_set_local of [env, "max", max]
+    _env_set_local of [env, "sin", sin]
+    _env_set_local of [env, "cos", cos]
+    _env_set_local of [env, "tan", tan]
+    _env_set_local of [env, "asin", asin]
+    _env_set_local of [env, "acos", acos]
+    _env_set_local of [env, "atan", atan]
+    _env_set_local of [env, "atan2", atan2]
+    _env_set_local of [env, "log", log]
+    _env_set_local of [env, "exp", exp]
+    _env_set_local of [env, "sqrt", sqrt]
+    _env_set_local of [env, "pow", pow]
+    _env_set_local of [env, "pi", pi]
+    _env_set_local of [env, "random", random]
+    _env_set_local of [env, "random_int", random_int]
+    _env_set_local of [env, "seed_random", seed_random]
+    _env_set_local of [env, "set_at", set_at]
+    _env_set_local of [env, "get_at", get_at]
+    _env_set_local of [env, "load_file", load_file]
+    _env_set_local of [env, "file_exists", file_exists]
+    _env_set_local of [env, "read_text", read_text]
+    _env_set_local of [env, "write_text", write_text]
+    _env_set_local of [env, "json_encode", json_encode]
+    _env_set_local of [env, "json_decode", json_decode]
+    _env_set_local of [env, "coalesce", coalesce]
+    _env_set_local of [env, "env_get", env_get]
+    _env_set_local of [env, "exec_capture", exec_capture]
+    _env_set_local of [env, "path_join", path_join]
+    _env_set_local of [env, "path_dir", path_dir]
+    _env_set_local of [env, "path_base", path_base]
+    _env_set_local of [env, "path_ext", path_ext]
+    _env_set_local of [env, "mkdir", mkdir]
+    _env_set_local of [env, "ls", ls]
+    _env_set_local of [env, "remove_file", remove_file]
+    _env_set_local of [env, "regex_match", regex_match]
+    _env_set_local of [env, "regex_find", regex_find]
+    _env_set_local of [env, "regex_replace", regex_replace]
+    _env_set_local of [env, "monotonic_ms", monotonic_ms]
+    _env_set_local of [env, "monotonic_ns", monotonic_ns]
+    _env_set_local of [env, "chr", chr]
+    _env_set_local of [env, "try_parse", try_parse]
+    return env
+
+# ============================================================
+# Public API
+# ============================================================
+
+define eigen_run(source) as:
+    # Reset control-flow flags from any previous run
+    _eigen_returning is 0
+    _eigen_return_val is null
+    _eigen_breaking is 0
+    _eigen_continuing is 0
+    tokens is eigen_tokenize of source
+    ast is eigen_parse of tokens
+    env is _make_default_env of null
+    result is eigen_eval of [ast, env]
+    # Capture return value and reset flags
+    if _eigen_returning == 1:
+        result is _eigen_return_val
+    _eigen_returning is 0
+    _eigen_return_val is null
+    _eigen_breaking is 0
+    _eigen_continuing is 0
+    return result

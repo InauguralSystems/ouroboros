@@ -3818,3 +3818,31 @@ the observer something, and every loop of a program that asks `math_flags`.
 always gives up prints the same. `t1163` to `t1171`, `t1179` to `t1198` and `t1204`
 are about what can go wrong: each condition in `packed_loop` was switched off in
 turn, and every one that can change a result is noticed by one of these.
+
+## F-OURO-56 — the VM followed every assignment of the AOT compiler — FIXED (#488)
+
+**GAP.** The VM keeps the observer's records only for a program that can ask for
+them. It decides that when it compiles the program, for all files of it together.
+The AOT compiler never asks, but three things in its files count as asking:
+
+- `why is "dict"` in two functions, meant to change a variable named `why`. Inside
+  a function that is the question "why is ...", its answer is thrown away, and
+  nothing complains (EigenScript#3316). So two messages gave the wrong reason:
+  `report of 7` was refused with "never as a binding" instead of "requires a
+  variable name operand".
+- `eval of name`, to find out whether a name is a builtin.
+- The interpreter in `src/frontend.eigs`, which no compiler uses. It asks
+  questions, and it has `load_file` as a value.
+
+The records cost more than the compiling: DMG took 25 s and takes 11 s now. The
+generated C is the same. A list or dict that is assigned to a variable is worst,
+because the VM looks at all its elements (`local cache is G_LGM_CACHE[0]`).
+
+**Now.** The interpreter has its own file, `src/evaluator.eigs`. The compiler
+takes the builtins' names from `eigenscript --api`, and it asks for one name of
+each extension whether the runtime was built with that.
+`aot/test/compiler_unobserved.sh` reads the VM's verdict on the compiler's files.
+
+The self-hosted compiler stays observed. It asks on purpose how the VM answers
+about a variable that was never assigned, and the program that it runs in the same
+VM may ask as well.

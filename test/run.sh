@@ -192,7 +192,7 @@ l[0] += 1 4'
 # contract, so the canary became this reject case in the same bump.
 reject_one 'define report(v) as:
     return "mine"'
-reject_one 'report is 5'
+reject_one 'report is 5' 1 'never as a binding'
 reject_one 'report_value is 5'
 reject_one 'report += 1'
 reject_one 'local report is 1'
@@ -209,11 +209,11 @@ catch report:
 reject_one '[report, b] is [1, 2]'
 reject_one 'import report'
 reject_one 'x is 1
-print of (report of (x + 0))'
+print of (report of (x + 0))' 2 'requires a variable name operand'
 reject_one 'x is 1
-print of (report_value of 5)'
+print of (report_value of 5)' 2 'requires a variable name operand'
 reject_one 'd is {"a": 1}
-print of (report of d.a)'
+print of (report of d.a)' 2 'requires a variable name operand'
 # #1637 (EigenScript#1647): `true`/`false` are keywords -- never a binding
 # name, and like `null` a literal primary that takes no postfix.
 reject_one 'true is 5'

@@ -1,0 +1,1 @@
+- The error for `report of 7` says that a variable's name is missing, as in the VM. It named the wrong rule.

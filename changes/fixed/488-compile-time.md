@@ -1,1 +1,1 @@
-- Programs with many functions compile faster: DMG takes 26 s instead of 43 s. For every function, the compiler went through all other function definitions to find the first statement that uses it (#488).
+- Programs compile in less than half the time: DMG takes 9 s instead of 24 s. The VM followed every assignment of the compiler, as if the compiler asked the observer something. And for every function, the compiler went through all other functions to find out from which statement on it can run (#488).

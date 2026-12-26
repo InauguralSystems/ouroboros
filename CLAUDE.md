@@ -37,6 +37,7 @@ write the upstream issue instead of only the guard.
 |---|---|
 | `src/frontend.eigs` | The **second parser** (lexer+parser shared by both compilers) — must match `EigenScript/src/parser.c` exactly |
 | `src/codegen.eigs` | Self-hosting compiler: AST → the C VM's bytecode (`vm_run_bytecode` runs it) |
+| `src/evaluator.eigs` | The interpreter that came with the front-end (`eigen_run`). Tests use it; no compiler loads it |
 | `aot/compile.eigs` | AOT compiler: AST → C, linked against the runtime (`aot/aot_rt.h` helpers) |
 | `aot/build.sh` | `eigenscript compile.eigs PROG > gen.c && gcc gen.c libeigsrt.a` (`EIGS_DIR` defaults to `../../EigenScript`) |
 | `test/run.sh` | Self-host suite: `test/programs/*.eigs` parity (`*_err.eigs` = both sides must die) + `reject_one` (both parsers reject) + `must_reject` (C rejects at runtime, ouroboros must too) + the **byte-exact bootstrap fixed point, which also EXECUTES the self-compiled program** and diffs its stdout vs the C evaluator (#102) |
@@ -160,6 +161,12 @@ stub checks; the same command runs those checks alone from the repository root.
   its loops do several passes at once, and `aot/call_budget.txt` declares what
   calls and loops cost in instructions. A new fast path needs such a check, and a
   change to what the compiler knows about types has to be looked at with both.
+- **`aot/compile.eigs` must not make the VM observe it.** If a program asks the
+  observer something, mentions `eval`, or uses a question word as a name, the VM
+  follows every assignment in the program. The compiler did the last two without
+  need, and took twice as long (F-OURO-56). `why is "dict"` inside a function
+  isn't even an assignment: it asks a question and changes nothing
+  (EigenScript#3316). `aot/test/compiler_unobserved.sh` checks this.
 - **`aot/build.sh` is NOT safe to run twice concurrently — the build dir is
   shared and the stamp makes it thrash.** `BDIR` is the fixed path
   `aot/build` (only `AOT_SAN=asan` moves it), and the `.libsrc` stamp is the
