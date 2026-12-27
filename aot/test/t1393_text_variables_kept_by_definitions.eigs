@@ -1,0 +1,117 @@
+# What `eval` text assigns in a function belongs to the call. If the call defines
+# a function too, the VM keeps both after it has returned, and a bare predicate
+# still finds the text's variable, which was observed last.
+define ask(at) as:
+    return [at, converged, stable, improving, oscillating, diverging, equilibrium]
+
+define only_text(n) as:
+    define inner(m) as:
+        return m
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return inner of n
+print of [only_text of 1, ask of "text"]
+
+define with_capture(n) as:
+    define inner(m) as:
+        return [m, n]
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return inner of 2
+print of [with_capture of 1, ask of "capture"]
+
+# The function has observed variables of its own as well.
+define with_own(n) as:
+    own is n
+    define inner(m) as:
+        return m + 1
+    own is own * 2
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return inner of own
+print of [with_own of 1, ask of "own"]
+define own_last(n) as:
+    own is n
+    define inner(m) as:
+        return m + 1
+    eval of "local t is 5\nt is 5"
+    for step in range of 8:
+        own is own + 1
+    return inner of own
+print of [own_last of 1, ask of "own last"]
+
+# The definition stands in a loop, a handler or a branch.
+define in_loop(n) as:
+    local out is []
+    for k in range of 2:
+        define inner(m) as:
+            return [m, k]
+        append of [out, inner of n]
+        eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return out
+print of [in_loop of 1, ask of "loop"]
+define in_handler(n) as:
+    try:
+        throw of "x"
+    catch e:
+        define inner(m) as:
+            return [m, e]
+        eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+        return inner of n
+print of [in_handler of 1, ask of "handler"]
+define in_branch(n) as:
+    if n > 0:
+        define inner(m) as:
+            return m
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return n
+print of [in_branch of 1, ask of "defined"]
+print of [in_branch of 0, ask of "not defined"]
+
+# A lambda that is kept does the same, and without either the variable is gone.
+keep is []
+define with_lambda(n) as:
+    append of [keep, (x) => x + 1]
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return n
+print of [with_lambda of 1, ask of "lambda"]
+define nothing_kept(n) as:
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return n
+print of [nothing_kept of 1, ask of "nothing"]
+print of ((keep[0]) of 4)
+
+# A function that the text makes does it for the variables of the call.
+define text_defines(n) as:
+    local own is n
+    eval of "define made(x) as:\n    return x\nlocal t is 1\nt is t + 1"
+    own is own / 2
+    own is own / 2
+    return own
+print of [text_defines of 8, ask of "text defines"]
+define text_keeps(n) as:
+    local own is n
+    own is own / 2
+    eval of "append of [keep, (x) => x + 2]"
+    return own
+print of [text_keeps of 8, ask of "text keeps"]
+print of ((keep[1]) of 4)
+define text_in_loop(n) as:
+    local own is n
+    for k in range of 2:
+        eval of "define made(x) as:\n    return x"
+        own is own / 2
+    return own
+print of [text_in_loop of 8, ask of "text in a loop"]
+define text_ends_in_error(n) as:
+    local own is n
+    eval of "define made(x) as:\n    return x"
+    own is own / 2
+    throw of "end"
+try:
+    text_ends_in_error of 8
+catch e:
+    print of [ask of "error", e]
+define text_without_function(n) as:
+    local own is n
+    eval of "local t is 1"
+    own is own / 2
+    return own
+print of [text_without_function of 8, ask of "no function"]

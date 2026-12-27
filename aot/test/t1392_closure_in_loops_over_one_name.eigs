@@ -1,0 +1,83 @@
+# Two loops over the same name, one in the other, and a closure made in the inner
+# one. In the VM the closure holds both scopes, so after the call a bare predicate
+# still finds the outer variable, which was observed last.
+keep is []
+define ask(at) as:
+    return [at, improving, diverging, stable, converged]
+
+define twice() as:
+    for a in [42.5]:
+        for a in range of 1:
+            append of [keep, (x) => ask of x]
+        a is 15
+        a is 2.5
+        a is a * 6
+    return 0
+twice of null
+print of (ask of "two loops")
+
+define three_times() as:
+    for a in [42.5]:
+        for a in [7]:
+            for a in range of 2:
+                append of [keep, (x) => ask of x]
+            a is 3
+        a is 15
+        a is 2.5
+        a is a * 6
+    return 0
+three_times of null
+print of (ask of "three loops")
+
+# The variable of the loop in the middle is asked about.
+define middle() as:
+    for a in [42.5]:
+        for a in [7]:
+            for a in range of 2:
+                append of [keep, (x) => ask of x]
+            a is 15
+            a is 2.5
+            a is a * 6
+    return 0
+middle of null
+print of (ask of "the middle loop")
+
+# With a handler and a loop over another name between them.
+define mixed() as:
+    for a in [42.5]:
+        for b in range of 2:
+            try:
+                throw of "x"
+            catch e:
+                for a in [b]:
+                    append of [keep, (x) => ask of x]
+        a is 15
+        a is 2.5
+        a is a * 6
+    return 0
+mixed of null
+print of (ask of "handler")
+
+# No closure: the variable is gone with the call.
+define gone() as:
+    for a in [42.5]:
+        for a in range of 1:
+            a is a + 1
+        a is 15
+        a is 2.5
+        a is a * 6
+    return 0
+gone of null
+print of (ask of "no closure")
+
+# In the main program every loop has a scope of its own.
+for a in [42.5]:
+    for a in range of 1:
+        append of [keep, (x) => ask of x]
+    a is 15
+    a is 2.5
+    a is a * 6
+print of (ask of "main program")
+for kept in keep:
+    print of (kept of 1)
+print of (len of keep)

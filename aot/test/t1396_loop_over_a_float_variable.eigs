@@ -1,0 +1,55 @@
+# `q` holds only floats, so compiled code keeps it in a C double. A loop over its name
+# has a variable of its own, which can hold anything, and gives `q` back at the end.
+define integers(x) as:
+    local q is x
+    for q in range of 3:
+        print of q
+    return q
+print of (integers of 0.5)
+define a_list(x) as:
+    q is x
+    for q in [7, 0.25, "text", null]:
+        print of q
+    return [q, q + 1]
+print of (a_list of 2.5)
+define nested(x) as:
+    local q is x * 0.5
+    for i in range of 2:
+        for q in [i, "in"]:
+            print of [i, q]
+        q is q + 0.25
+        for q in range of 2:
+            for q in ["a"]:
+                print of q
+            print of q
+    return q
+print of (nested of 1.5)
+define leaves(x, stop) as:
+    local q is x
+    for q in range of 5:
+        if q == stop:
+            break
+        print of q
+    q is q / 2
+    for q in [1, 2]:
+        if q == stop:
+            return ["returned", q]
+    return q
+print of (leaves of [0.5, 3])
+print of (leaves of [0.5, 2])
+define with_try(x) as:
+    local q is x
+    try:
+        for q in [1, "x", 3]:
+            print of (q * 2)
+    catch e:
+        print of e.message
+    return q
+print of (with_try of 1.25)
+define assigned_in_the_loop(x) as:
+    local q is x
+    for q in range of 3:
+        q is q * 2
+        print of q
+    return q
+print of (assigned_in_the_loop of 1.5)

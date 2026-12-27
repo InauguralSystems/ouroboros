@@ -1,0 +1,86 @@
+# A parameter's default can be a closure. In the VM it holds the scope of the
+# call, which holds the parameter, so both stay after the call has returned. A bare
+# predicate then still finds the variable that the call assigned last.
+define ask(at) as:
+    return [at, converged, stable, improving, oscillating, diverging, equilibrium]
+
+define halves(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    return k of n
+print of [halves of 3, ask of "default"]
+print of [halves of [3, (q) => q], ask of "argument"]
+define asks_itself(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    return [improving, k of n]
+print of [asks_itself of 3, ask of "asks itself"]
+
+# In a list or a dict, unused, the second of two, or used by another default.
+define in_list(n, ks is [(q) => q + 1]) as:
+    local v is n
+    v is v / 2
+    return n
+print of [in_list of 3, ask of "list"]
+define in_dict(n, ks is {"k": (q) => q + 1}) as:
+    local v is n
+    v is v / 2
+    return n
+print of [in_dict of 3, ask of "dict"]
+define two(n, k is (q) => q + 1, same is k, m is n + 1) as:
+    local v is n
+    v is v / 2
+    return [same of n, m]
+print of [two of 3, ask of "two"]
+print of [two of [3, (q) => q], ask of "two, one given"]
+
+# Without the closure the variable is gone.
+define result_of_one(n, m is ((q) => q + 1) of 5) as:
+    local v is n
+    v is v / 2
+    return n + m
+print of [result_of_one of 3, ask of "result"]
+define emptied(n, ks is [(q) => q + 1]) as:
+    local v is n
+    v is v / 2
+    list_truncate of [ks, 0]
+    return n
+print of [emptied of 3, ask of "emptied"]
+define replaced(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    if n > 5:
+        k is null
+        v is v / 2
+    return n
+print of [replaced of 3, ask of "not replaced"]
+print of [replaced of 8, ask of "replaced"]
+
+# `eval` text makes the variable, or the function that has the default is nested,
+# or an error ends the call.
+define with_text(n, k is (q) => q + 1) as:
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return n
+print of [with_text of 3, ask of "text"]
+define text_and_own(n, k is (q) => q + 1) as:
+    local v is n
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return v
+print of [text_and_own of 3, ask of "text and own"]
+define outer(n) as:
+    define inner(m, k is (q) => q + 1) as:
+        local v is m
+        v is v / 2
+        return k of m
+    return inner of n
+print of [outer of 3, ask of "nested"]
+define fails(n, k is (q) => q + 1) as:
+    local v is n
+    v is v / 2
+    throw of "end"
+try:
+    fails of 3
+catch e:
+    print of [ask of "error", e]
+for i in range of 3:
+    print of [halves of i, ask of i]

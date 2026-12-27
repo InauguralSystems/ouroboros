@@ -4118,6 +4118,8 @@ define emit_val(node, nm, bt) as:
     if t == "_scoped_lambda":
         g_nst_value[(node[1])[1]] is 1
         local held is held_env of null
+        if (held == "") and ((text_can_hold of null) == 1) and ((len of G_CALL_PARAMS[0]) > 0):
+            held is with_params of "aot_text_home(&__text)"
         if (stands_alone of (node[1])[1]) == 1:
             if held == "":
                 held is "g_builtin_env"
@@ -5015,6 +5017,9 @@ define emit_observed_loop(node, ind, nm, bt) as:
         scoped is 1
     local fresh is ""
     local blocks is G_BLOCK_ENVS[0]
+    # A closure in it also holds the scope of a loop around it over the same name (held_env).
+    if list_contains of [blocks, own]:
+        own is own + "$" + (str of (len of blocks))
     local cell is cell_of of node
     if cell != null:
         g_cell_home[cell] is "aot_env_cell(" + own + ")"
@@ -5195,18 +5200,42 @@ define open_block_env(home) as:
 
 # The environment of the call, as a C expression, from where it is declared.
 G_CALL_ENV is [""]
+# The parameters of the call that aren't in it although a closure can be put into them:
+# number and C name of each, and 1 if code uses that.
+G_CALL_PARAMS is [[]]
+# The scope `env` holds these too (aot_env_param).
+define with_params(env) as:
+    for param in G_CALL_PARAMS[0]:
+        param[2] is 1
+        env is "aot_env_param(" + env + ", \"__aot_param" + (str of param[0]) + "\", " + param[1] + ")"
+    return env
 # The environment that a closure made here holds because its scope can be asked
-# about later (aot_env_hold), as a C expression, or "".
+# about later (aot_env_hold), as a C expression, or "". If text can make variables
+# in the call, a lambda holds those already (capture_handler).
 define held_env() as:
     if g_last_asked == 0:
         return ""
-    local env is G_CALL_ENV[0]
+    local env is ""
+    if (G_CALL_ENV[0]) != "":
+        env is with_params of G_CALL_ENV[0]
     for inner in G_BLOCK_ENVS[0]:
         if env == "":
-            env is inner
+            env is with_params of inner
         else:
             env is "aot_env_within(" + inner + ", " + env + ")"
     return env
+
+# 1 if text can run in calls of the function being emitted, and their variables
+# can be asked about later.
+define text_can_hold() as:
+    if (g_last_asked == 0) or (G_EMIT_FN[0] == null) or (g_text_fns[(G_EMIT_FN[0])] == null):
+        return 0
+    return 1
+# The C statement that hands the call's environment over to the chain of owners.
+define keep_call_env() as:
+    if (text_can_hold of null) == 1:
+        return "aot_text_call_keep(&__eigs_o, __eigs_l);"
+    return "aot_call_env_keep(&__eigs_o, __eigs_l);"
 
 # Does the program use an AotHandler or AotEnvSaved (aot_rt.h)?
 G_ENV_OWNERS is [0]
@@ -6430,6 +6459,8 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         local held is held_env of null
         if held != "":
             made is made + ind + "aot_env_defines(" + held + ");\n"
+        if (text_can_hold of null) == 1:
+            made is made + ind + "__text.defines = 1;\n"
         if (reads_definition of node[1]) == 1:
             made is made + ind + (record_definition of [node[1], (nested_ref of [node[1], "aot_def_fn"])]) + "\n"
         return made
@@ -6479,7 +6510,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
             # The function's own scope closes last, once its variables have
             # let go of the closures.
             if (g_envactive == 1) and (g_lowerloc == 0):
-                mark is " aot_call_env_keep(&__eigs_o, __eigs_l);"
+                mark is " " + (keep_call_env of null)
             mark is mark + " _forb = aot_for_owned_top;"
         return ind + "AotScope " + sc + " __attribute__((cleanup(aot_scope_close))) = {0}; aot_scope_open(&" + sc + ", " + up + ", " + (str of node[3]) + ");" + mark + "\n"
     if t == "dot_assign":
@@ -6764,13 +6795,13 @@ define emit_stmt_inner(node, ind, nm, bt) as:
                 _lsc_early is 1
             elif (g_cur_params[fvar] == 1) and (gives_back == 1):
                 _lsc_early is 1
-            elif (g_cur_has_try == 1) and (gives_back == 1) and (fresh_storage == 0) and (nm[fvar] == 1):
-                # The number in the C variable has to survive an error that
-                # leaves the loop, so the loop doesn't use that variable.
-                if (iter_yields_nums of [(unwrap of fiter), nm, bt]) == 1:
-                    fresh_storage is 1
-                else:
+            elif (gives_back == 1) and (fresh_storage == 0) and (nm[fvar] == 1):
+                # The function's variable is a C double, which the loop can only use
+                # for such numbers. It has to survive an error that leaves the loop.
+                if (iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1:
                     _lsc_early is 1
+                elif g_cur_has_try == 1:
+                    fresh_storage is 1
         if (_lsc_early == 0) and (fresh_storage == 0) and ((G_CUR_FN[0]) != "<module>"):
             if (g_cur_params[fvar] == 1) or ((G_BOUND_SO_FAR[0])[fvar] == 1) or (g_cur_active_for[fvar] == 1):
                 if g_genp[fvar] == 1:
@@ -12192,6 +12223,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # (aot_get_sh dispatches on binding PRESENCE in __eigs_l), so its presence
     # vetoes lowering for the whole function.
     local param_obs is ""
+    local scope_held is ""
     for pk in range of (len of params):
         local pn is params[pk]
         if g_genp[pn] == 1 and (obs_name of pn) == 1:
@@ -12218,16 +12250,26 @@ define emit_function(fn, finfo, gnm, gbt) as:
         if (g_runner_values == 1) and (g_text_fns[name] != null):
             decls is decls + "    __text.vars = __eigs_l;\n"
         G_CALL_ENV[0] is "__eigs_l"
-        if stand_in == 1:
-            decls is decls + "    if (__before->captured) aot_env_within(__before, __eigs_l);\n"
+        scope_held is "aot_env_within(__before, __eigs_l); "
         local kept is 0
         for st in body:
             local opened is unwrap of st
             if (opened[0] == "_scope_open") and (opened[4] == "call"):
                 kept is 1
         if kept == 0:
-            decls is decls + "    aot_call_env_keep(&__eigs_o, __eigs_l);\n"
+            decls is decls + "    " + (keep_call_env of null) + "\n"
+    if g_last_asked == 1:
+        for k in range of (len of params):
+            if ((ptypes[k] == "gen") or (ptypes[k] == "dict")) and ((envc of params[k]) != "__eigs_l"):
+                append of [G_CALL_PARAMS[0], [k, "__aot_param" + (str of k), 0]]
+    local holds is ""
+    if (stand_in == 1) and ((scope_held != "") or (g_text_fns[name] != null)):
+        holds is "    if (__before->captured) { " + scope_held + (with_params of "__before") + "; }\n"
     local bodyc is emit_stmts of [body, "    ", fnm, fbt]
+    for param in G_CALL_PARAMS[0]:          # the body can have a C variable of that name
+        if param[2] == 1:
+            decls is decls + "    Value* " + param[1] + " = " + (cn of params[(param[0])]) + ";\n"
+    decls is decls + holds
     if g_dump == 1:
         dump_loops of [(module_fn_name of name), body, ba]
     local tailret is ""
@@ -12254,6 +12296,7 @@ define emit_function(fn, finfo, gnm, gbt) as:
         frame is "aot_enter_scope(" + entry + ", " + handler_env + ")"
     local _result is sig + " {\n" + "    int __aot_ln = g_trace_current_line; (void)__aot_ln; int __aot_frame __attribute__((cleanup(aot_frame_leave))) = (" + frame + ", 0); (void)__aot_frame;\n" + decls + bodyc + tailret + "}\n"
     G_CALL_ENV[0] is ""
+    G_CALL_PARAMS[0] is []
     G_ONLY_READ is {}
     g_observed is _save_obs
     G_KEPT[0] is null
@@ -15955,8 +15998,9 @@ define makes_closures(node) as:
 # A bare predicate asks about the variable that was assigned last, whichever
 # function did that. So a function from which one can be asked, directly or
 # through a call, observes its variables, and any other function only forgets
-# the last one (forget_last). A function that makes closures observes as well:
-# they can hold its variables after the call (held_env). A function that code of the
+# the last one (forget_last). A function that makes closures observes as well, also
+# if a text or a file that it runs does it: they can hold its variables after the
+# call (held_env, aot_text_call_keep). A function that code of the
 # interpreter makes can be called wherever it isn't known what a call runs, and such code
 # can call the functions of the program that it names. It can also call one of its own
 # `str`, or by the name of a function of the program (G_REBOUND).
@@ -16022,8 +16066,12 @@ define find_last_askers(funcs, rest) as:
                 calls_any is []
     if g_last_asked == 1:
         for fn in funcs:
-            if (makes_closures of [[fn[3], (fn_defaults of fn)]]) == 1:
+            local code is [fn[3], (fn_defaults of fn)]
+            if (makes_closures of code) == 1:
                 g_last_askers[fn[1]] is 1
+            for tree in trees_of of (interpreted_code of code):
+                if (defines_code of tree) == 1:
+                    g_last_askers[fn[1]] is 1
     return null
 
 # (round 164, DMG lever 1) SHADOW DISPATCH TABLES. A module list that is

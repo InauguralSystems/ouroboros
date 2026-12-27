@@ -3424,9 +3424,15 @@ the calls apart.
   (`emit_observed_loop`).
 - *A function keeps the scope it was made in.* After a call or a pass that made
   a closure, a bare predicate can still ask about a variable there, because the
-  environment lives on (`aot_closure_in`, `aot_env_hold`, `held_env`). A closure
-  in a parameter's default holds it too, although it is made before the call has
-  an environment.
+  environment lives on (`aot_closure_in`, `aot_env_hold`, `held_env`). It holds
+  the scopes around that one as well, also those of loops over the same name
+  (`t1392`). What `eval` text assigns in a call is in an environment of its own here.
+  For the VM the two are one scope, so a closure that keeps one of them keeps the
+  other, whether compiled code or the text made it (`aot_text_call_keep`, `t1393`).
+  A closure in a parameter's default holds the call's environment too, although it is
+  made before the call has one (`t1394`). Parameters are C variables, but the
+  environment also holds the lists, dicts and functions in them: the closure can be in
+  one of these, and in the VM that is a cycle (`aot_env_param`, `t1395`).
 - *A variable that only a module-level `unobserved:` block of the main file
   uses*, and the block makes no call, is a slot in the VM. It has no history, no
   other file sees it, and it is null once, when the program starts: a loop around
@@ -3446,6 +3452,12 @@ observing the variable of a comprehension (`listcomp_observes_binder`).
 as before. To observe for this case would make every call of such a function in a
 program with unknown code up to twice as expensive, and a loop over numbers in it ten
 times.
+
+Two shapes of a closure still keep too little, so that the answer is `false` earlier
+than in the VM. The inner lambda of `(a) => (b) => b` doesn't hold the scope that made
+the outer one. And if a nested function puts a closure into a list that is a parameter
+of the function around it, and that function assigns nothing itself, the scopes are
+gone together with the list.
 
 The VM frees such a scope when its collector next runs, which depends on everything
 else the program made. Compiled code runs the same collector, but not at the same
@@ -3467,12 +3479,13 @@ that only has a question word somewhere takes 30% fewer, because its variables
 stay in C. With a bare predicate anywhere, a function that makes closures
 observes the variables that it assigns, and each closure holds the environment of its
 call. A million such calls take 0.9 s, against 1.4 s on the VM and 0.14 s when nothing
-asks. If a text or a file that the compiler can read asks one, every
-function observes that calls something the compiler doesn't know.
+asks. If the lambda is a parameter's default, or the function can also run `eval` text, a
+call takes up to twice as long as on the VM. If a text or a file that the compiler can
+read asks one, every function observes that calls something the compiler doesn't know.
 
 **Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056`,
 `t1089`–`t1091`, `t1206`, `t1312`, `t1346`, `t1348`, `t1352`, `t1354`–`t1358`,
-`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388`, `t1390` and `t1391`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
+`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388` and `t1390`–`t1395`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
 The compiler before this fix gives wrong answers in `t999`, `t1003` and `t1004`, crashes
 in the last, and refuses the others up to there.
 
@@ -4078,6 +4091,8 @@ element. A loop over a byte_buffer checks once, before its first pass, that it i
 (`aot_bytes_len`), and then reads the bytes directly; in a loop over a buffer every
 read checks the type and the bounds (`aot_buf_get_i`). (An early version took every
 other integer source for a byte_buffer; DMG ran into it, 400 random programs hadn't.)
+A loop over the name of a `double` only uses that variable if it walks floats. Otherwise,
+as in `local q is 0.5`, then `for q in range of 4`, it has one of its own (`t1396`).
 
 **What it doesn't reach.** Variables of the program's top level stay in the
 environment, except loop variables and simple counters, although their kind is

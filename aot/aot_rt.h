@@ -293,6 +293,7 @@ static void aot_scope_end(Value *defs);
  * starts from there (aot_call_vm_builtin). */
 typedef struct AotHandler {
     AotForOwned own; Env *env, *outer; int frame;
+    int defines;                        /* the call has defined a function */
 #ifdef AOT_TEXT_CHECKS
     const struct AotHidden *hidden;     /* what its texts don't find: see aot_eval */
     Env *vars;                          /* the environment of these, if they have one */
@@ -309,6 +310,7 @@ static void aot_env_owner_drop(AotForOwned *r);
  * name (aot_call_env), in the same chain and for the same reason. */
 typedef struct AotCallEnv { AotForOwned own; Env *env; } AotCallEnv;
 static EigsSlot aot_call_env_mark;
+static EigsSlot aot_text_call_mark;         /* for aot_text_call_keep */
 static void aot_call_env_end(Env *e);
 static inline void aot_for_owned_begin(AotForOwned *r, EigsSlot *slot, Value *saved) {
     *r = (AotForOwned){aot_for_owned_top, aot_try_n, slot, saved};
@@ -322,7 +324,7 @@ static inline void aot_for_owned_drop(void) {
         Value *defs = scope->defs;
         scope->defs = NULL;
         aot_scope_end(defs);
-    } else if (AOT_ENV_OWNERS && (r->slot == &aot_handler_mark || r->slot == &aot_env_mark)) {
+    } else if (AOT_ENV_OWNERS && (r->slot == &aot_handler_mark || r->slot == &aot_env_mark || r->slot == &aot_text_call_mark)) {
         aot_env_owner_drop(r);
     } else if (r->slot == &aot_call_env_mark) {
         aot_call_env_end(((AotCallEnv *)r)->env);
@@ -420,6 +422,16 @@ static inline Env *aot_env_within(Env *inner, Env *outer) {
     return inner;
 }
 static inline void aot_env_defines(Env *e) { aot_env_hold(e, "__aot_defined", e); }
+/* `v` is a parameter of the call whose scope is `e`, and a C variable there. If it
+ * has a closure that holds `e`, or gets one, the two are a cycle in the VM. (The
+ * implicit parameter of a function that doesn't use it is NULL.) */
+static inline Env *aot_env_param(Env *e, const char *as, Value *v) {
+    if (!v || (v->type != VAL_LIST && v->type != VAL_DICT && v->type != VAL_FN)) return e;
+    if (env_has_local_unlocked(e, as)) return e;
+    val_incref(v);
+    env_set_local_owned(e, as, v);
+    return e;
+}
 /* A closure's own environment only serves its forwarder, which finds all it
  * needs there, so its parent can be the scope. */
 static inline Value *aot_closure_in(Env *e, Value *fn) {
@@ -1409,6 +1421,7 @@ static inline void aot_text_begin(AotHandler *h) {
     AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
     h->outer = f->module;
     h->env = NULL;
+    h->defines = 0;
     f->module = (Env *)((uintptr_t)h + 1);
 #ifdef AOT_TEXT_CHECKS
     f->texts = h;
@@ -1436,6 +1449,7 @@ static void aot_block_begin(AotHandler *h) {
     h->outer = f->module;
     f->module = h->env = env_new(around);
     h->env->is_loop_env = 1;    /* like OP_LOOP_ENV_FRESH */
+    h->defines = 0;
     aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
 }
 /* `name` is the source spelling, and the first name in the environment. */
@@ -1453,6 +1467,11 @@ static void __attribute__((unused)) aot_block_next(Env *e, const char *name, Val
     aot_set(e, name, v);
 }
 static inline void aot_handler_close(AotHandler *h) { aot_owned_close(&h->own); }
+/* aot_call_env_keep, in a function that can run text. */
+static inline void aot_text_call_keep(AotCallEnv *c, Env *e) {
+    c->env = e;
+    aot_for_owned_begin(&c->own, &aot_text_call_mark, NULL);
+}
 static void aot_env_saved_begin(AotEnvSaved *r, Env *env, const char *name, Value *saved) {
     r->env = env;
     r->name = name;
@@ -1462,7 +1481,21 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
     if (r->slot == &aot_handler_mark) {
         AotHandler *h = (AotHandler *)r;
         aot_error_frames[h->frame].module = h->outer;
-        if (h->env) env_decref(h->env);
+        if (h->env) {
+            /* In the VM the text's variables are in the scope of the call, and so
+             * in a cycle with that function. */
+            if (h->defines && aot_env_used(h->env)) aot_env_defines(h->env);
+            env_decref(h->env);
+        }
+    } else if (r->slot == &aot_text_call_mark) {
+        /* For the same reason, a closure that the text made holds the variables
+         * of the call. */
+        Env *own = ((AotCallEnv *)r)->env;
+        AotForOwned *h = r->prev;
+        while (h->slot != &aot_handler_mark) h = h->prev;
+        Env *text = ((AotHandler *)h)->env;
+        if (text && !aot_env_alone(text)) aot_env_hold(text, "__aot_around", own);
+        aot_call_env_end(own);
     } else {
         AotEnvSaved *e = (AotEnvSaved *)r;
         aot_set(e->env, e->name, r->saved);
