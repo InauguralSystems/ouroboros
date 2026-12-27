@@ -2,10 +2,11 @@
 """What calls and loops over numbers cost, in instructions (#422).
 
 A program in test/cost/ names the files /call-cost/begin and /call-cost/end
-around its work. cost/count_steps.c runs it compiled and counts every
-instruction between the two, so this needs neither perf nor valgrind. The
-counts are compared with ../call_budget.txt, in both directions. Programs
-called *_strict run with EIGS_STRICT=1.
+around its work. cost/count_steps.c runs it compiled and counts the instructions
+between the two, so this needs neither perf nor valgrind. It counts those of the
+program and of the runtime in it, not those of the C library, which differ from
+one version and CPU to the next. The counts are compared with ../call_budget.txt,
+in both directions. Programs called *_strict run with EIGS_STRICT=1.
 
 Exit status: 0 all in the budget, 1 not, 2 nothing was measured.
 """
@@ -74,15 +75,24 @@ def lanes_of(env):
     return 4 if '__AVX2__' in macros.stdout else 2
 
 
+def can_count():
+    return (platform.system(), platform.machine()) == ('Linux', 'x86_64')
+
+
+def build_counter(tmp):
+    counter = Path(tmp) / 'count_steps'
+    built = run(['gcc', '-O2', '-o', counter, COST / 'count_steps.c'])
+    if built.returncode:
+        raise NotMeasured('count_steps.c: ' + built.stderr[:400])
+    return counter
+
+
 def measure(eig, env):
-    if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
+    if not can_count():
         raise NotMeasured('counting instructions needs Linux on x86-64')
     counts = {}
     with tempfile.TemporaryDirectory() as tmp:
-        counter = Path(tmp) / 'count_steps'
-        built = run(['gcc', '-O2', '-o', counter, COST / 'count_steps.c'])
-        if built.returncode:
-            raise NotMeasured('count_steps.c: ' + built.stderr[:400])
+        counter = build_counter(tmp)
         for source in sorted(COST.glob('*.eigs')):
             binary = Path(tmp) / source.stem
             built = run(['bash', 'build.sh', source, binary], cwd=AOT, env=env)
@@ -97,6 +107,34 @@ def measure(eig, env):
                 raise NotMeasured(f'{source.stem}: ' + (steps.stdout + steps.stderr)[:400])
             counts[source.stem] = int(steps.stdout)
     return counts
+
+
+# With `b` the C library copies more bytes, with `p` the loop makes more passes.
+COUNTED = """
+#include <string.h>
+#include <unistd.h>
+static char from[65536], to[65536];
+int main(int argc, char **argv) {
+    char more = argc > 1 ? argv[1][0] : 0;
+    volatile size_t bytes = more == 'b' ? sizeof to : 1;
+    volatile long passes = more == 'p' ? 2000 : 1000;
+    access("/call-cost/begin", F_OK);
+    for (long pass = 0; pass < passes; pass++) ;
+    memcpy(to, from, bytes);
+    return access("/call-cost/end", F_OK) == 0;
+}
+"""
+
+
+def check_counter():
+    """The counter counts the program's own instructions and leaves out the C library's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        counter, source, program = build_counter(tmp), Path(tmp) / 'counted.c', Path(tmp) / 'counted'
+        source.write_text(COUNTED)
+        assert run(['gcc', '-O1', '-o', program, source]).returncode == 0
+        plain, bytes_more, passes_more = (int(run([counter, program, *more]).stdout) for more in ([], ['b'], ['p']))
+        assert bytes_more == plain, (plain, bytes_more)
+        assert 2000 <= passes_more - plain <= 10000, (plain, passes_more)
 
 
 def selftest():
@@ -129,6 +167,9 @@ def selftest():
             cases += 1
         else:
             raise AssertionError(f'accepted the programs {sorted(counts)}')
+    if can_count():
+        check_counter()
+        cases += 1
     print(f'PASS: call cost selftests cases={cases}')
 
 

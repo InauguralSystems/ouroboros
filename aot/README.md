@@ -630,7 +630,8 @@ dict. `--dump-inference` prints what each variable became.
 
 `fib(32)` runs **~50× over the VM**. `call_budget.txt` declares what a call, a
 scan of a buffer, a `range` loop and a call of a function that could run `eval`
-text cost in instructions, and `test/call_cost.py` checks it.
+text cost in instructions, without those of the C library, and `test/call_cost.py`
+checks it.
 
 **Buffer params.** Kernels such as `scale(out, src, k)` in `test/t15_buffunc`
 receive their buffers as `Value*`. `k` is a C number when every call passes the
