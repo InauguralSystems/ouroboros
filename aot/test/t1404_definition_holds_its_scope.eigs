@@ -1,0 +1,77 @@
+# A nested function that is used as a value holds the scope that it was defined in,
+# like a lambda. As long as something has the function, a bare predicate can ask about
+# the variables there, also after the collector has run.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+keep is []
+define busy(i) as:
+    local w is null
+    define other(x) as:
+        return x
+    return other of i
+define after(at) as:
+    print of (ask of at)
+    for i in range of 100:
+        busy of i
+    print of (ask of at)
+
+define returned(n) as:
+    local v is n
+    define inner(x) as:
+        return x
+    v is v / 2
+    return inner
+append of [keep, returned of 8]
+after of "returned"
+define in_a_list(n) as:
+    local v is n
+    define inner(x) as:
+        return x
+    v is v / 2
+    return [inner, 1]
+append of [keep, in_a_list of 8]
+after of "in a list"
+define with_a_lambda(n) as:
+    local v is n
+    define inner(x) as:
+        return x
+    v is v / 2
+    return [inner, (y) => y]
+append of [keep, (with_a_lambda of 8)[0]]
+after of "with a lambda"
+define in_a_loop(n) as:
+    local v is n
+    for i in range of 2:
+        define inner(x) as:
+            return x
+        append of [keep, inner]
+        v is v / 2
+    return v
+in_a_loop of 8
+after of "in a loop"
+define uses_a_variable(n) as:
+    local v is n
+    local step is 3
+    define inner(x) as:
+        return x + step
+    v is v / 2
+    return inner
+append of [keep, uses_a_variable of 8]
+after of "uses a variable"
+print of ((keep[(len of keep) - 1]) of 4)
+define only_parameters(f) as:
+    define inner(x) as:
+        return x
+    return inner
+append of [keep, only_parameters of (returned of 8)]
+after of "only parameters"
+
+# Not used as a value, or no longer.
+define called(n) as:
+    local v is n
+    define inner(x) as:
+        return x
+    v is v / 2
+    return inner of v
+print of (called of 8)
+after of "called"

@@ -294,6 +294,8 @@ static void aot_scope_end(Value *defs);
 typedef struct AotHandler {
     AotForOwned own; Env *env, *outer; int frame;
     int defines;                        /* the call has defined a function */
+    int nparams;                        /* of `params`, those of the call (aot_env_param) */
+    const struct AotParam { const char *as; Value *value; } *params;
 #ifdef AOT_TEXT_CHECKS
     const struct AotHidden *hidden;     /* what its texts don't find: see aot_eval */
     Env *vars;                          /* the environment of these, if they have one */
@@ -431,6 +433,14 @@ static inline Env *aot_env_param(Env *e, const char *as, Value *v) {
     val_incref(v);
     env_set_local_owned(e, as, v);
     return e;
+}
+/* The variable of a comprehension, whose scope is `e`, has this value now. */
+static inline void aot_env_item(Env *e, EigsSlot item) {
+    Value *v = slot_is_heap(item) ? slot_as_ptr(item) : NULL;
+    if (v && v->type != VAL_LIST && v->type != VAL_DICT && v->type != VAL_FN) v = NULL;
+    if (v) val_incref(v);
+    else if (env_has_local_unlocked(e, "__aot_item")) v = make_null();
+    if (v) env_set_local_owned(e, "__aot_item", v);
 }
 /* A closure's own environment only serves its forwarder, which finds all it
  * needs there, so its parent can be the scope. */
@@ -1020,7 +1030,9 @@ static inline int aot_lane_buffer(EigsSlot s, double **data, int64_t *count) {
  * count where the address space is limited (`ulimit -v`): there the workers
  * keep the usual size, so that as many as before can start. A program without
  * recursion (AOT_RECURSES) doesn't need this, and its workers start faster
- * without: glibc doesn't keep stacks of that size for the next one. */
+ * without: glibc doesn't keep stacks of that size for the next one. But where
+ * closures hold their scopes (AOT_SCOPES_HELD), these can form a chain, and to
+ * free that takes about 130 bytes for each. */
 #define AOT_STACK_ROOM ((size_t)AOT_FRAMES_MAX * (24 << 10) + (1 << 20))
 /* What stays free of a stack: for the runtime, and to raise the error. */
 #define AOT_STACK_LEFT(size) ((size) / 4 < 256 << 10 ? (size) / 4 : 256 << 10)
@@ -1086,7 +1098,7 @@ static void aot_seed_random(void) {
 }
 static Env *aot_boot(EigsSrcBuf *main_file) {
     aot_seed_random();
-#ifdef AOT_RECURSES
+#if defined(AOT_RECURSES) || defined(AOT_SCOPES_HELD)
     aot_deep_stacks();
 #endif
     EigsState *st = eigs_open();           /* new + attach + init runtime + builtins */
@@ -1421,7 +1433,7 @@ static inline void aot_text_begin(AotHandler *h) {
     AotErrorFrame *f = &aot_error_frames[h->frame = aot_error_frame_n - 1];
     h->outer = f->module;
     h->env = NULL;
-    h->defines = 0;
+    h->defines = h->nparams = 0;
     f->module = (Env *)((uintptr_t)h + 1);
 #ifdef AOT_TEXT_CHECKS
     f->texts = h;
@@ -1449,7 +1461,7 @@ static void aot_block_begin(AotHandler *h) {
     h->outer = f->module;
     f->module = h->env = env_new(around);
     h->env->is_loop_env = 1;    /* like OP_LOOP_ENV_FRESH */
-    h->defines = 0;
+    h->defines = h->nparams = 0;
     aot_for_owned_begin(&h->own, &aot_handler_mark, NULL);
 }
 /* `name` is the source spelling, and the first name in the environment. */
@@ -1485,6 +1497,9 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
             /* In the VM the text's variables are in the scope of the call, and so
              * in a cycle with that function. */
             if (h->defines && aot_env_used(h->env)) aot_env_defines(h->env);
+            /* So are the parameters. */
+            for (int i = 0; i < h->nparams && !aot_env_alone(h->env); i++)
+                aot_env_param(h->env, h->params[i].as, h->params[i].value);
             env_decref(h->env);
         }
     } else if (r->slot == &aot_text_call_mark) {
@@ -1791,14 +1806,17 @@ static Value *aot_record_value(const AotNested *info, Value *rec) {
     return aot_make_closure(info->body, env);
 }
 
-/* Run a definition. Takes over the references in caps. */
-static void aot_define(AotScope *s, int at, const AotNested *info, int ncaps, const EigsSlot *caps) {
+/* Run a definition. Takes over the references in caps. `in` is the scope that
+ * the closure holds and is a variable of (aot_env_hold), or NULL. */
+static void aot_define(AotScope *s, int at, const AotNested *info, Env *in, int ncaps, const EigsSlot *caps) {
     Value *rec = aot_new_record(s->defs, info, ncaps, caps);
     EigsSlot fn = slot_null();
     if (info->by_value) {
         fn = slot_from_heap(aot_record_value(info, rec));
         aot_rec_link(rec, slot_as_ptr(fn), 1);
+        if (in) aot_closure_in(in, slot_as_ptr(fn));
     }
+    if (in) aot_env_defines(in);
     EigsSlot *defs = list_values_storage(s->defs) + AOT_SCOPE_DEFS + 2 * at;
     EigsSlot old_rec = defs[0], old_fn = defs[1];
     int locked = g_vm_multithreaded && !slot_is_null(old_rec);

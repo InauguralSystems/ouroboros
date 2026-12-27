@@ -1,0 +1,87 @@
+# `[a, b] is list` reads the elements and lets go of the list. If one of them is a
+# closure and its variable gets another value, nothing holds the scope of the call
+# any longer. A bare predicate after the call then finds no variable and answers
+# false. If something else has the closure, it still finds the last one.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+keep is []
+
+define dropped(n) as:
+    local v is n
+    [g, one] is [(x) => x + 1, 1]
+    g is 0
+    v is v / 2
+    v is v / 2
+    return v
+print of [dropped of 8, ask of "dropped"]
+define second(n) as:
+    local v is n
+    [one, g] is [1, (x) => x + 1]
+    g is one
+    v is v / 2
+    return v
+print of [second of 8, ask of "second"]
+define both(n) as:
+    local v is n
+    [f, g] is [(x) => x + 1, [(x) => x, n]]
+    f is 0
+    g is 0
+    v is v / 2
+    return v
+print of [both of 8, ask of "both"]
+define in_a_loop(n) as:
+    local v is n
+    for i in range of 3:
+        [g, w] is [(x) => x, i]
+        g is w
+        v is v / 2
+    return v
+print of [in_a_loop of 8, ask of "in a loop"]
+define number_and_text(n) as:
+    local v is n
+    [a, b, c] is [n + 1, "text", (x) => x]
+    c is a
+    v is v / 2
+    return [a, b, c, v]
+print of [number_and_text of 8, ask of "number and text"]
+
+# The closure stays, or the list does.
+define stays(n) as:
+    local v is n
+    [g, one] is [(x) => x + 1, 1]
+    v is v / 2
+    v is v / 2
+    return v
+print of [stays of 8, ask of "stays"]
+define kept_elsewhere(n) as:
+    local v is n
+    [g, one] is [(x) => x + 1, 1]
+    append of [keep, g]
+    g is 0
+    v is v / 2
+    return v
+print of [kept_elsewhere of 8, ask of "kept elsewhere"]
+define list_stays(n) as:
+    local v is n
+    local pair is [(x) => x + 1, 1]
+    [g, one] is pair
+    g is 0
+    v is v / 2
+    return v
+print of [list_stays of 8, ask of "the list stays"]
+
+# The values are the same as before.
+define values(xs) as:
+    [a, b, c] is xs
+    a is a + 1
+    append of [b, a]
+    return [a, b, c, xs]
+print of (values of ([1, [2], "x"]))
+print of (values of ([2.5, [], {"k": [1]}]))
+define wrong(xs) as:
+    try:
+        [a, b] is xs
+        return [a, b]
+    catch e:
+        return e.message
+print of [wrong of ([1, 2]), wrong of ([1, 2, 3]), wrong of 5, wrong of "ab"]

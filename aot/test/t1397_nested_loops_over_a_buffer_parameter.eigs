@@ -1,0 +1,51 @@
+# `y` is a parameter that also gets a buffer. A loop over its name gives the loop
+# around it its element back.
+define inner(y) as:
+    for y in [1, 2]:
+        for y in [7, 8]:
+            y is buffer of 3
+        print of y
+    return y
+print of (inner of "given")
+define declared(y) as:
+    for y in range of [1, 6, 2]:
+        for a in [1, 2]:
+            print of [a, y]
+            for y in [5, 6]:
+                local y is buffer of 2
+    return y
+print of (declared of null)
+define three(y) as:
+    for y in [1, 2]:
+        for y in ["b", "c"]:
+            for y in [[3]]:
+                y is buffer of 1
+            print of y
+        print of y
+    return y
+print of (three of [0])
+define elements(y) as:
+    if y == null:
+        y is buffer of 2
+    for y in [[1], [2, 3]]:
+        for y in y:
+            print of y
+        print of y
+    return y
+print of (elements of (buffer of 1))
+print of (elements of null)
+define left_early(y) as:
+    for y in [1, 2]:
+        for y in [7, 8]:
+            y is buffer of 3
+            if y[0] == 0:
+                break
+        print of y
+        try:
+            for y in [9]:
+                y is buffer of 4
+                throw of "stop"
+        catch e:
+            print of [e, type of y]
+    return y
+print of (left_early of [1])

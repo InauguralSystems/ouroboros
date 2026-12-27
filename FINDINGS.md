@@ -785,7 +785,8 @@ compiles-and-prints-garbage into a loud build error at `_byte`.
 **Buffer class guards.** The buf param class is inferred from usage, so
 an out-of-envelope input (string reaching a buf param — checksum's
 polymorphic `_blen`) misread the value union silently. A str/num literal
-to a buf param now throws at BUILD time; the aot_buf_* helpers type-check
+to a buf param now throws at BUILD time (no longer: the function can have a
+branch for it, F-OURO-54, `t1398`); the aot_buf_* helpers type-check
 at runtime (cold, predictable branch — in-envelope programs never take
 it): `h of s` with s a string global now dies "buffer op on a non-buffer
 value" instead of printing union garbage.
@@ -3047,9 +3048,9 @@ code gives such a loop a variable of its own, which those closures use
 one has a scope (EigenScript#3317). Compiled code gives that scope a variable of
 its own, set from the outer one on every pass (`inner_variables`, `t981`). The
 outer one is that of the nearest loop over the name; a loop further out can use
-it too (`scope_of_slot`, `t1377`). A refusal that rests on a VM bug lists the VM's
-output in `# VM:` lines, which the refusal tier compares, so a pin that fixes
-the bug fails there.
+it too (`scope_of_slot`, `t1377`), also if the name is a parameter's (`t1397`).
+A refusal that rests on a VM bug lists the VM's output in `# VM:` lines, which the
+refusal tier compares, so a pin that fixes the bug fails there.
 
 **Refused, each with a program in `aot/test/refuse/`:**
 
@@ -3424,15 +3425,21 @@ the calls apart.
   (`emit_observed_loop`).
 - *A function keeps the scope it was made in.* After a call or a pass that made
   a closure, a bare predicate can still ask about a variable there, because the
-  environment lives on (`aot_closure_in`, `aot_env_hold`, `held_env`). It holds
+  environment lives on (`aot_closure_in`, `aot_env_hold`, `held_env`). A nested
+  function that is used as a value does the same (`t1404`). It holds
   the scopes around that one as well, also those of loops over the same name
-  (`t1392`). What `eval` text assigns in a call is in an environment of its own here.
+  (`t1392`) and that of a comprehension with its variable (`aot_env_item`, `t1405`).
+  What `eval` text assigns in a call is in an environment of its own here.
   For the VM the two are one scope, so a closure that keeps one of them keeps the
   other, whether compiled code or the text made it (`aot_text_call_keep`, `t1393`).
   A closure in a parameter's default holds the call's environment too, although it is
   made before the call has one (`t1394`). Parameters are C variables, but the
   environment also holds the lists, dicts and functions in them: the closure can be in
-  one of these, and in the VM that is a cycle (`aot_env_param`, `t1395`).
+  one of these, and in the VM that is a cycle (`aot_env_param`, `t1395`, `t1406`, for
+  closures that a text makes `t1402`). So a function that makes a closure has an environment even
+  if it assigns nothing (`t1403`). `[a, b] is list` reads the elements without a second
+  reference to the list: that would leave the list, and a closure in it, to the collector
+  (`G_TAKEN_APART`, `t1401`).
 - *A variable that only a module-level `unobserved:` block of the main file
   uses*, and the block makes no call, is a slot in the VM. It has no history, no
   other file sees it, and it is null once, when the program starts: a loop around
@@ -3453,11 +3460,10 @@ as before. To observe for this case would make every call of such a function in 
 program with unknown code up to twice as expensive, and a loop over numbers in it ten
 times.
 
-Two shapes of a closure still keep too little, so that the answer is `false` earlier
-than in the VM. The inner lambda of `(a) => (b) => b` doesn't hold the scope that made
-the outer one. And if a nested function puts a closure into a list that is a parameter
-of the function around it, and that function assigns nothing itself, the scopes are
-gone together with the list.
+One shape of a closure still keeps too little, so that the answer is `false` earlier
+than in the VM: one that is made while a nested function or another lambda runs, such as
+the inner one of `(a) => (b) => b`. It holds the scope of that call, but not the one that
+the function around it was made in.
 
 The VM frees such a scope when its collector next runs, which depends on everything
 else the program made. Compiled code runs the same collector, but not at the same
@@ -3485,7 +3491,7 @@ read asks one, every function observes that calls something the compiler doesn't
 
 **Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056`,
 `t1089`–`t1091`, `t1206`, `t1312`, `t1346`, `t1348`, `t1352`, `t1354`–`t1358`,
-`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388` and `t1390`–`t1395`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
+`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388`, `t1390`–`t1395` and `t1401`–`t1406`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
 The compiler before this fix gives wrong answers in `t999`, `t1003` and `t1004`, crashes
 in the last, and refuses the others up to there.
 
@@ -4075,7 +4081,9 @@ above 2^53, and such parameters went back to `Value*`: each argument, local and
 variable what it can hold: "int", "float", "buf", "bytes", "num" (now one kind
 of number, now the other) or "any". It goes over all stores, returns, loops and
 calls of the program until nothing changes and starts from "nothing arrives
-here", so that a recursive function doesn't stand in its own way. A name that
+here", so that a recursive function doesn't stand in its own way. Where nothing has
+arrived at the end, in a function that nobody calls, it can be "any", and what depends
+on that is looked at once more (`t1399`). A name that
 something else can reach is "any": a function used as a value, a captured
 variable, a module's public name, a name in interpreted text. A parameter,
 result, local or loop variable with "int" becomes an `int64_t`, with "float" a
@@ -4087,12 +4095,16 @@ instructions.
 code of the same kind or goes through `aot_unbox_i64_owned` or
 `aot_unbox_f64_owned`, which check the box. The loops read what they walk without
 a box: `number_loop_source` decides by what is walked, not by the kind of the
-element. A loop over a byte_buffer checks once, before its first pass, that it is one
+element. That a function indexes a parameter in arithmetic makes it a C pointer, not a
+buffer: a loop over it only takes numbers if every call gives a buffer
+(`iter_yields_nums`, `t1400`), and a number that a call gives is boxed for it
+(`borrowed_name`, `t1398`). A loop over a byte_buffer checks once, before its first pass, that it is one
 (`aot_bytes_len`), and then reads the bytes directly; in a loop over a buffer every
 read checks the type and the bounds (`aot_buf_get_i`). (An early version took every
 other integer source for a byte_buffer; DMG ran into it, 400 random programs hadn't.)
-A loop over the name of a `double` only uses that variable if it walks floats. Otherwise,
-as in `local q is 0.5`, then `for q in range of 4`, it has one of its own (`t1396`).
+A loop over the name of a `double` only uses that variable if it walks floats, and the
+loops over this name in its body do too. Otherwise, as in `local q is 0.5`, then
+`for q in range of 4`, it has one of its own (`loop_yields_nums`, `t1396`, `t1399`).
 
 **What it doesn't reach.** Variables of the program's top level stay in the
 environment, except loop variables and simple counters, although their kind is
@@ -4112,7 +4124,9 @@ looks up the element of `xs[0].a is value` after it has evaluated the value
 `t1102_kind_learned_late`, `t1104_callee_order`,
 `t1105_builtin_name_bound`, `t1108_index_kinds`, `t1109_field_kinds`,
 `t1120_no_result`, `t1130_field_from_own_name`, `t1133_operand_order`,
-`t1138_index_of_field`, `t1134_field_kinds_unknown`, `t1290_copies_keep_their_kind`
+`t1138_index_of_field`, `t1134_field_kinds_unknown`, `t1396_loop_over_a_float_variable`,
+`t1398_float_variable_to_an_indexed_parameter`, `t1399_loops_of_other_kinds_inside`,
+`t1400_list_in_an_indexed_parameter`, `t1290_copies_keep_their_kind`
 (#457, #489, #499), `t1083_number_prototypes` with `number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.

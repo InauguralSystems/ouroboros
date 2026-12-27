@@ -1,0 +1,21 @@
+# A parameter that the function indexes in arithmetic can still get a list, and a
+# closure can be put into it. The closure holds the scope of the call, with this
+# parameter: a cycle, so a bare predicate finds the variable that was observed last
+# until the collector runs.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+define idle(a, b) as:
+    return a
+define put(xs, f) as:
+    append of [xs, f]
+    return 1
+define indexed(n, fs) as:
+    local v is n + fs[0] * 2
+    put of [fs, (x) => x]
+    v is v / 2
+    return v
+indexed of [8, [3]]
+print of (ask of "indexed")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "indexed, later")

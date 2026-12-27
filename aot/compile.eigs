@@ -3583,6 +3583,26 @@ define find_kinds(funcs, rest) as:
                 if readers[used] == null:
                     readers[used] is []
                 append of [readers[used], unit]
+    find_all_kinds of [units, readers]
+    # What nothing here gives a value can be anything, and what depends on it too.
+    for table in [g_module_kinds, g_result_kinds]:
+        for name in keys of table:
+            if table[name] == "":
+                table[name] is "any"
+                if readers[name] != null:
+                    for reader in readers[name]:
+                        reader.due is 1
+    for unit in units:
+        for name in keys of unit.own:
+            if (unit.own)[name] == "":
+                (unit.own)[name] is "any"
+                unit.due is 1
+    find_all_kinds of [units, readers]
+    return module_kinds of null
+
+# Look at the units that are due, and at those that read what changes, until
+# nothing changes any more.
+define find_all_kinds(units, readers) as:
     local working is 1
     loop while working == 1:
         working is 0
@@ -3594,11 +3614,6 @@ define find_kinds(funcs, rest) as:
                     if readers[name] != null:
                         for reader in readers[name]:
                             reader.due is 1
-    for table in concat of [[g_module_kinds, g_result_kinds], values of g_kinds]:
-        for name in keys of table:
-            if table[name] == "":
-                table[name] is "any"
-    return module_kinds of null
 
 # Give the parameters and results of one kind their C types. A parameter stays
 # a Value if the function asks what happened to it, or if a loop has a variable
@@ -4164,6 +4179,10 @@ define emit_val(node, nm, bt) as:
         # env), so aot_index_get(aot_get(...)) would fetch null — box the
         # aot_buf_get double instead (same VM index semantics, loud on error).
         local itgt is unwrap of node[1]
+        if (itgt[0] == "ident") and (itgt[1] == G_TAKEN_APART[0]):
+            # With another reference to it, it would outlive the statement and wait
+            # for the collector.
+            return "aot_index_get_ib(" + (cn of itgt[1]) + ", " + (str of (node[2])[1]) + ")"
         if (itgt[0] == "ident") and (bt[itgt[1]] == 1) and ((num_store_ok of [node[2], nm, bt]) == 1) and ((kind_in of [itgt, nm]) == "buf"):
             if (buffer_first of [itgt[1], node[2], nm, bt]) == 1:
                 return "make_float(" + (seq_buftgt of ["aot_buf_get", (read_cvar of itgt[1]), (emit_num of [node[2], nm, bt]), "", "double"]) + ")"
@@ -4192,10 +4211,16 @@ define emit_val(node, nm, bt) as:
         local cell is cell_of of node
         local holder is "__comp_" + (str of node[9])
         local scope is null
+        local own is ""
+        local around is G_BLOCK_ENVS[0]
         local unseen is G_UNSEEN[0]
         if cell == null:
             g_cur_for_slot[node[2]] is state + ".item"
             G_UNSEEN[0] is unseen + 1
+            if (g_last_asked == 1) and ((makes_closures of ["list", [node[1], node[4] or []]]) == 1):
+                # The closure holds the comprehension's scope, which has the variable.
+                own is open_block_env of holder
+                G_BLOCK_ENVS[0] is concat of [around, [holder]]
         else:
             scope is open_text_scope of [node[2], holder + ".env", cell, nm, bt]
         local guard is ""
@@ -4218,6 +4243,11 @@ define emit_val(node, nm, bt) as:
         local opening is "for (;;) { "
         local closing is "} "
         local bind is ""
+        G_BLOCK_ENVS[0] is around
+        if own != "":
+            opening is "{ " + own + " " + opening
+            closing is "} } "
+            bind is "aot_env_item(" + holder + ", " + state + ".item); "
         if cell == null:
             g_cur_for_slot[node[2]] is null
         else:
@@ -5055,8 +5085,11 @@ define emit_number_loop(node, ind, nm, bt) as:
     if ((cell_of of node) != null) or ((obs_name of name) == 1) or ((module_public of name) == 1):
         return ""
     local kind is (G_KIND_OWN[0])[name]
+    local given is kind_of_each of [node[2], nm]
     local shared is 1 - (owns_variable of node)
-    if (KIND_CTYPE[kind] == null) or ((kind_of_each of [node[2], nm]) != kind):
+    if given == "":
+        given is kind                                  # an empty list
+    if (KIND_CTYPE[kind] == null) or (given != kind):
         if (shared == 1) and (g_native_int[name] == 1):
             throw of ("AOT internal error: the integer '" + (shown_name of name) + "' gets another kind of value from a loop")
         return ""
@@ -5103,6 +5136,10 @@ define emit_number_loop(node, ind, nm, bt) as:
     note_loop_type of [name, KIND_CTYPE[kind]]
     return out + ind + "  }" + back + " }\n"
 
+# 1 if a closure can hold the scope that it was made in (aot_env_hold).
+G_SCOPES_HELD is [0]
+# The list that a destructuring assignment takes apart: its C variable's name.
+G_TAKEN_APART is [null]
 # Numbers of a list in the source that such a loop keeps on the C stack.
 NUMBERS_ON_STACK is 32
 # The C code before such a loop, which declares `_n` + own, the number of its
@@ -5131,6 +5168,8 @@ define number_loop_source(iter, own, nm, bt) as:
             out is out + count + "aot_range_count(" + (outer_env of []) + ", " + (str of (len of given)) + ", " + from + ", " + to + ", &_s" + own + ");"
             return [out, from + " + _k" + own + " * _s" + own]
     if n[0] == "list":
+        if (len of n[1]) == 0:
+            return [count + "0;", "0"]
         local array is KIND_CTYPE[kind] + " _v" + own + "[" + (str of (len of n[1])) + "]"
         local values is []
         local constant is 1
@@ -5209,6 +5248,12 @@ define with_params(env) as:
         param[2] is 1
         env is "aot_env_param(" + env + ", \"__aot_param" + (str of param[0]) + "\", " + param[1] + ")"
     return env
+# Can a parameter of this type be a list, a dict or a function? Indexing one in
+# arithmetic makes it "buf", also if it gets a list.
+define holds_values(ptype) as:
+    if (ptype == "gen") or (ptype == "dict") or (ptype == "buf"):
+        return 1
+    return 0
 # The environment that a closure made here holds because its scope can be asked
 # about later (aot_env_hold), as a C expression, or "". If text can make variables
 # in the call, a lambda holds those already (capture_handler).
@@ -5223,6 +5268,8 @@ define held_env() as:
             env is with_params of inner
         else:
             env is "aot_env_within(" + inner + ", " + env + ")"
+    if env != "":
+        G_SCOPES_HELD[0] is 1
     return env
 
 # 1 if text can run in calls of the function being emitted, and their variables
@@ -5230,6 +5277,7 @@ define held_env() as:
 define text_can_hold() as:
     if (g_last_asked == 0) or (G_EMIT_FN[0] == null) or (g_text_fns[(G_EMIT_FN[0])] == null):
         return 0
+    G_SCOPES_HELD[0] is 1
     return 1
 # The C statement that hands the call's environment over to the chain of owners.
 define keep_call_env() as:
@@ -6444,9 +6492,11 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         local whole is emit_val of [node[2], nm, bt]
         local ds is ind + "{ Value* " + (cn of dn) + " = " + (before_store of ["Value*", whole, [whole]]) + "; aot_destructure_check(" + (cn of dn) + ", " + (str of (len of node[1])) + ");\n"
         local dnames is node[1]
+        G_TAKEN_APART[0] is dn
         for di in range of (len of dnames):
             local delem is ["index", ["ident", dn], ["num", di]]
             ds is ds + (emit_stmt of [["assign", dnames[di], delem], ind + "    ", nm, bt])
+        G_TAKEN_APART[0] is null
         ds is ds + ind + "    val_decref(" + (cn of dn) + ");\n" + ind + "}\n"
         g_dict[dn] is old_dict
         return ds
@@ -6455,10 +6505,10 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         # captured Value, so mutation through the capture stays live, matching
         # the VM's closure (ouroboros#293, #424).
         local home is g_nst_home[node[1]]
-        local made is ind + "aot_define(&__sc_" + home[0] + ", " + (str of home[1]) + ", &__nst_" + (cn of node[1]) + ", " + (capture_args of [node[2], nm, bt]) + ");\n"
         local held is held_env of null
-        if held != "":
-            made is made + ind + "aot_env_defines(" + held + ");\n"
+        if held == "":
+            held is "NULL"
+        local made is ind + "aot_define(&__sc_" + home[0] + ", " + (str of home[1]) + ", &__nst_" + (cn of node[1]) + ", " + held + ", " + (capture_args of [node[2], nm, bt]) + ");\n"
         if (text_can_hold of null) == 1:
             made is made + ind + "__text.defines = 1;\n"
         if (reads_definition of node[1]) == 1:
@@ -6788,7 +6838,7 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         if (obs_name of fvar) == 0:
             if G_CUR_FN[0] == "<module>":
                 _lsc_early is 1
-            elif (fresh_storage == 1) and ((iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1):
+            elif (fresh_storage == 1) and ((loop_yields_nums of [node, nm, bt]) != 1):
                 _lsc_early is 1
             elif (bt[fvar] == 1) or (g_dict[fvar] == 1) or (g_tensor[fvar] == 1):
                 # The function's variable is a typed pointer; leave it alone.
@@ -6798,18 +6848,19 @@ define emit_stmt_inner(node, ind, nm, bt) as:
             elif (gives_back == 1) and (fresh_storage == 0) and (nm[fvar] == 1):
                 # The function's variable is a C double, which the loop can only use
                 # for such numbers. It has to survive an error that leaves the loop.
-                if (iter_yields_nums of [(unwrap of fiter), nm, bt]) != 1:
+                if (loop_yields_nums of [node, nm, bt]) != 1:
                     _lsc_early is 1
                 elif g_cur_has_try == 1:
                     fresh_storage is 1
         if (_lsc_early == 0) and (fresh_storage == 0) and ((G_CUR_FN[0]) != "<module>"):
             if (g_cur_params[fvar] == 1) or ((G_BOUND_SO_FAR[0])[fvar] == 1) or (g_cur_active_for[fvar] == 1):
-                if g_genp[fvar] == 1:
+                if g_cur_for_slot[fvar] != null:
+                    # That of a loop around this one, whose variable this one uses too.
+                    fsv_kind is "forslot"
+                elif g_genp[fvar] == 1:
                     fsv_kind is "genp"
                 elif (obs_name of fvar) == 1:
                     fsv_kind is "env"
-                elif g_cur_for_slot[fvar] != null:
-                    fsv_kind is "forslot"
                 elif (g_forunbox[fvar] != null) or (g_cur_params[fvar] == 1) or (nm[fvar] == 1):
                     fsv_kind is "num"
                 elif (g_lowerloc == 1) and (g_envloc[fvar] == 1):
@@ -10647,6 +10698,24 @@ define discard_actuals(elems, nm, bt) as:
         pre is pre + "val_decref(" + (emit_val of [elems[k], nm, bt]) + "); "
     return pre
 
+# The value of the name `ident` for a parameter that is a C pointer. The callee
+# borrows it, so nothing is counted unless it is made here.
+define borrowed_name(ident, nm, bt) as:
+    local name is ident[1]
+    # A buffer, matrix, dict or generic parameter is a C pointer.
+    if (bt[name] == 1) or (g_tensor[name] == 1) or (g_dict[name] == 1) or (g_genp[name] == 1):
+        return checked_local of [name, (cn of name)]
+    if (nm[name] == 1) and ((obs_name of name) == 0):
+        # A number in a C variable isn't in the environment. An observed one is
+        # there, and nowhere else: `nm` only says that it is a number.
+        g_stmt_tmp_used is 1
+        return "aot_tmp(make_float(" + (emit_num of [ident, nm, bt]) + "))"
+    if g_func_names[name] == 1:
+        # Nor is a compiled function (round 99).
+        g_stmt_tmp_used is 1
+        return "aot_tmp(" + (emit_val of [ident, nm, bt]) + ")"
+    return env_readb of name
+
 # Args for a call. A nested function takes its closure's record first,
 # resolved before the arguments as any callee is.
 define emit_args(node, fname, nm, bt) as:
@@ -10745,103 +10814,28 @@ define emit_source_args(node, fname, nm, bt) as:
             # A native integer also needs an owned box at this boundary.
             g_stmt_tmp_used is 1
             s is "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
+        elif actual[0] == "ident":
+            s is borrowed_name of [actual, nm, bt]
         elif (ptypes[k]) == "buf":
-            # a buffer arg is a Value*: a plain ident -> its C name; anything
-            # else -> a value the statement owns, because the callee borrows it.
-            local be is unwrap of elems[k]
-            if be[0] == "ident":
-                # Buffers, matrices and generic parameters are C pointers.
-                # Other boxed values are borrowed from their frame storage.
-                if (bt[be[1]] == 1) or (g_tensor[be[1]] == 1) or (g_genp[be[1]] == 1):
-                    s is s + (checked_local of [be[1], (cn of be[1])])
-                elif g_func_names[be[1]] == 1:
-                    # A function is not in the environment, as below.
-                    g_stmt_tmp_used is 1
-                    s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
-                else:
-                    s is s + (env_readb of be[1])
-            elif be[0] == "num":
-                # a NUMBER to a buf param is a genuine misread — loud.
-                throw of ("AOT: '" + (module_fn_name of fname) + "' expects a buffer/string argument, got a num literal")
+            g_stmt_tmp_used is 1
+            s is "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
+        else:
+            # (round 170, #204) pass BORROWED when the argument is a dot read of a
+            # live base or `c[k]` on a proven list: the callee takes the parameter
+            # borrowed, and the owned fallback below was never released (a
+            # refcount that only grew). A nested function shares the caller's
+            # variables and can replace that very field, so it gets its own
+            # reference.
+            local abw is ""
+            if g_nst_home[fname] == null:
+                abw is emit_borrow_arg of [elems[k], nm, bt, elems]
+            if abw != "":
+                s is s + abw
             else:
+                # (round 171, #204 half 2) an owned temporary for a borrowed
+                # parameter: released at the end of the statement.
                 g_stmt_tmp_used is 1
                 s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
-        else:
-            # pass the tensor/dict/generic Value BORROWED (callee doesn't consume
-            # it): an ident reads the env without an incref (no per-call leak in
-            # the hot path); any other argument is released with the statement.
-            local te is unwrap of elems[k]
-            if te[0] == "ident":
-                # a buffer/matrix/dict/generic param or C global is a Value* by
-                # name. Other boxed arguments borrow from storage.
-                if (bt[te[1]] == 1) or (g_tensor[te[1]] == 1) or (g_dict[te[1]] == 1) or (g_genp[te[1]] == 1):
-                    s is s + (checked_local of [te[1], (cn of te[1])])
-                elif (nm[te[1]] == 1) and ((obs_name of te[1]) == 0):
-                    # A NUMERIC C variable is not in the env either -- the same
-                    # hazard the line above names for buffers, one type over.
-                    #
-                    # THE g_observed GUARD IS LOAD-BEARING and was missing when
-                    # this arm was written. `nm[x] == 1` means "inferred
-                    # numeric", NOT "is a live C double": under g_observed
-                    # numeric names live in the ENV (aot_observe_num), which is
-                    # the invariant emit_num states on its own ident arm and
-                    # which the module decl loop enforces by emitting no
-                    # `static double` at all. Asserting the opposite produced a
-                    # SILENT WRONG VALUE -- a frame local declared `double
-                    # eig_m = 0` and never written, so the call passed
-                    # make_float(0):
-                    #
-                    #   VM  hi / 0 / 42 / ...     AOT  hi / 0 / 0 / ...
-                    #   both rc 0, no diagnostic
-                    #
-                    # and at module scope, where no decl exists, a gcc error on
-                    # an undeclared `eig_m`. Under g_observed the env read below
-                    # is correct, because that is where the value actually is.
-                    # Passing one to a boxed parameter emitted an env read for a
-                    # name that only exists as a C double:
-                    #
-                    #   n is null / m is 21 / g of n / g of m
-                    #   VM   null-arm / 42       AOT  ... then "undefined
-                    #                                 variable 'm'", rc 1
-                    #
-                    # Only reachable once a parameter is boxed on evidence from
-                    # ANOTHER call site, which is why it surfaced the moment
-                    # `null` became boxed evidence: the two call sites disagree
-                    # about the C type and the boxed one wins. The box is
-                    # released with the statement (#286).
-                    g_stmt_tmp_used is 1
-                    s is s + "aot_tmp(make_float(" + (emit_num of [te, nm, bt]) + "))"
-                elif g_func_names[te[1]] == 1:
-                    # (round 99) a compiled function's NAME is not an env
-                    # binding either -- the fifth "not in the env" regime,
-                    # formalized in emit_val one screen away in round 98 and
-                    # missing from this enumeration. The env read can only
-                    # miss, so passing a function by name to a user function
-                    # died "undefined variable 'g'" at runtime, after
-                    # arbitrary stdout, on programs the VM runs. emit_val
-                    # already emits the right thing: a counted reference to
-                    # the function's value, released with the statement.
-                    g_stmt_tmp_used is 1
-                    s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
-                else:
-                    s is s + (env_readb of te[1])
-            else:
-                # (round 170, #204) pass BORROWED when the argument is a dot read of a
-                # live base or `c[k]` on a proven list: the callee takes the parameter
-                # borrowed, and the owned fallback below was never released (a
-                # refcount that only grew). A nested function shares the caller's
-                # variables and can replace that very field, so it gets its own
-                # reference.
-                local abw is ""
-                if g_nst_home[fname] == null:
-                    abw is emit_borrow_arg of [elems[k], nm, bt, elems]
-                if abw != "":
-                    s is s + abw
-                else:
-                    # (round 171, #204 half 2) an owned temporary for a borrowed
-                    # parameter: released at the end of the statement.
-                    g_stmt_tmp_used is 1
-                    s is s + "aot_tmp(" + (emit_val of [elems[k], nm, bt]) + ")"
         argl is (append of [argl, s])
     # The arity check leaves only defaulted slots to fill. Zero is the
     # dummy for both numeric and pointer parameters until the prologue.
@@ -10919,10 +10913,11 @@ define dump_scan(node, cur, lines, forvars) as:
 # range (the builtin, not a user shadow) yields integers whatever its arg;
 # a C buffer holds doubles; a literal list qualifies when every element is
 # numeric (empty = zero iterations, trivially fine). A parameter that can be
-# anything stays that, also when the function gives it a buffer.
+# anything stays that, also when the function gives it a buffer. If `bt` has a
+# parameter because of its use, as in `xs[0] * 2`, it can be a list too.
 define iter_yields_nums(fiu, nmv, bt) as:
     if fiu[0] == "ident":
-        if (bt[fiu[1]] == 1) and (g_genp[fiu[1]] != 1):
+        if (bt[fiu[1]] == 1) and (g_genp[fiu[1]] != 1) and ((kind_in of [fiu, nmv]) == "buf"):
             return 1
         return 0
     if fiu[0] == "list":
@@ -10932,6 +10927,27 @@ define iter_yields_nums(fiu, nmv, bt) as:
                 return 0
         return 1
     return 0
+
+# Do this loop and those over its name in its body only give numbers that a C double
+# can hold? Those in the body can share its variable.
+define loop_yields_nums(node, nm, bt) as:
+    if (iter_yields_nums of [(unwrap of node[2]), nm, bt]) != 1:
+        return 0
+    local bound is {}
+    for inner in (for_loops of [node[3], []]):
+        if inner[1] == node[1]:
+            if (iter_yields_nums of [(unwrap of inner[2]), nm, bt]) != 1:
+                return 0
+            # The body can give the names in it another meaning.
+            if (len of (keys of bound)) == 0:
+                names_of_binders of [node[3], bound]
+                bound[node[1]] is null
+            local used is {}
+            collect_idents_all of [inner[2], used]
+            for name in keys of used:
+                if bound[name] == 1:
+                    return 0
+    return 1
 
 # Collect for-vars eligible for unboxing. acc[v]: 1 = every for-loop binding
 # v so far is eligible; 0 = POISONED (any ineligible loop binding v keeps the
@@ -11818,6 +11834,12 @@ define emit_function(fn, finfo, gnm, gbt) as:
         by_name is 1
         if (waits_for_predicate of body) == 1:
             g_envactive is 1
+    # So does a closure made here: it holds the parameters (with_params). A function
+    # that can run text has another one for that.
+    if (g_last_asked == 1) and (g_text_fns[name] == null) and ((len of [kind for kind in ptypes if (holds_values of kind) == 1]) > 0):
+        if (makes_closures of ["list", [body, (fn_defaults of fn) or []]]) == 1:
+            by_name is 1
+            g_envactive is 1
     for k in range of (len of banames):
         local elv is banames[k]
         local elp is 0
@@ -12260,11 +12282,19 @@ define emit_function(fn, finfo, gnm, gbt) as:
             decls is decls + "    " + (keep_call_env of null) + "\n"
     if g_last_asked == 1:
         for k in range of (len of params):
-            if ((ptypes[k] == "gen") or (ptypes[k] == "dict")) and ((envc of params[k]) != "__eigs_l"):
+            if ((holds_values of ptypes[k]) == 1) and ((envc of params[k]) != "__eigs_l"):
                 append of [G_CALL_PARAMS[0], [k, "__aot_param" + (str of k), 0]]
     local holds is ""
     if (stand_in == 1) and ((scope_held != "") or (g_text_fns[name] != null)):
         holds is "    if (__before->captured) { " + scope_held + (with_params of "__before") + "; }\n"
+    if (g_text_fns[name] != null) and ((len of G_CALL_PARAMS[0]) > 0):
+        # What text makes holds them too (aot_env_owner_drop).
+        G_SCOPES_HELD[0] is 1
+        local rows is []
+        for param in G_CALL_PARAMS[0]:
+            param[2] is 1
+            append of [rows, "{\"__aot_param" + (str of param[0]) + "\", " + param[1] + "}"]
+        holds is holds + "    const struct AotParam __text_params[] = {" + (join of [rows, ", "]) + "}; __text.params = __text_params; __text.nparams = " + (str of (len of rows)) + ";\n"
     local bodyc is emit_stmts of [body, "    ", fnm, fbt]
     for param in G_CALL_PARAMS[0]:          # the body can have a C variable of that name
         if param[2] == 1:
@@ -18307,6 +18337,8 @@ define emit_program(ast) as:
     local defines is ["", "#define AOT_SPAWNS 1\n"][g_threads]
     if g_need_depth == 1:
         defines is defines + "#define AOT_RECURSES 1\n"
+    if G_SCOPES_HELD[0] == 1:
+        defines is defines + "#define AOT_SCOPES_HELD 1\n"
     if G_ENV_OWNERS[0] == 1:
         defines is defines + "#define AOT_ENV_OWNERS 1\n"
     if g_runner_values == 1:

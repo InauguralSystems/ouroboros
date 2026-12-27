@@ -1,0 +1,60 @@
+# A function that assigns nothing has a scope too: it holds the parameters. So does
+# a closure made there, and what the parameters hold lives as long as the closure.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+define idle(a, b) as:
+    return a
+keep is []
+define make(n) as:
+    local v is n
+    v is v / 2
+    return (x) => x + 1
+
+define wrap(f) as:
+    return (x) => x
+append of [keep, wrap of (make of 8)]
+print of (ask of "a closure is a parameter")
+define in_a_list(items) as:
+    return (x) => x
+append of [keep, in_a_list of ([make of 8, 1])]
+print of (ask of "in a list")
+define in_a_default(f, g is (x) => x) as:
+    return g
+append of [keep, in_a_default of (make of 8)]
+print of (ask of "in a default")
+define nested(f) as:
+    define inner(x) as:
+        return x
+    return inner
+append of [keep, nested of (make of 8)]
+print of (ask of "nested")
+define twice(f) as:
+    return wrap of f
+append of [keep, twice of (make of 8)]
+print of (ask of "through another call")
+
+# A cycle of a parameter and the closure.
+define put(d, f) as:
+    d.g is (x) => x
+    return 1
+put of [{}, make of 8]
+print of (ask of "cycle")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "cycle, later")
+
+# Nothing holds it.
+define result_only(f) as:
+    return f of 1
+print of (result_only of (make of 8))
+print of (ask of "result only")
+define first_only(f, g) as:
+    return f
+print of ((first_only of [(x) => x, make of 8]) of 4)
+print of (ask of "first only")
+define last(d, f) as:
+    d.g is (x) => x
+    d.g is null
+    return 1
+last of [{}, make of 8]
+print of (ask of "taken out")

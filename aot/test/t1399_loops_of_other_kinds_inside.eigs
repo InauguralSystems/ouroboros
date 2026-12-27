@@ -1,0 +1,78 @@
+# A loop over numbers, and in its body one over the same name that gives something
+# else or that nothing is known about.
+define of_a_float(y) as:
+    local q is y
+    for q in [0.5]:
+        for q in range of 2:
+            print of q
+        print of q
+    return q
+print of (of_a_float of 2.5)
+define texts(y) as:
+    local q is y
+    for q in [0.5, y]:
+        for q in ["a", null, [1]]:
+            print of q
+        print of q
+    return q
+print of (texts of 1.5)
+define of_a_buffer(b, y) as:
+    local q is y
+    for q in [0.25, 0.75]:
+        for q in b:
+            print of q
+        for q in (fill of [2, 0.5]):
+            print of q
+    return q
+print of (of_a_buffer of [(buffer of 2), 3.5])
+define before_it(y) as:
+    for q in [0.5]:
+        for q in range of 2:
+            print of q
+    local q is y
+    return q
+print of (before_it of 4.5)
+define another_meaning(y) as:
+    local q is y
+    for q in [0.5]:
+        for r in ["x", 2]:
+            for q in [r]:
+                print of q
+        print of q
+    return q
+r is 1.5
+print of (another_meaning of 5.5)
+define stopped(y) as:
+    local q is y
+    try:
+        for q in [0.5, 1.5]:
+            for q in ["a"]:
+                throw of "stop"
+    catch e:
+        print of [e, q]
+    for q in []:
+        for q in range of 2:
+            print of q
+    return q
+print of (stopped of 6.5)
+define empty(n) as:
+    for i in range of n:
+        for i in []:
+            print of i
+        print of i
+    return n
+print of (empty of 2)
+define unused(xs) as:
+    local total is 0
+    for i in range of 2:
+        for i in xs:
+            print of i
+        for i in [xs]:
+            total is i
+    return total
+define also_unused(xs) as:
+    for k in (unused of xs):
+        for k in range of 3:
+            print of k
+    return k
+print of "end"
