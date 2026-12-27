@@ -1,0 +1,45 @@
+# ouroboros#423: the compiler's own names cannot be spelled in a program, and
+# a function's variable hides a function or a module variable of its name.
+x__for1 is 5
+y is 0
+for x in range of 3:
+    y is y + x__for1
+print of y
+print of (report of y)
+__aot_destructure_1 is [9, 8]
+[a, b] is [__aot_destructure_1[1], __aot_destructure_1[0]]
+print of [a, b, __aot_destructure_1]
+define outer(n) as:
+    define inner(x) as:
+        return x + n
+    return inner of 1
+inner__in_outer is 7
+define uses(inner__in_outer) as:
+    return inner__in_outer + 1000
+print of [outer of 1, inner__in_outer, uses of 1]
+# A local with the name of a function.
+define size(v) as:
+    return v
+define shown(b) as:
+    local size is b
+    return size
+print of [size of 2, shown of 2]
+define sibling(k) as:
+    define extent(y) as:
+        return y + k
+    define other(b) as:
+        local extent is b * 2
+        return extent
+    return [extent of 1, other of 2]
+print of (sibling of 5)
+# A function kept in a local with the name of a module variable.
+label is str
+define apply(f, v) as:
+    local label is f
+    return label of v
+print of [apply of [len, "abc"], label of 12]
+define late(f, v) as:
+    local before is label of v
+    local label is f
+    return [before, label of v]
+print of (late of [len, "abcd"])

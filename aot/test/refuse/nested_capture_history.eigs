@@ -1,0 +1,11 @@
+# EXPECT: captures its value without its history
+# ouroboros#424: the captured variable's trajectory belongs to the call that
+# owns it. Answering from the capture would call it settled.
+define f(n) as:
+    local x is 1
+    x is 2
+    x is 3
+    define h(y) as:
+        return report of x
+    return h of 0
+print of (f of 7)

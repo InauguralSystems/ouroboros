@@ -1,0 +1,10 @@
+# EXPECT: Only one level of nesting is compiled
+# ouroboros#424: a function defined inside a nested function. Its captures can
+# belong to either level, and only one level of records is built.
+define outer(n) as:
+    define middle(m) as:
+        define inner(k) as:
+            return k + m + n
+        return inner of 1
+    return middle of 10
+print of (outer of 100)

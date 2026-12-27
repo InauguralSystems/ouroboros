@@ -1,0 +1,73 @@
+# t938 in a program that asks about its variables, where the VM keeps more of
+# them by name.
+near is "outside"
+define asked_about(n) as:
+    local b is n
+    define g(x, d is b) as:
+        return [x, d]
+    return [g of 0, what is b]
+print of (asked_about of 1)
+
+# Asked about in the loop's own function: the body has a scope.
+define asked_loop(n) as:
+    local out is []
+    for b in [n, n + 1]:
+        define g(x, d is b) as:
+            return [x, d]
+        append of [out, g of 0]
+        append of [out, what is b]
+    return out
+print of (asked_loop of 1)
+define loop_module(n) as:
+    local out is []
+    for near in range of 2:
+        define g(a, b is near) as:
+            return [a, b]
+        append of [out, g of 1]
+    return out
+print of [loop_module of 4, near]
+
+# A nested function reads a module variable while loops in the function around
+# it use the name for themselves.
+i is "module"
+define around_loops(n) as:
+    define g(x) as:
+        return i
+    local out is [g of 0]
+    for i in range of 2:
+        for i in ["a", "b"]:
+            append of [out, [i, g of 0]]
+        define h(x) as:
+            return [i, x]
+        append of [out, h of (g of 0)]
+    append of [out, g of 0]
+    for i in range of 5:
+        if i == 2:
+            break
+    return [out, i, g of 0]
+print of (around_loops of 4)
+print of [prev of i, report of i]
+
+# A default that names a variable it cannot see: compiled code keeps the
+# variables of a function that asks questions in the module's environment, and
+# the default used to find the last one there.
+define message_of(f) as:
+    try:
+        return f of 7
+    catch err:
+        return err.message
+define unseen(n) as:
+    local hidden is [n]
+    define g(a, d is hidden) as:
+        return [a, d]
+    return g
+define unseen_observed(n) as:
+    local hidden2 is n
+    define g(a, d is hidden2) as:
+        return [a, d]
+    print of (report of hidden2)
+    return g
+for make in [unseen, unseen_observed]:
+    first is make of 1
+    second is make of 2
+    print of [message_of of first, message_of of second, first of [7, 8]]

@@ -1,0 +1,3 @@
+# Companion module of nested_module_lambda_capture.
+define adder(n) as:
+    return (x) => x + n

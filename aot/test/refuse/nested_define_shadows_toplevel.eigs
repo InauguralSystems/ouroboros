@@ -1,9 +1,8 @@
-# EXPECT: collides with a top-level function
-# ouroboros#165 control: a nested define that shadows a REAL top-level
-# function stays refused. On the VM a reference BEFORE the nested define
-# resolves to the top-level one and a reference after it to the inner one
-# (prints 6 then 10, rc 0); the per-encloser rename that admits two
-# same-named PRIVATE helpers would redirect the early reference silently.
+# EXPECT: is used in 'f' at a point where its definition may not have run
+# ouroboros#165 control: a nested function with the name of a top-level one,
+# used before its definition has run. On the VM the first use finds the
+# top-level function and the second the nested one (prints [6, 10]); compiled
+# code gives the name one meaning in the whole function.
 define helper(d) as:
     return d + 1
 define f(x) as:

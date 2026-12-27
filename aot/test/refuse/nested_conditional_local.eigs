@@ -1,12 +1,12 @@
-# EXPECT: assigns enclosing name
+# EXPECT: its own `local x` may not have run
 #
 # A `local` declared CONDITIONALLY inside a nested define, followed by a bare
 # write to the same name.
 #
 # THE POINT OF THIS FIXTURE is the restriction on its sibling. t111 lets a
-# top-level `local` in a nested define count as the define's own name, so it is
-# no longer refused as outward mutation. That relaxation is only sound at the
-# TOP level, because `local` is not block-scoped inside a function body:
+# `local` in a nested define count as the define's own name, so it is not
+# refused as outward mutation. That is only sound for the uses the `local`
+# certainly runs before, because it is not block-scoped inside a function body:
 #
 #   define b(d) as: if d == 1: local x is 7 / x is 5
 #   b of 1  ->  the declaration ran; the outer x is untouched
@@ -18,7 +18,8 @@
 #
 # Without this fixture the obvious generalisation of t111's fix — seed every
 # `local` name in the body — passes every gate and silently reintroduces the
-# outward write the guard exists to stop.
+# outward write the guard exists to stop. (t934 has the conditional ones that
+# do compile: every use is on the branch that declares the name.)
 
 define f(y) as:
     local x is 100

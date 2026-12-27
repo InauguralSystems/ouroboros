@@ -1,0 +1,52 @@
+# A `catch` whose caught value `eval` text can reach, or that is observed,
+# keeps the value in an environment of its own. It is freed when the handler
+# ends: at its end, on `break`, `continue`, `return` and when an error leaves
+# it, and later when a closure made there still holds it.
+kept is [0, 0, 0]
+define ends(n, t) as:
+    try:
+        throw of ([n])
+    catch e:
+        eval of "e is [e, 1]"
+        return len of (eval of t)
+define leaves(n, t) as:
+    for i in range of 3:
+        try:
+            throw of ([n, i])
+        catch e:
+            local got is eval of t
+            if i == 0:
+                continue
+            if i == n:
+                break
+            append of [e, got[0]]
+    return n
+define throws(n, t) as:
+    try:
+        try:
+            throw of ([n])
+        catch e:
+            eval of "append of [e, 2]"
+            throw of ([eval of t])
+    catch other:
+        return len of other
+define holds(n, t) as:
+    try:
+        throw of ([n, "held"])
+    catch e:
+        define g(q) as:
+            return eval of q
+        kept[n % 3] is g
+        e is [e]
+        return len of (g of t)
+total is 0
+for i in range of 500:
+    total is total + (ends of [i, "e"]) + (leaves of [i % 3, "e"]) + (throws of [i, "e"]) + (holds of [i, "e"])
+    try:
+        throw of {"k": i}
+    catch e:
+        local look is (z) => e
+        total is total + (len of (look of 0)) + (len of (eval of "[e]"))
+print of total
+for g in kept:
+    print of (g of "e")

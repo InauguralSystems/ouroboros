@@ -1,0 +1,10 @@
+# EXPECT: can be read before its `local` has run, and the program asks about its history
+# ouroboros#441: the VM's variable has no history from before its `local`; the
+# compiled one would start with the function (VM: [<fn total>]).
+define total(xs) as:
+    return sum of xs
+define f(v) as:
+    if v > 1:
+        local total is v
+    return [prev of total]
+print of (f of 5)

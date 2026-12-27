@@ -1,0 +1,1 @@
+- A program whose threads read, pass on or call a module variable while another thread rebinds it no longer crashes. Compiled code could use the old value after it had been freed. While threads run, a loop that mostly reads module variables takes about 1.4 times as long as before.

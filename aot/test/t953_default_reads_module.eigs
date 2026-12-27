@@ -1,0 +1,36 @@
+# A parameter's default runs before the body, so a `local` in the body doesn't
+# hide the module's variable from it. The generated C didn't compile, or a nested
+# function's default read nothing.
+g is [1, 2]
+n is 5
+s is "text"
+define lists(x is g) as:
+    local g is [x, 1]
+    return [x, g]
+print of [lists of [], lists of 7, g]
+define numbers(x is n) as:
+    local n is x + 1
+    return [x, n]
+print of [numbers of [], numbers of 7, n]
+define strings(a, x is s) as:
+    local s is a + x
+    return [x, s]
+print of [strings of "a ", strings of ["b ", "c"], s]
+define outer(p) as:
+    define inner(x is g, y is [n, s]) as:
+        local g is x
+        local n is 9
+        local s is "own"
+        return [g, y, n, s]
+    return [inner of [], inner of 3]
+print of (outer of 1)
+define maybe(c, x is g) as:
+    if c > 1:
+        local g is "own"
+    return [x, g]
+print of [maybe of 1, maybe of 2]
+g is "changed"
+print of [lists of [], maybe of 1]
+import _default_reads_module
+print of [_default_reads_module.lists of [], _default_reads_module.lists of 3]
+print of [_default_reads_module.outer of 1, _default_reads_module.g]

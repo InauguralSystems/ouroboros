@@ -1,0 +1,114 @@
+# Text given to `eval` in a `catch` body sees the caught value and can assign
+# it, in the handler itself and in a function or lambda made there. Compiled
+# code ran the text at module level: it refused a program whose text named the
+# caught value or wasn't known at build time.
+import _eval_in_handler
+e is "module"
+try:
+    throw of "caught"
+catch e:
+    print of (eval of "e")
+code is "e"
+define computed(n) as:
+    try:
+        throw of "caught"
+    catch e:
+        return eval of code
+print of (computed of 1)
+print of [e, eval of code]
+
+run is eval
+define nested(t) as:
+    try:
+        throw of "boom"
+    catch e:
+        define g(q) as:
+            return eval of q
+        define h(q) as:
+            return run of q
+        local both is [g of t, h of t]
+        run of "e is [e]"
+        append of [both, g of t]
+        append of [both, h of t]
+        return both
+print of (nested of "e")
+print of (nested of "[e, 1]")
+define two_lambdas(t) as:
+    try:
+        throw of [1, 2]
+    catch e:
+        local f is (q) => [(x) => eval of x, q]
+        local inner is (f of t)[0]
+        eval of "append of [e, 3]"
+        return inner of t
+print of (two_lambdas of "e")
+for i in [1, 2, 3]:
+    try:
+        throw of i
+    catch e:
+        if i == 2:
+            continue
+        print of (eval of "e * 10")
+        if i == 3:
+            break
+print of (eval of "e")
+
+# an error thrown out of the handler, a handler in a handler, a callback
+define leaves(t) as:
+    try:
+        try:
+            throw of "inner"
+        catch e:
+            eval of "e is [e, 1]"
+            throw of e
+    catch other:
+        return [eval of t, eval of "other"]
+print of (leaves of "e")
+define shadows(t) as:
+    local out is []
+    try:
+        throw of "outer"
+    catch e:
+        try:
+            throw of "nested"
+        catch e:
+            append of [out, eval of t]
+            eval of "e is 7"
+            append of [out, e]
+        append of [out, eval of t]
+        append of [out, e]
+    return out
+print of (shadows of "e")
+define key(x) as:
+    try:
+        throw of x
+    catch e:
+        return eval of "0 - e"
+print of (sort_by of [[3, 1, 2], key])
+
+# what the text defines keeps the value of its own run
+kept is []
+define keeps(t) as:
+    for n in [1, 2]:
+        try:
+            throw of n
+        catch e:
+            eval of "define shown(x) as:\n    return [e, x]\nappend of [kept, shown]"
+            eval of "e is e + 100"
+            append of [kept, (x) => [e, x]]
+    return 0
+keeps of 0
+for f in kept:
+    print of (f of "arg")
+
+# the same in an imported module, whose `e` is another variable
+print of (_eval_in_handler.text of "e")
+print of (_eval_in_handler.after of "e")
+print of (_eval_in_handler.asks of "e")
+try:
+    throw of "at top"
+catch e:
+    print of (_eval_in_handler.after of "e")
+    print of (_eval_in_handler.text of "e")
+    print of (eval of "e")
+print of e

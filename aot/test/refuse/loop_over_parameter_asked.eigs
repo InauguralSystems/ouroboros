@@ -1,0 +1,14 @@
+# EXPECT: 'f' loops over 'v' and asks a question about it
+# VM: [7, 7, 7]
+# In the VM `v` is the parameter in the body of this loop, because a closure
+# there mentions a name (EigenScript#3311).
+base is 1
+define f(v) as:
+    local out is []
+    for v in [1, 2]:
+        define g(x) as:
+            return x + base
+        append of [out, what is v]
+    append of [out, v]
+    return out
+print of (f of 7)

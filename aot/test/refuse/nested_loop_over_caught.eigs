@@ -1,0 +1,21 @@
+# EXPECT: 'inner' loops over 'v' in a `catch v`, and 'c' has a variable of that name too
+# VM: [[1, 2, ["caught", 0], 0, 5], 3]
+# The loop has a scope of its own in the VM because the enclosing function has
+# the name when `inner` is compiled. After the definition it would have none.
+define c(z) as:
+    local v is 3
+    define inner(v) as:
+        local out is []
+        for u in [0]:
+            try:
+                throw of "caught"
+            catch v:
+                for v in [1, 2]:
+                    append of [out, v]
+                    u is "x"
+                append of [out, [v, u]]
+            append of [out, u]
+        append of [out, v]
+        return out
+    return [inner of z, v]
+print of (c of 5)

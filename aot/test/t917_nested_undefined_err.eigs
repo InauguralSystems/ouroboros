@@ -1,0 +1,9 @@
+# ouroboros#424: a nested function whose definition did not run in this call is
+# an undefined variable, also when an earlier call did run it.
+define choose(n) as:
+    if n > 5:
+        define picked(x) as:
+            return x + n
+    return picked of 1
+print of (choose of 9)
+print of (choose of 1)

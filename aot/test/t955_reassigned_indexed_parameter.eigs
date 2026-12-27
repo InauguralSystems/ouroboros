@@ -1,0 +1,81 @@
+# Assigning a parameter that the function also reads by index. The old value is
+# the caller's: it was freed, so the next use crashed or read freed memory.
+define scale(xs) as:
+    xs is [q * 2 for q in xs]
+    return xs[0] + 1
+data is [1, 2, 3]
+print of [scale of data, scale of data, scale of data, data]
+define literal(b) as:
+    b is [8, 5]
+    return b[0] + 1
+for v in [2, 3]:
+    print of (literal of v)
+define sometimes(b, n) as:
+    if n > 1:
+        b is [n, n]
+    b[0] is b[0] + 1
+    return b
+keep is [10, 20]
+print of [sometimes of [keep, 1], sometimes of [keep, 2], sometimes of [keep, 3], keep]
+define many(b, n) as:
+    local total is 0
+    for i in range of n:
+        b is [b[0] + 1, b[1] + i]
+        total is total + b[0] + b[1]
+    return [total, b]
+print of [many of [keep, 5], many of [keep, 0], keep]
+define same(b) as:
+    b is b
+    return b[1]
+print of [same of keep, same of keep, same of keep, keep]
+define grown(b) as:
+    b is buffer of 4
+    b[2] is 7
+    return b
+g1 is grown of keep
+g2 is grown of g1
+print of [g1, g2, g1[2] + g2[2], keep]
+define fresh(b) as:
+    b is sort of b
+    return b[0]
+print of [fresh of ([3, 1, 2]), fresh of keep, keep]
+define tail(b) as:
+    loop while (len of b) > 1:
+        b is b[1:]
+    return b[0]
+print of [tail of ([1, 2, 3]), tail of keep, keep]
+define raises(b) as:
+    b is [1, 2]
+    return b[9]
+for k in range of 3:
+    try:
+        raises of keep
+    catch e:
+        print of e.message
+print of keep
+define early(b, n) as:
+    b is [n, 0]
+    if b[0] > 1:
+        return b
+    b is [0 - n, 1]
+    return b[0]
+print of [early of [keep, 1], early of [keep, 2], keep]
+define outer(k) as:
+    define scale_by(xs) as:
+        xs is [xs[0] * k, xs[1] * k]
+        return xs[0] + xs[1]
+    local data is [1, 2]
+    return [scale_by of data, scale_by of data, scale_by of data, data]
+print of [outer of 3, outer of 4]
+define with_default(b is [4, 5], n is 1) as:
+    if n > 0:
+        b is [b[0] + n, b[1]]
+    return b[0] + b[1]
+print of [with_default of [], with_default of [[1, 2], 0], with_default of [keep, 3], keep]
+define looped(b) as:
+    local seen is [b[0]]
+    for b in [[1, 2], [3, 4]]:
+        append of [seen, b[1]]
+    append of [seen, b[0]]
+    return seen
+print of [looped of keep, looped of keep, keep]

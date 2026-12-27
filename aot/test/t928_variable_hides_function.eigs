@@ -1,0 +1,178 @@
+# ouroboros#441: a variable with the name of a top-level function. The
+# function keeps its meaning everywhere else, and in the function that
+# declares the variable until the `local` has run.
+load_file of "_shadow_fn.eigs"
+define total(xs) as:
+    return sum of xs
+define twice(x) as:
+    return x * 2
+define apply(f, x) as:
+    return f of x
+
+# The function's own result, under the function's name.
+define report_of(xs) as:
+    local total is total of xs
+    return f"{total} of {len of xs}"
+print of (report_of of [[1, 2, 3]])
+# A call of the variable.
+define run(f, x) as:
+    local total is f
+    return [total of x, (type of total)]
+print of [run of [len, "abc"], run of [twice, 4], run of [(x) => x - 1, 4]]
+define chained(xs) as:
+    local total is total of xs
+    local twice is twice of total
+    return [total, twice, apply of [((x) => x + 1), twice]]
+print of (chained of [[4, 5]])
+define copied(v) as:
+    local twice is twice
+    return [twice, [twice][0] of v]
+print of (copied of 4)
+define after_loop(v) as:
+    for twice in [v]:
+        print of twice
+    return twice
+print of (after_loop of 5)
+
+# Bound in one branch only: the function until then.
+define maybe(v) as:
+    if v > 0:
+        local twice is v + 0.5
+    return twice
+print of [maybe of 1, type of (maybe of 0), (maybe of 0) of 21]
+define in_loop(n) as:
+    local out is []
+    for i in range of n:
+        append of [out, type of twice]
+        local twice is i
+    append of [out, twice]
+    return out
+print of (in_loop of 3)
+define early(v) as:
+    match v:
+        case 1:
+            local twice is "one"
+        case _:
+            return twice of v
+    return twice
+print of [early of 1, early of 5]
+define fact(n) as:
+    if n < 2:
+        local fact is 1
+        return fact
+    return n * (fact of (n - 1))
+print of (fact of 6)
+
+# Loop, catch, comprehension and lambda variables, inside their bodies only.
+define loops(v) as:
+    local out is []
+    for twice in [1, 2]:
+        append of [out, twice + v]
+    append of [out, twice of v]
+    for total in ["a", "b"]:
+        twice_text is total + "!"
+        append of [out, twice_text]
+    append of [out, total of [v, v]]
+    append of [out, [twice + 1 for twice in [v]]]
+    append of [out, ((twice) => twice - 1) of v]
+    append of [out, twice of v]
+    return out
+print of (loops of 10)
+define caught(v) as:
+    local out is []
+    try:
+        throw of "stop"
+    catch twice:
+        append of [out, twice + "ped"]
+    append of [out, twice of v]
+    return out
+print of (caught of 3)
+define both(v) as:
+    local out is [twice of v]
+    local twice is "mine"
+    for twice in [7, 8]:
+        append of [out, twice]
+    append of [out, twice]
+    return out
+print of (both of 3)
+
+# Every way of using a variable reaches the variable.
+define uses(v) as:
+    local twice is [v, v]
+    twice[1] is twice[0] + 1
+    append of [twice, 9]
+    local total is {"n": 1}
+    total.n += v
+    total["m"] is twice[1:]
+    twice is [twice, total.n, f"{total.m}"]
+    local apply is 0
+    [apply, rest] is total.m
+    match apply:
+        case 6:
+            append of [twice, "six"]
+        case _:
+            append of [twice, rest]
+    return [twice, total, apply]
+print of (uses of 5)
+
+# Nested functions see whichever the name means around them.
+define inner_variable(v) as:
+    local twice is v + 1
+    define add(a) as:
+        return a + twice
+    return [add of 1, twice]
+print of (inner_variable of 4)
+define inner_function(v) as:
+    define add(a) as:
+        return a + (twice of v)
+    return [add of 1, ((a) => twice of a) of v]
+print of (inner_function of 4)
+define inner_loop(v) as:
+    local out is []
+    for twice in [1, 2]:
+        define add(a) as:
+            return a + twice
+        append of [out, add of v]
+    append of [out, twice of v]
+    return out
+print of (inner_loop of 4)
+define inner_own(v) as:
+    define add(a) as:
+        local twice is a + 1
+        return twice + v
+    return [add of 1, twice of v]
+print of (inner_own of 4)
+define with_default(x, f is twice) as:
+    local twice is f of x
+    return twice + 1
+print of [with_default of 5, with_default of [[5, 6], total]]
+
+# The module's own loop and catch variables, and functions that run meanwhile.
+define kind(x) as:
+    return type of twice
+for twice in [1, "s"]:
+    print of [twice, kind of 0]
+try:
+    throw of "module"
+catch total:
+    print of total
+print of [twice of 8, total of [1, 1]]
+
+# A function of a loaded file.
+define local_depth(v) as:
+    for depth in [v]:
+        print of depth
+    local depth is depth of v
+    return depth
+print of [local_depth of 4, use_local_fn of 1, use_global of 1, depth of 5]
+
+# The function as a value, in errors, and on another thread.
+print of [total, type of total]
+print of (dispatch of [[total, twice], 1, 21])
+print of (sort_by of [[3, 1, 2], twice])
+try:
+    print of (twice of null)
+catch e:
+    print of e.message
+worker is spawn of [twice, 50]
+print of (thread_join of worker)

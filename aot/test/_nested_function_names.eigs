@@ -1,0 +1,37 @@
+# Companion module of t952_nested_function_names.
+own is ["module", 1]
+define helper(a) as:
+    return ["module helper", a]
+define in_catch(n) as:
+    local out is []
+    try:
+        throw of "x"
+    catch e:
+        define c(x) as:
+            return x + n
+        define len(x) as:
+            return "nested len"
+        define helper(x) as:
+            return ["nested helper", x, n]
+        define own(x) as:
+            return "nested own"
+        append of [out, c of 1]
+        append of [out, len of [1, 2]]
+        append of [out, helper of 1]
+        append of [out, own of 1]
+    append of [out, len of [1, 2]]
+    append of [out, helper of 1]
+    append of [out, own]
+    try:
+        append of [out, c of 1]
+    catch e:
+        append of [out, e.message]
+    return out
+define in_loop(n) as:
+    local out is []
+    for i in [1, 2]:
+        define len(x) as:
+            return ["nested len", i, n]
+        append of [out, len of [5, 6, 7]]
+    append of [out, len of [5, 6, 7]]
+    return out

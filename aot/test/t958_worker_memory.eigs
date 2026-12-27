@@ -1,0 +1,21 @@
+# A worker costs the memory it uses. Each one used to clear 13 MB for its error
+# reports, so a hundred at once took over 1 GB. Linux only: the program asks the
+# shell for its own peak memory.
+define peak(x) as:
+    local shown is exec_capture of ["sh", "-c", "grep VmHWM /proc/$PPID/status | tr -dc 0-9"]
+    return num of shown[1]
+define waits(c, x) as:
+    local first is recv of c
+    return x + (len of (str of x))
+for round in range of 4:
+    gate is channel of 1
+    workers is [spawn of [waits, gate, n] for n in range of 100]
+    close_channel of gate
+    total is 0
+    for w in workers:
+        total is total + (thread_join of w)
+    print of total
+used is peak of 0
+if used < 300000:
+    used is "small"
+print of used

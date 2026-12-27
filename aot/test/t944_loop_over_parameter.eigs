@@ -1,0 +1,72 @@
+# Loops over a parameter's name that do not run into EigenScript#3311: only a
+# closure in the body uses the variable, the closure mentions nothing else, or
+# the uses have a binding of their own.
+base is 10
+define only_closure(q) as:
+    local out is []
+    for q in [1, 2]:
+        define g(x) as:
+            return x + q
+        append of [out, g of 1]
+    return [out, q]
+print of (only_closure of 7)
+define own_names(q) as:
+    local out is []
+    for q in [1, 2]:
+        define g(x) as:
+            return x * 2
+        append of [out, [q, g of 1]]
+    return [out, q]
+print of (own_names of 7)
+define bound_anew(q) as:
+    local out is []
+    for q in [1, 2]:
+        local f is (x) => x + base
+        for q in [3, 4]:
+            append of [out, q]
+        append of [out, [q for q in [8, 9]]]
+        append of [out, f of 1]
+    return [out, q]
+print of (bound_anew of 7)
+define a_local(n) as:
+    local r is n
+    local out is []
+    for r in [1, 2]:
+        local f is (x) => x + base
+        append of [out, [r, f of 1]]
+    return [out, r]
+print of (a_local of 7)
+
+# The parameter is indexed, has a field read or is used as a matrix elsewhere.
+define after(n) as:
+    local d is 1 + (n[-1])
+    for n in ["a", 2]:
+        n is [n, d]
+        print of n
+    return [d, n]
+print of (after of ([4, 5]))
+define nested(t) as:
+    local m is matmul of [t, t]
+    for t in [1, 2]:
+        for t in ["x"]:
+            print of t
+        print of t
+        if t == 1:
+            continue
+        break
+    return [m, matmul of [t, t]]
+print of (nested of ([[1, 2], [3, 4]]))
+define field(d) as:
+    local a is d.a + 1
+    for d in [{"a": 10}, {"a": 20}]:
+        a is a + d.a
+    d.a is a
+    return d
+print of (field of {"a": 1})
+define leaves(n) as:
+    local d is 1 + (n[0])
+    for n in [[1], [2]]:
+        if n[0] == 2:
+            return [n, d]
+    return n
+print of (leaves of ([4, 5]))

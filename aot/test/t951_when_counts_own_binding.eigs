@@ -1,0 +1,48 @@
+# `when is x` counts the assignments of one variable. A parameter, a loop
+# variable or a comprehension's variable that has the name of a module variable
+# used to count for that one as well.
+b is "module"
+define parameter(b, more is 7) as:
+    b is b + more
+    return [b, when is b, prev of b]
+print of (parameter of 1)
+print of (parameter of [1, 2])
+print of [when is b, prev of b, b]
+define over_parameter(b) as:
+    for b in [1, 2, 3]:
+        if b > 5:
+            return 0
+    return [b, prev of b]
+print of (over_parameter of 9)
+print of [when is b, prev of b, b]
+define loops(n) as:
+    local total is 0
+    for b in range of n:
+        b is b + 10
+        total is total + b
+    return [total, when is total]
+print of (loops of 3)
+print of [when is b, prev of b, b]
+for b in [10, 20, 30]:
+    b is b + 1
+print of [when is b, prev of b, b]
+print of [b * 2 for b in [5, 6, 7]]
+print of [when is b, prev of b, b]
+b is 2
+print of [when is b, prev of b, b]
+define nested(b) as:
+    b is [b]
+    define g(x) as:
+        return [x, b]
+    return [g of 1, when is b]
+print of (nested of 3)
+print of [when is b, prev of b, b]
+
+# Assigning a parameter has nothing to do with a module variable that gets its
+# name later. This was refused.
+define raise_by(late, step) as:
+    late is late + step
+    return late
+print of (raise_by of [5, 6])
+late is "module"
+print of [raise_by of [1, 2], late, when is late]

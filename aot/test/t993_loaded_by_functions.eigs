@@ -1,0 +1,62 @@
+# Files that functions load while the program runs.
+import _loaded_by_functions_m
+seen is "main"
+
+# In a function of an imported module, the file works on that module's
+# variables. Compiled code gave it the main program's.
+print of (_loaded_by_functions_m.reads of 1)
+print of [_loaded_by_functions_m.seen, seen]
+
+# A parameter named like a module variable isn't what the file means. Compiled
+# code stored the parameter in the module's variable first.
+define parameter(k) as:
+    load_file of "_loaded_by_functions_b.eigs"
+    return k
+k is 3
+print of (parameter of 7)
+print of k
+define fraction(n) as:
+    local k is n + 0.5
+    k is k * 2
+    load_file of "_loaded_by_functions_b.eigs"
+    return k
+print of (fraction of 2)
+print of k
+
+# Variables of the file that share the name of a function here. Compiled code
+# took them for calls of `item`, which may only run after `noted` has a value.
+define item(x) as:
+    noted is x
+    return noted
+define rows(q) as:
+    load_file of "_loaded_by_functions_c.eigs"
+    return 0
+rows of 1
+noted is 0
+print of (item of 4)
+print of noted
+
+# A file loaded by a parameter's default calls a function that the program
+# also uses for a variable.
+define twice(x) as:
+    return x * 2
+define hides(x) as:
+    local twice is x
+    return twice
+define run(n, unused is (load_file of "_loaded_by_functions_d.eigs")) as:
+    return n
+print of [hides of 1, run of 1]
+
+# Text that the file's function runs replaces a value that this program's
+# statement has already read. Compiled code went on with freed memory.
+w is "first value"
+define pair(a, b) as:
+    return [a, b]
+define load(q) as:
+    load_file of "_loaded_by_functions_e.eigs"
+    return 0
+define use(q) as:
+    return pair of [w, replaces of 0]
+load of 0
+print of (use of 0)
+print of w

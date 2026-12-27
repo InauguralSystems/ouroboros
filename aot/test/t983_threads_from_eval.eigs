@@ -1,0 +1,54 @@
+# A program can start threads from `eval` text only. Compiled code looked for
+# the name `spawn` in the program and otherwise left out what threads need: a
+# list was read on the wrong thread without the error the VM raises, and a
+# variable was read while another thread replaced it.
+go is eval of ("(f, a) => (sp" + "awn of [f, a])")
+items is [1, 2]
+define show(e) as:
+    if (type of e) == "dict":
+        return [e.kind, e.message]
+    return ["thrown", e]
+define reads(q) as:
+    try:
+        return len of items
+    catch e:
+        return show of e
+define grows(q) as:
+    try:
+        append of [items, q]
+        return items
+    catch e:
+        return show of e
+define make(q) as:
+    local xs is [q, 1]
+    define g(z) as:
+        try:
+            return [xs[0], z]
+        catch e:
+            return show of e
+    return g
+define replaces(q) as:
+    items is [q, q]
+    return "set"
+print of (thread_join of (go of [reads, 0]))
+print of (thread_join of (go of [grows, 0]))
+g is make of 5
+print of (thread_join of (go of [g, 0]))
+h is thread_join of (go of [make, 7])
+print of (h of 1)
+print of (thread_join of (go of [replaces, 3]))
+print of (reads of 0)
+print of (grows of 0)
+
+define total(look) as:
+    local n is 0
+    for i in range of 20000:
+        if (len of (look of 0)) > 0:
+            n is n + 1
+    return n
+for v in ["abc"]:
+    look is (z) => v
+    w is go of [total, look]
+    for i in range of 20000:
+        v is "x" + (str of i)
+    print of (thread_join of w)

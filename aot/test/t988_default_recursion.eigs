@@ -1,0 +1,29 @@
+# A function whose parameter default calls it again never comes to its body.
+# Compiled code counted calls only there, so the recursion ended in a
+# segmentation fault.
+define endless(q, w is (endless of 1)) as:
+    return 3
+define nested(k) as:
+    define g(q, w is (g of 1)) as:
+        return 3
+    return g of 2
+define down(n, r is (up of n)) as:
+    return r
+define up(n) as:
+    if n > 0:
+        return down of (n - 1)
+    return 0
+define attempt(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+print of (attempt of [endless, 2])
+print of (attempt of [nested, 1])
+print of (attempt of [down, 1000])
+print of (attempt of [down, 3000])
+define factorial(n) as:
+    if n < 2:
+        return 1
+    return n * (factorial of (n - 1))
+print of (factorial of 5)

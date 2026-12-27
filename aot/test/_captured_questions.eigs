@@ -1,0 +1,18 @@
+define locals(n) as:
+    local x is 1
+    x is n
+    x is n + 1
+    return [prev of x, what is x, when is x, who is x]
+define caught(n) as:
+    try:
+        throw of n
+    catch e:
+        e is n + 1
+        e is n + 2
+        return [prev of e, what is e, when is e, who is e]
+define looped(n) as:
+    local out is []
+    for v in [n, n + 5]:
+        v is v + 1
+        append of [out, [prev of v, what is v, when is v, who is v]]
+    return out

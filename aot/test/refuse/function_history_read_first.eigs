@@ -1,0 +1,19 @@
+# EXPECT: can be read before its `local` has run, and the program asks about its history
+# `early` only reads `total` where the `local` hasn't run, and the question is
+# asked at module level. The compiled variable starts with the function, which
+# the history then showed (VM: null and 1).
+# VM: ["fn", "fn"]
+# VM: null
+# VM: 1
+define total(xs) as:
+    return sum of xs
+define early(n) as:
+    local out is [type of total]
+    if n > 1:
+        local total is n * 2
+        append of [out, total]
+    append of [out, type of total]
+    return out
+print of (early of 1)
+print of (prev of total)
+print of (when is total)

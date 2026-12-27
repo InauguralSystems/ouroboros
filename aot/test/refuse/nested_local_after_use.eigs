@@ -1,4 +1,4 @@
-# EXPECT: assigns enclosing name
+# EXPECT: its own `local x` may not have run
 #
 # A `local` declaration that comes AFTER a write to the same name.
 #
@@ -17,7 +17,7 @@
 # The rule is DOMINANCE, not position: a declaration only makes the name the
 # define's own if it precedes every use of that name in the body. Its sibling
 # nested_conditional_local.eigs is the same principle one level out — a
-# declaration inside an `if` dominates nothing.
+# declaration inside an `if` does not dominate what follows the `if`.
 
 define f(y) as:
     local x is 100

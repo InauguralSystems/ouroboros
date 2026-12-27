@@ -1,0 +1,1 @@
+- A function in an imported module that assigns a variable no longer changes the program's variable of the same name when a function nested in it declares that name `local`.

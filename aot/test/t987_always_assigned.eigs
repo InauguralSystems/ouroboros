@@ -1,0 +1,163 @@
+# A `match` with a `case _` whose arms all assign a variable has assigned it
+# afterwards, and so has a `try` when its body and its handler do. Compiled
+# code took such a variable for one that may still be unbound and refused
+# the functions that write it.
+define load(q) as:
+    return {"a": 1}
+try:
+    config is load of 0
+catch e:
+    config is {}
+define reload(d) as:
+    config is d
+    define get(k) as:
+        return config[k]
+    return get of "a"
+print of (reload of {"a": 7})
+print of config
+mode is "fast"
+match mode:
+    case "fast":
+        speed is 2
+    case _:
+        speed is 1
+define faster(v) as:
+    speed is v
+    define g(d) as:
+        return speed + d
+    return g of 1
+print of [faster of 5, speed]
+if mode == "slow":
+    word is "s"
+else:
+    word is "f"
+define renamed(v) as:
+    word is v
+    define g(d) as:
+        return word + d
+    return g of "!"
+print of [renamed of "x", word]
+
+# the same for a local with a function's name
+define total(xs) as:
+    return sum of xs
+define by_match(k) as:
+    match k:
+        case 1:
+            local total is 4
+        case _:
+            local total is 5
+    total += 1
+    return total
+define by_try(k) as:
+    try:
+        local total is 10 // k
+        total += 1
+    catch e:
+        local total is 9
+    total += 1
+    return total
+print of [by_match of 1, by_match of 2, by_try of 0, by_try of 5]
+# a name in a `case` is a read
+define matched(k) as:
+    local out is []
+    for i in range of 2:
+        match k:
+            case total:
+                append of [out, "function"]
+            case _:
+                append of [out, "other"]
+        local total is 5
+    return out
+print of (matched of total)
+
+# A default of a nested function that reads a destructured variable.
+define in_branch(n) as:
+    if n > 0:
+        [base, other] is [10, 20]
+    define g(a, b is base) as:
+        return [a, b]
+    return g of n
+define before_branch(n) as:
+    [base, other] is [10, 20]
+    if n > 0:
+        base is 11
+    define g(a, b is base) as:
+        return [a, b]
+    return g of n
+define twice(n) as:
+    [base, other] is [10, 20]
+    if n > 0:
+        [base, other] is [11, 21]
+    define g(a, b is base) as:
+        return [a, b]
+    return g of n
+define after_branch(n) as:
+    if n > 0:
+        base is 9
+    [base, other] is [10, 20]
+    define g(a, b is base) as:
+        return [a, b]
+    return g of n
+define in_while(n) as:
+    loop while n > 0:
+        [base, other] is [10, n]
+        n is n - 1
+    define g(a, b is base) as:
+        return [a, b]
+    return g of 1
+define in_for(n) as:
+    for q in [1, 2]:
+        [base, other] is [10, n]
+    define g(a, b is base) as:
+        return [a, b]
+    return g of 1
+define in_match(n) as:
+    match n:
+        case 1:
+            [base, other] is [10, n]
+        case _:
+            pass is 1
+    define g(a, b is base) as:
+        return [a, b]
+    return g of 1
+for f in [in_branch, before_branch, twice, after_branch, in_while, in_for, in_match]:
+    try:
+        print of (f of 1)
+    catch e:
+        print of e.message
+
+# `catch:` binds `err`
+define quiet(n) as:
+    local r is 0
+    try:
+        r is n[0]
+    catch:
+        r is "none"
+    return r
+print of [quiet of 1, quiet of ["a"]]
+define leaves(n) as:
+    for i in [1, 2, 3]:
+        try:
+            throw of i
+        catch:
+            if i == n:
+                return ["out", i, err]
+            continue
+    return "end"
+print of [leaves of 2, leaves of 9]
+count is 1
+define with_function(n) as:
+    try:
+        throw of n
+    catch:
+        count is n
+        define g(a) as:
+            return [a + n, err]
+        return g of 1
+print of [with_function of 4, count]
+try:
+    throw of 1
+catch:
+    count is count + err
+print of count

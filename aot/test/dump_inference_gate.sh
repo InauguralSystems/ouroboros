@@ -118,7 +118,7 @@ for scope, role, nm, kind in rows:
         if hits:
             bad.append("%s %s '%s' is reported %s but gen.c observes it by name: %s"
                        % (scope, role, nm, kind, sorted(set(hits))[0]))
-        if not re.search(r'\b' + CTYPE[kind] + r'\s+eig_' + re.escape(nm) + r'\b', gen):
+        if not re.search(r'\b' + CTYPE[kind] + r'\s+eig_' + re.escape(nm) + r'(?![\w$])', gen):
             bad.append("%s %s '%s' is reported %s but gen.c declares no `%s eig_%s`"
                        % (scope, role, nm, kind, CTYPE[kind], nm))
     elif kind in ('observed-env', 'boxed-env'):

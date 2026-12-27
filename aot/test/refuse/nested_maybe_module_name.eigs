@@ -1,0 +1,13 @@
+# EXPECT: Whether that writes the module's variable or makes one of the function's own
+# ouroboros#424: the branch does not run, so `x` is f's own and the closure
+# keeps it (VM 5). Had it run, `x` would be the module's (VM 100).
+if (len of "") == 1:
+    x is 1
+define f(v) as:
+    x is v
+    define g(d) as:
+        return x + d
+    return g
+h is f of 5
+x is 100
+print of (h of 0)

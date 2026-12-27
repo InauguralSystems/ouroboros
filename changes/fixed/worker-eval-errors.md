@@ -1,0 +1,3 @@
+- An error in `eval` text on a worker thread reaches `thread_join`. In a compiled program it ended the whole program. An error in a function that a builtin called there gets the line of the join.
+- A thread can go as deep as in the interpreter: 4095 calls. Compiled programs stopped one call earlier.
+- The stack trace of an error in `eval` text names the compiled function that called `eval`, not `<module>`.

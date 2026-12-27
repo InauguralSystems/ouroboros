@@ -1,0 +1,1 @@
+- A function can be passed to a parameter that the callee also indexes, reads a field of or uses as a matrix, and called through it. That stopped with `undefined variable`, and so did calling a buffer, where the interpreter says `cannot call buffer`.

@@ -1,0 +1,118 @@
+# ouroboros#478: a list, dict or text builder belongs to the thread that made
+# it. Another thread that reads one from a module variable gets an error, also
+# after its owner has ended. A handle or a module it sees through a view.
+import _thread_owner
+xs is [1, 2, 3]
+d is {"k": 1}
+s is "text"
+box is null
+ch is channel of 2
+ch.note is "n"
+ch.num is 4
+
+define attempt(f) as:
+    try:
+        return f of 0
+    catch e:
+        return [e.kind, e.message]
+define on_worker(f) as:
+    return thread_join of (spawn of [attempt, f])
+
+define whole(q) as:
+    return xs
+define element(q) as:
+    return xs[1]
+define length(q) as:
+    return len of xs
+define field(q) as:
+    return d.k
+define set_field(q) as:
+    d.k is 5
+    return "written"
+define set_element(q) as:
+    xs[0] is 9
+    return "written"
+define loop_over(q) as:
+    local t is 0
+    for x in xs:
+        t is t + x
+    return t
+define grow(q) as:
+    append of [xs, 4]
+    return "appended"
+define compare(q) as:
+    return xs == [1, 2, 3]
+define kind_of(q) as:
+    return type of xs
+define comprehension(q) as:
+    return [x for x in xs]
+define in_callback(q) as:
+    return sort_by of [[3, 1], (z) => z * (len of xs)]
+define in_text(q) as:
+    return f"{xs}"
+define part(q) as:
+    return xs[0:2]
+define module_list(q) as:
+    return _thread_owner.size of 0
+for f in [whole, element, length, field, set_field, set_element, loop_over, grow, compare]:
+    print of (on_worker of f)
+for f in [kind_of, comprehension, in_callback, in_text, part, module_list]:
+    print of (on_worker of f)
+print of [xs, d]
+
+# No owner: numbers, strings and functions. Views: modules and handles.
+define text(q) as:
+    return s + "!"
+define use_channel(q) as:
+    send of [ch, 7]
+    return recv of ch
+define module_text(q) as:
+    return _thread_owner.name_of of 0
+define module_keys(q) as:
+    return sort of (keys of _thread_owner)
+define module_view(q) as:
+    local m is _thread_owner
+    return m.label
+define own_field(q) as:
+    local h is ch
+    h.mine is 5
+    return [h.mine, h._channel_id == ch._channel_id]
+define has_note(q) as:
+    return [has_key of [ch, "note"], len of (keys of ch)]
+for f in [text, use_channel, module_text, module_keys, module_view, own_field, has_note]:
+    print of (on_worker of f)
+define note(q) as:
+    return ch.note
+define note_by_index(q) as:
+    return ch["note"]
+define number(q) as:
+    return ch.num + 1
+define missing(q) as:
+    return ch.nothing
+define condition(q) as:
+    if ch.note == "n":
+        return "yes"
+    return "no"
+define add_to(q) as:
+    ch.num += 1
+    return ch.num
+for f in [note, note_by_index, number, missing, condition, add_to]:
+    print of (on_worker of f)
+print of [ch.note, ch.num, ch.nothing]
+
+# What a worker made stays its own, unless thread_join hands it over.
+print of (thread_join of (spawn of [(x) => [x, [x]], 5]))
+define keep(q) as:
+    box is [q]
+    return len of box
+print of (on_worker of keep)
+define look(q) as:
+    return box
+print of (attempt of look)
+print of (on_worker of look)
+try:
+    print of (len of box)
+catch e:
+    print of e.message
+box is [1]
+print of box

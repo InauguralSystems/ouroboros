@@ -1,0 +1,16 @@
+# EXPECT: nested define 'g' uses 'y' at a point where its own `local y` may not have run
+# A name in a `case` is a read. Compiled code didn't count it as one, and
+# compared with an empty variable ("other").
+# VM: one
+define a(k) as:
+    define g(q) as:
+        match q:
+            case y:
+                return "one"
+            case _:
+                return "other"
+        local y is 3
+        return y
+    local y is 1
+    return g of k
+print of (a of 1)

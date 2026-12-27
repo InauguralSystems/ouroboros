@@ -1,0 +1,32 @@
+# t928's subject in a program that asks about its variables' history and uses
+# `eval`: the questions reach the variable where there is one, and the
+# function elsewhere.
+define total(xs) as:
+    return sum of xs
+define twice(x) as:
+    return x * 2
+define tracked(xs) as:
+    local total is total of xs
+    total is total + 1
+    return [prev of total, total, who is total, report of total]
+print of (tracked of [[1, 2, 3]])
+define looped(v) as:
+    local out is []
+    for twice in [1, 2]:
+        append of [out, [twice, who is twice]]
+    append of [out, twice of v]
+    return out
+print of (looped of 4)
+define settled(v) as:
+    local twice is v
+    loop while (report_value of twice) != "converged":
+        twice is twice * 0.5
+        if twice < 0.001:
+            break
+    return twice < 1
+print of (settled of 1)
+print of [who is total, what is twice, report of twice, twice]
+print of (eval of "1 + 2")
+define plain(v) as:
+    return [who is twice, twice of v]
+print of (plain of 3)

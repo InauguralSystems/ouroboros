@@ -1,0 +1,4 @@
+_count is 1
+define raise_count(q) as:
+    load_file of "_private_name_f.eigs"
+    return _count

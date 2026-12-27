@@ -1,0 +1,12 @@
+# EXPECT: the name of another function defined in
+# ouroboros#424: a sibling's name is rebound, so later calls reach a number.
+define f(n) as:
+    define g(x) as:
+        return x + 1
+    define h(x) as:
+        g is x
+        return x
+    print of (h of 3)
+    print of g
+    return 0
+print of (f of 7)

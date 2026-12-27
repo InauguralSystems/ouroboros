@@ -1,3 +1,3 @@
-# EXPECT: parameter defaults in an OBSERVED function ('f')
+# EXPECT: a parameter default of 'f' asks how a variable changed
 # Imported functions must retain their public name in compiler diagnostics.
 import param_defaults_observed

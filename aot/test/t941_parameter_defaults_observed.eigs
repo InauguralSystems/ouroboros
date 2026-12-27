@@ -1,0 +1,36 @@
+# Parameter defaults in functions that ask how a variable changed.
+define plain(n, y is 5) as:
+    return [n, y, report of y, report of n, (trajectory of y).values]
+print of [plain of 1, plain of [1, 7]]
+define moved(n, y is n + 1, z is y * 2) as:
+    y is y + 1
+    y is y + 1
+    return [y, z, report of y, (trajectory of y).values]
+print of [moved of 1, moved of [1, 7], moved of [1, 7, 0], moved of 1]
+define grown(n, y is [n]) as:
+    append of [y, 2]
+    return [y, report of y]
+print of [grown of 1, grown of 1]
+define solve(n, start is n) as:
+    local x is start
+    local steps is 0
+    loop while steps < 40:
+        x is (x + n / x) / 2.0
+        steps is steps + 1
+        if converged of x:
+            break
+    return [x, steps]
+print of [solve of 2.0, solve of [2.0, 9.0]]
+m is 3
+define outward(n, y is m) as:
+    m is m + n
+    return [y, m, report of m]
+print of [outward of 1, outward of 1, report of m]
+
+define nested(k) as:
+    local base is k * 2
+    define h(n, y is k + 1) as:
+        y is y + base
+        return [n, y, report of y]
+    return [h of 1, h of [1, 2], h of 1]
+print of (nested of 5)

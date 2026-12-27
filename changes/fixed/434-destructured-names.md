@@ -1,0 +1,2 @@
+- Destructuring onto the name of a builtin or of a top-level function inside a function is refused at build time, like a plain assignment to it. It was compiled without effect, and calls kept reaching the old function (#434).
+- Destructuring assigns like `is` in compiled programs. Inside a function, a module variable could keep its old number, another type raised, an argument read from the variable could be used after it was freed, and the value was lost after a loop over the same name.

@@ -1,0 +1,26 @@
+# A default is an assignment: it is in the parameter's history, on the
+# definition's line, and `when` counts it.
+define h(n, y is n) as:
+    y is y + 1
+    return [prev of y, y, when is y, when is n]
+print of [h of 1, h of [1, 5]]
+define kept(n, z is [n]) as:
+    return [z, prev of z, when is z]
+print of [kept of 1, kept of 2, kept of [1, 5]]
+
+define lines(a, b is a + 1) as:
+    b is b * 2
+    return [what is b at 11, what is b at 12, what is b at 10]
+print of [lines of 1, lines of [1, 9], lines of 3]
+
+# Questions about a parameter that has moved read its own history.
+define asked(n, y is n + 1) as:
+    y is y + 1
+    y is y + 1
+    return [y, how is y, where is y, why is y, report of y]
+print of [asked of 1, asked of [1, 7], asked of 1]
+define asked_plain(n, y) as:
+    y is y + 1
+    y is y + 1
+    return [how is y, where is y, why is y, how is n]
+print of [asked_plain of [1, 5], asked_plain of [1, 5]]

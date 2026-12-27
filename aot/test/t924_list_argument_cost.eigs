@@ -1,0 +1,28 @@
+# ouroboros#430: a call with one list argument takes time that does not
+# depend on the length of the list. A builtin may hand back one of the
+# arguments it read, so the caller compares the result with the first few
+# elements; comparing all of them made each of these loops quadratic, and
+# this program ran into the suite's timeout.
+define size(xs) as:
+    return len of xs
+define own_size(n) as:
+    define size_of(ys) as:
+        return (len of ys) + n
+    return size_of
+f is size
+g is own_size of 1
+xs is range of 1000000
+i is 0
+loop while i < (len of xs):
+    i += 1
+print of i
+lists is 0
+total is 0
+k is 0
+loop while k < 100000:
+    if (type of xs) == "list":
+        lists += 1
+    total += f of (xs)
+    total += g of (xs)
+    k += 1
+print of [lists, total]

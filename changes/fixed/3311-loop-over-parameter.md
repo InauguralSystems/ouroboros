@@ -1,0 +1,3 @@
+- In a loop over one of the function's own parameters, or over the variable of the `catch` around it, a name means what it means in the interpreter: the parameter when a function or lambda in the body uses some name, the caught value when the body has no scope of its own (EigenScript#3311, EigenScript#3305). Compiled code read the loop's element. A question about the variable there is refused.
+- A loop over a parameter that the function also indexes or uses as a matrix compiles. It failed in the C compiler.
+- An assignment to a loop's variable from a loop or `catch` inside that loop ends with the inner scope where it does in the interpreter (EigenScript#3317). Compiled code kept the new value. In a function that asks about the variable it is refused.

@@ -1,0 +1,165 @@
+# A function's loop variable, assigned in a loop or `catch` inside the loop.
+# When both have scopes of their own the VM makes the inner scope a variable
+# of its own (EigenScript#3317): it starts from the outer value on each pass
+# and the outer variable keeps its value. Compiled code refused the program.
+r is 100
+define caught(rows) as:
+    local out is []
+    for r in rows:
+        try:
+            if r == 2:
+                throw of "big"
+            append of [out, r]
+        catch e:
+            r is 0
+            append of [out, r]
+        append of [out, r]
+    append of [out, r]
+    return out
+print of [caught of ([1, 2, 3]), r]
+define looped(n) as:
+    local out is []
+    for r in [1, 2, 3]:
+        for q in [5, 6]:
+            r is r + q
+            append of [out, r]
+        append of [out, r]
+    append of [out, r]
+    return out
+print of [looped of 1, r]
+# without a scope of its own the inner loop writes the outer variable
+define no_scope(n) as:
+    local out is []
+    for x in [1, 2, 3]:
+        for z in [5, 6]:
+            x is x + z
+            append of [out, x]
+        append of [out, x]
+    return out
+print of (no_scope of 1)
+define texts(rows) as:
+    local out is []
+    for line in rows:
+        for part in split of [line, ","]:
+            line is str_upper of part
+            append of [out, line]
+        append of [out, line]
+    return out
+line is "l"
+part is "p"
+print of (texts of (["a,b", "c"]))
+define list_skipped(rows) as:
+    local out is []
+    for row in rows:
+        for cell in row:
+            if cell == "skip":
+                row is []
+                break
+            append of [out, cell]
+        append of [out, len of row]
+    return out
+row is 1
+cell is 2
+print of (list_skipped of ([["a", "skip", "b"], ["c"]]))
+base is 1
+define destructured(n) as:
+    local last is 0
+    for i in [n]:
+        define g(x) as:
+            return x + base
+        try:
+            throw of (g of 1)
+        catch e:
+            [i, last] is [9, e]
+            append of [kept, i]
+        last is i
+    return last
+kept is []
+print of [destructured of 4, kept]
+define nested(n) as:
+    define inner(q) as:
+        local out is []
+        for i in [n, n + 1]:
+            for j in [1, 2]:
+                append of [out, [j, i]]
+                i is 9
+            append of [out, i]
+        return out
+    return inner of 0
+print of (nested of 4)
+
+# a closure after the inner loop sees the outer variable
+define with_closures(xs) as:
+    local out is []
+    for r in xs:
+        for q in [1, 2]:
+            r is r * 10 + q
+            define g(d) as:
+                return [d, q]
+            append of [out, [r, g of 0]]
+        define h(d) as:
+            return [d, r, xs]
+        append of [out, h of 1]
+    return out
+print of (with_closures of ([1, 2]))
+
+# other variables of the name in the inner scope
+define same_names(rows) as:
+    local out is []
+    for r in rows:
+        for q in [1, 2]:
+            append of [out, [r for r in [7, 8]]]
+            local g is (r) => r * 2
+            r is r + q
+            append of [out, [r, g of 5]]
+            try:
+                throw of r
+            catch r:
+                r is [r]
+                append of [out, r]
+            for r in [100]:
+                r is r + 1
+                append of [out, r]
+            append of [out, r]
+            define k(z) as:
+                local r is z + q
+                return r
+            append of [out, k of 4]
+        append of [out, r]
+    return out
+q is 0
+print of (same_names of ([1, 2]))
+define three_levels(n) as:
+    local out is []
+    for a in range of n:
+        for b in [10, 20]:
+            for c in ["x", "y"]:
+                a is a + b
+                try:
+                    throw of c
+                catch e:
+                    a is a * 2
+                    b is b + 1
+                    append of [out, [a, b, c, e]]
+                append of [out, [a, b, c]]
+            append of [out, [a, b]]
+        append of [out, a]
+    return out
+a is 1
+b is 2
+c is 3
+e is 4
+print of (three_levels of 2)
+define integers(n) as:
+    local out is []
+    for i in range of n:
+        for j in range of 2:
+            i is i + 1
+            append of [out, i // 2]
+        i += 2
+        append of [out, i]
+    return out
+i is 5
+j is 6
+print of (integers of 3)
+print of [a, b, c, e, i, j, q]

@@ -1,0 +1,20 @@
+e is "of the library"
+define text(t) as:
+    try:
+        throw of "in library"
+    catch e:
+        local f is (q) => eval of q
+        define g(q) as:
+            return eval of q
+        eval of "e is [e]"
+        return [eval of t, f of t, g of t, e]
+define after(t) as:
+    return eval of t
+define asks(t) as:
+    try:
+        throw of 4
+    catch e:
+        local first is report of e
+        eval of "e is e * 50"
+        e is e + 1
+        return [first, report of e, eval of t, what is e, who is e]

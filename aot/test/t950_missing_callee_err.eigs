@@ -1,0 +1,44 @@
+# Calling a field that is missing or null: the error names a callee written as
+# `x.field`, after the argument has run, and no other kind of callee.
+import _missing_callee
+o is {"empty": null, "number": 5, "inner": {"empty": null}}
+define arg(x) as:
+    print of "argument"
+    return x
+define message_of(thunk) as:
+    try:
+        return thunk of 1
+    catch e:
+        return e.message
+define missing(x) as:
+    return o.missing of (arg of x)
+define empty(x) as:
+    return o.empty of [x, x]
+define nothing_passed(x) as:
+    return o.empty of []
+define number(x) as:
+    return o.number of (arg of x)
+define inner(x) as:
+    return o.inner.empty of (arg of x)
+define indexed(x) as:
+    return o["empty"] of (arg of x)
+define own(x) as:
+    local box is {"run": null}
+    return box.run of x
+define captured(box) as:
+    define nested(x) as:
+        return box.run of x
+    return nested of 1
+for thunk in [missing, empty, nothing_passed, number, inner, indexed, own]:
+    print of (message_of of thunk)
+try:
+    captured of {"run": null}
+catch e:
+    print of e.message
+print of (message_of of _missing_callee.call_box)
+print of (message_of of _missing_callee.unbound)
+try:
+    _missing_callee.call_own of {"run": null}
+catch e:
+    print of e.message
+o.missing of 1

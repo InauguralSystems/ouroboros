@@ -72,10 +72,8 @@ static void check_int_operators(void) {
     assert(slot_int_value(eigs_container_slot(result), &exact) && exact == 1);
     val_decref(result);
 
-    jmp_buf handler;
     VM *vm_before = eigs_current->vm;
-    aot_try_push(&handler);
-    if (setjmp(handler) == 0) {
+    if (setjmp(*aot_try_push()) == 0) {
         /* A compiled callback may raise across the builtin's VM frame. */
         AotErrorSilence caller;
         aot_error_silence_begin(&caller);
@@ -114,14 +112,12 @@ static void check_number_boundaries(void) {
     Value *buffer = aot_make_buffer(1, 0, 0, NULL);
     const double cells[] = {INFINITY, NAN};
     for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); ++i) {
-        jmp_buf handler;
         g_math_flags = 0;
         aot_buffer_store(buffer, 0, cells[i]);
         double got = aot_buffer_read_num(buffer, 0);
         assert(isnan(cells[i]) ? isnan(got) : got == cells[i]);
         assert(!g_has_error && !g_math_flags);
-        aot_try_push(&handler);
-        if (setjmp(handler) == 0) {
+        if (setjmp(*aot_try_push()) == 0) {
             AotErrorSilence caller;
             aot_error_silence_begin(&caller);
             (void)buffer_conversion_f64(buffer, 0);

@@ -1,0 +1,24 @@
+# A function's closures are released when it returns, not when the cycle
+# collector next runs: here each one holds a large list, and a closure that
+# calls itself is a cycle. Linux only: the program asks the shell for its own
+# peak memory. (Released late: 85 MB more. The limit leaves room for the VM,
+# which collects.)
+define peak(x) as:
+    local shown is exec_capture of ["sh", "-c", "grep VmHWM /proc/$PPID/status | tr -dc 0-9"]
+    return num of shown[1]
+define by_call(n) as:
+    local xs is [k + n for k in range of 20000]
+    define down(k) as:
+        if k < 1:
+            return xs[5]
+        return down of (k - 1)
+    return down of 3
+by_call of 0
+before is peak of 0
+total is 0
+for i in range of 600:
+    total is total + (by_call of i)
+grown is (peak of 0) - before
+if grown < 40000:
+    grown is "flat"
+print of [total, grown]

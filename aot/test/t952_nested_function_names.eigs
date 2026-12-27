@@ -1,0 +1,59 @@
+# A nested function can have the name of a top-level function (this was refused),
+# of a builtin or of a name its module binds. Outside the block that defines it
+# the name keeps its other meaning.
+define g(x) as:
+    return ["top g", x]
+define twice(x) as:
+    return g of (g of x)
+define f(n) as:
+    define g(x) as:
+        return ["nested g", x, n]
+    return [g of 1, twice of 2, g]
+print of (f of 7)
+print of (g of 1)
+define rec(n) as:
+    define g(x) as:
+        if x == 0:
+            return n
+        return g of (x - 1)
+    define h(x) as:
+        return g of x
+    return [g of 3, h of 2]
+print of (rec of 9)
+define same(n) as:
+    define same(x) as:
+        return x * n
+    return same of 5
+print of (same of 3)
+define arity(a) as:
+    define twice(p, q, r is a) as:
+        return [p, q, r]
+    return twice of [1, 2]
+print of (arity of 5)
+print of (twice of 0)
+define keyed(xs) as:
+    define g(p) as:
+        return 0 - p[1]
+    return sort_by of [xs, g]
+print of (keyed of ([[1, 1], [2, 2], [3, 3]]))
+define caught(n) as:
+    local out is []
+    try:
+        throw of 1
+    catch e:
+        define g(x) as:
+            return ["caught g", x, n]
+        append of [out, g of 1]
+    append of [out, g of 2]
+    for i in range of 2:
+        define g(x) as:
+            return ["loop g", x, i]
+        append of [out, g of 1]
+    append of [out, g of 3]
+    return out
+for v in caught of 4:
+    print of v
+import _nested_function_names
+for v in _nested_function_names.in_catch of 4:
+    print of v
+print of (_nested_function_names.in_loop of 4)

@@ -1,0 +1,10 @@
+# EXPECT: `eval` in '<lambda>' is given text that is not known at build time
+# VM: 2
+# In the VM the text finds the lambda's parameter, and compiled code would find
+# the caught value, which has the same name.
+code is "e"
+try:
+    throw of 1
+catch e:
+    g is (e) => eval of code
+    print of (g of 2)

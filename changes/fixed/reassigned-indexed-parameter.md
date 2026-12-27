@@ -1,0 +1,1 @@
+- A function can assign a parameter that it also reads by index (`xs is [q * 2 for q in xs]`, then `xs[0]`). Compiled programs freed the caller's list, so the next use crashed or read freed memory.

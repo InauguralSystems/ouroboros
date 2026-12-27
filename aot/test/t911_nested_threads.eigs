@@ -1,0 +1,74 @@
+# ouroboros#424: closures on worker threads. Each worker keeps the captures of
+# the closure it was given while other threads define more of them.
+define make(k) as:
+    define f(x) as:
+        return x * k
+    return f
+define worker(g, n) as:
+    local s is 0
+    for i in range of n:
+        s is s + (g of 1)
+    return s
+a is make of 1
+b is make of 2
+t is spawn of [worker, a, 50000]
+u is spawn of [worker, b, 50000]
+fs is []
+for i in range of 3000:
+    append of [fs, make of i]
+print of [thread_join of t, thread_join of u, (fs[2999]) of 2]
+# Two threads that define nested functions all the time.
+define step(b) as:
+    define inc(x) as:
+        return x + 1
+    define twice(x) as:
+        return (inc of x) + (inc of x)
+    return [inc of b, twice of b, inc]
+define job(n) as:
+    local s is 0
+    for i in range of n:
+        local r is step of i
+        s is s + r[0] + r[1] + ((r[2]) of 0)
+    return s
+for round_no in range of 8:
+    h is spawn of [job, 3000]
+    x is job of 3000
+    print of [thread_join of h, x]
+# A nested function handed to a worker by the call that defined it.
+define handed(v) as:
+    define w(x) as:
+        return x * 2 + v
+    return thread_join of (spawn of [w, v])
+print of [handed of 1, handed of 2]
+# Defined on a worker, used here after it has ended.
+g is thread_join of (spawn of [make, 7])
+print of [g of 6, g]
+# An error on a worker, caught there.
+define failing(n) as:
+    define bad(x) as:
+        throw of f"bad {x + n}"
+    define guarded(x) as:
+        try:
+            return bad of x
+        catch e:
+            return e
+    return guarded
+print of (thread_join of (spawn of [failing of 1, 2]))
+# A container belongs to the thread that made it.
+define reader(xs) as:
+    define at_index(i) as:
+        try:
+            return xs[i]
+        catch e:
+            return e.message
+    return at_index
+print of (thread_join of (spawn of [reader of ([10, 20, 30]), 1]))
+# The program ends while a worker is still calling its closure.
+define slow(f, n) as:
+    local s is 0
+    for i in range of n:
+        s is s + (f of 1)
+    print of s
+    return s
+last is spawn of [slow, b, 600000]
+print of "main done"

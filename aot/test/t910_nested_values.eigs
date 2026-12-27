@@ -1,0 +1,172 @@
+# ouroboros#424: a nested function as a value. Argument lists, defaults,
+# errors, printing, identity, and builtins that call it.
+define make(n) as:
+    define none() as:
+        return ["none", n]
+    define one(a) as:
+        return ["one", a, n]
+    define opt(a is n) as:
+        return ["opt", a]
+    define two(a, b) as:
+        return ["two", a, b]
+    define more(a, b is n, c is [n]) as:
+        return ["more", a, b, c]
+    return [none, one, opt, two, more]
+define plain() as:
+    return "plain"
+define pair(a, b) as:
+    return [a, b]
+define attempt(f, how) as:
+    local empty is []
+    local single is [7]
+    local both is [1, 2]
+    try:
+        if how == 0:
+            return f of []
+        if how == 1:
+            return f of ([])
+        if how == 2:
+            return f of [7]
+        if how == 3:
+            return f of ([7])
+        if how == 4:
+            return f of [1, 2]
+        if how == 5:
+            return f of ([1, 2])
+        if how == 6:
+            return f of [1, 2, 3]
+        if how == 7:
+            return f of null
+        if how == 8:
+            return f of 9
+        if how == 9:
+            return f of empty
+        if how == 10:
+            return f of single
+        if how == 11:
+            return f of both
+        if how == 12:
+            return f of [both]
+        if how == 13:
+            return f of [1, 2, 3, 4]
+        return f of "text"
+    catch e:
+        return e.message
+for f in make of 5:
+    print of f
+    for how in range of 15:
+        print of [how, attempt of [f, how]]
+for how in range of 15:
+    print of [how, attempt of [plain, how], attempt of [pair, how]]
+# Kinds of argument and result.
+define kinds(n) as:
+    define flip(b) as:
+        if b:
+            return false
+        return true
+    define kind(x) as:
+        return type of x
+    define same(x) as:
+        return x
+    return [flip, kind, same]
+ks is kinds of 7
+flip is ks[0]
+kind is ks[1]
+same is ks[2]
+print of [flip of true, flip of false, flip of null, flip of 0, flip of ""]
+print of [kind of true, kind of null, kind of 1.5, kind of "s", kind of ([]), kind of ({}), kind of kind, kind of len]
+print of [same of 0.1, same of 1e300, same of -0.0, same of true, same of "s", same of ({"a": 1})]
+box is [1]
+print of ((same of ([box]))[0] == box)
+# Identity: one value per definition that ran.
+define keep(n) as:
+    define g(x) as:
+        return x + n
+    local h is g
+    return [g == h, g, type of g, str of g]
+k1 is keep of 1
+k2 is keep of 1
+print of k1
+print of [k1[1] == k1[1], k1[1] == k2[1]]
+# Builtins that call back.
+define callbacks(n) as:
+    define key(a) as:
+        return a * n
+    define total(a, b) as:
+        return a + b + n
+    define loss(z) as:
+        return (weights[0] - n) * (weights[0] - n)
+    return [key, total, loss]
+weights is [5.0]
+up is callbacks of 2
+down is callbacks of -1
+print of [sort_by of [[3, 1, 2], up[0]], sort_by of [[3, 1, 2], down[0]], sort_by of [[3, 1, 2], up[0]]]
+print of [dispatch of [[up[0], down[0]], 0, 21], dispatch of [[up[0], down[0]], 1, 21]]
+print of (thread_join of (spawn of [up[1], 1, 2]))
+g1 is numerical_grad of [up[2], weights, 0.001]
+g2 is numerical_grad of [down[2], weights, 0.001]
+print of [round of (g1[0]), round of (g2[0])]
+from_text is eval of "(f, x) => f of x"
+print of [from_text of [up[0], 4], from_text of [down[0], 4], from_text of [same, "x"]]
+# Errors out of a callback.
+define broken(n) as:
+    define bad(a) as:
+        return a[n]
+    define text(a) as:
+        return "k"
+    define wide(a, b) as:
+        return a + b
+    return [bad, text, wide]
+define sorted(f) as:
+    try:
+        return sort_by of [[3, 1, 2], f]
+    catch e:
+        return e.message
+define dispatched(fs, k) as:
+    try:
+        return dispatch of [fs, k, 5]
+    catch e:
+        return e.message
+bs is broken of 1
+for f in bs:
+    print of (sorted of f)
+for k in range of 4:
+    print of (dispatched of [bs, k])
+# In containers, and called where it is found.
+menu is {"up": up[0], "down": [down[0]]}
+print of [menu.up of 3, (menu["up"]) of 4, (menu.down[0]) of 5]
+# A handler table filled with nested functions.
+table is []
+define setup(k) as:
+    define op(ctx) as:
+        ctx.v is ctx.v + k
+        return 4
+    append of [table, op]
+    return 0
+define first_op(ctx) as:
+    ctx.v is ctx.v + 1
+    return 8
+append of [table, first_op]
+setup of 10
+setup of 20
+define run(i, ctx) as:
+    return dispatch of [table, i, ctx]
+c is {"v": 1}
+for i in range of 3:
+    print of [run of [i, c], c.v]
+# Lambdas with no parameters.
+five is () => 5
+print of [five of null, five of [], five of 3, five of [1, 2]]
+# Deep recursion ends in an error, not a crash.
+define deep(n) as:
+    define down_to(k) as:
+        if k == 0:
+            return n
+        return down_to of (k - 1)
+    return down_to
+dd is deep of 5
+print of (dd of 100)
+try:
+    print of (dd of 100000)
+catch e:
+    print of e.message

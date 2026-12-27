@@ -1,0 +1,111 @@
+# A local, a loop variable or a caught value with the name of a top-level
+# function sets that function aside. A nested function may have that name too,
+# in the same function or in another one: every use has to find its own.
+# Compiled code called the top-level function for the nested one, or stopped
+# with an undefined C name.
+import _set_aside_names
+load_file of "_set_aside_names.eigs"
+print of [_set_aside_names.nested of 5, _set_aside_names.looped of 5, _set_aside_names.uses of ([4, 5])]
+print of [nested of 5, looped of 5, uses of ([4, 5]), total of ([4, 5])]
+
+define swap(a, b) as:
+    local key is a
+    local total is b
+    return [total, key]
+print of (swap of [1, 2])
+
+# nested functions with the names of two that are set aside, and defaults
+define both(xs, k is key) as:
+    define key(x) as:
+        return total of ([x, x])
+    define total(ys) as:
+        return 1000 + ys[0]
+    return [k of 1, key of 1, total of xs]
+print of (both of ([5, 6]))
+define crossed(xs) as:
+    define total(ys, k is key) as:
+        return [k of ys[0], 5]
+    return [total of xs, key of 3]
+print of (crossed of ([5, 6]))
+define in_a_table(xs) as:
+    define key(x) as:
+        return x * 3
+    local t is [key, total]
+    return [(t[0]) of 2, (t[1]) of xs, sort_by of [xs, key]]
+print of (in_a_table of ([9, 6]))
+define before_local(xs) as:
+    local first is total of xs
+    local total is first + 1
+    define key(x) as:
+        return x + total
+    return [first, total, key of 1]
+print of (before_local of ([5, 6]))
+
+# a nested function that has the name for a parameter, a local, a loop
+# variable, a caught value or a default
+define binds(n) as:
+    define a(total) as:
+        return total + n
+    define b(x) as:
+        local total is x + n
+        return total
+    define c(xs) as:
+        local out is []
+        for total in xs:
+            append of [out, total * n]
+        append of [out, total of xs]
+        return out
+    define d(x) as:
+        try:
+            throw of x
+        catch total:
+            return [total, n]
+    define e(x, total is 9) as:
+        return [x, total, n]
+    define h(xs, t is total) as:
+        return [t of xs, total of xs]
+    return [a of 1, b of 1, c of ([1, 2]), d of 1, e of 1, h of ([3, 4])]
+print of (binds of 5)
+
+# The VM gives the loop its own scope because a closure in it mentions the
+# loop's variable, or a name of the program.
+define after_a_loop(xs) as:
+    local out is []
+    for total in xs:
+        define inner(d) as:
+            return d + total
+        append of [out, inner of total]
+    define g(d) as:
+        return total of ([d, d])
+    append of [out, g of 4]
+    return out
+print of (after_a_loop of ([1, 2]))
+define after_a_handler(xs) as:
+    local out is []
+    try:
+        throw of (total of xs)
+    catch key:
+        define total(d) as:
+            return d * key
+        append of [out, total of 10]
+        append of [out, [total of 1, [total of y for y in xs]]]
+        append of [out, ((z) => total of z) of 7]
+    append of [out, [total of [t, t] for t in xs]]
+    append of [out, key of 5]
+    append of [out, sort_by of [xs, key]]
+    append of [out, ((key) => key + 1) of 4]
+    return out
+print of (after_a_handler of ([1, 2]))
+
+# a parameter named like the function, with a call of the function around it
+define parameter(total) as:
+    return total + 1
+define calls(xs) as:
+    local total is total of xs
+    return total
+define inner_parameter(q) as:
+    define g(total) as:
+        return [total, q]
+    return g of 5
+print of [parameter of 4, calls of ([1, 2]), inner_parameter of 3]
+print of [key of 4, total of ([1, 2, 3])]

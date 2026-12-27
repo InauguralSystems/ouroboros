@@ -1,0 +1,20 @@
+# EXPECT: 'f' assigns 'r', the variable of a loop, in a loop or `catch` inside that one
+# t981 with a history question: the inner variable's assignments are in the
+# history under the same name (EigenScript#3317).
+# VM: [1, 1]
+# VM: 1
+# VM: [2, 2]
+# VM: 2
+# VM: 2
+r is 100
+define f(rows) as:
+    for r in rows:
+        try:
+            throw of r
+        catch e:
+            print of [r, e]
+            r is 0
+        print of r
+    return 0
+f of ([1, 2])
+print of (prev of r)

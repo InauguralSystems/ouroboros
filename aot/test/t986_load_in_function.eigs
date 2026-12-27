@@ -1,0 +1,20 @@
+# A file that a function loads. Its functions' own variables aren't the
+# program's, even when they share a name with one: compiled code took `y` in
+# them for a write to the program's `y` and refused the program.
+y is 2
+define load_a(q) as:
+    load_file of "_load_in_function_a.eigs"
+    return 0
+load_a of 1
+print of y
+# The loaded file calls a function that a local of `hides` sets aside.
+define total(xs) as:
+    return sum of xs
+define hides(q) as:
+    local total is q
+    return total
+define load_b(q) as:
+    load_file of "_load_in_function_b.eigs"
+    return 0
+print of (hides of 1)
+load_b of 1

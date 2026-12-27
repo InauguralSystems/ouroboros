@@ -1,0 +1,11 @@
+# EXPECT: nested define 'g' captures 'total', which the enclosing function rebinds after this definition
+# `g` reads the variable that takes the function's place after the definition.
+# VM: 5
+define total(xs) as:
+    return sum of xs
+define k(n) as:
+    define g(q) as:
+        return total
+    local total is n
+    return g of 0
+print of (k of 5)

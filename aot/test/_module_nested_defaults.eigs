@@ -1,0 +1,27 @@
+# Imported by t946.
+top is 100
+define unseen(n) as:
+    local b is n
+    define g(x, d is b) as:
+        return [x, d]
+    return g of 1
+define builtin(n) as:
+    local abs is n
+    define g(x, d is abs) as:
+        return d of x
+    return [abs, g of (0 - 3)]
+define module_name(n) as:
+    local r is [n]
+    define g(x, d is top) as:
+        return [x, d, r[0]]
+    return g of 1
+define seen(n) as:
+    local b is n
+    define g(x, d is b) as:
+        return [x, d, b]
+    return g of 1
+define comprehension(n) as:
+    local b is n
+    define g(x, d is [b for b in [1, 2]]) as:
+        return [x, d]
+    return g of 1

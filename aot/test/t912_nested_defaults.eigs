@@ -1,0 +1,73 @@
+# ouroboros#424: a nested function's parameter defaults run in the call, after
+# the definition: earlier parameters, then the enclosing function.
+define chain(n) as:
+    local base is n * 10
+    define g(a, b is base + 1, c is a + b) as:
+        return [a, b, c]
+    define uses(z) as:
+        return base + z
+    print of [g of 1, g of [1, 2], g of [1, 2, 3], uses of 1]
+    return g
+h is chain of 3
+print of [h of 5, h of [5, 6]]
+# The enclosing function's parameter, with a module variable of that name.
+n is "module"
+define from_parameter(n) as:
+    define g(a, b is n) as:
+        return [a, b]
+    return g of 1
+print of (from_parameter of 4)
+# A module variable is read at the call.
+rate is 7
+define from_module(k) as:
+    define g(a, b is rate + 1, c is a + b) as:
+        return [a, b, c]
+    return g
+h is from_module of 3
+print of (h of 5)
+rate is 20
+print of [h of 5, h of [1, 2], h of [1, 2, 3]]
+# A sibling, called and as a value.
+define from_sibling(k) as:
+    define double(x) as:
+        return x * k
+    define g(a, b is double of a, c is double) as:
+        return [a, b, c of 100]
+    return g of 5
+print of (from_sibling of 4)
+# The default's own parameter hides the enclosing variable, and a `local` in
+# the body does not reach the default.
+define own_names(k) as:
+    local base is 9
+    local x is 100
+    define g(base, b is base + 1) as:
+        return [base, b]
+    define h(a, b is x) as:
+        local x is 5
+        return [a, b, x]
+    define uses(z) as:
+        return x
+    return [g of 1, h of 1]
+print of (own_names of 4)
+# A caught value.
+define from_catch(k) as:
+    try:
+        throw of "boom"
+    catch e:
+        define g(a, b is e) as:
+            return [a, b]
+        return g of 1
+    return 0
+print of (from_catch of 4)
+# A default that fails, and one that is not needed.
+define failing(k) as:
+    define g(a, b is a[k]) as:
+        return [a, b]
+    return g
+h is failing of 0
+print of (h of [[8, 9]])
+print of (h of [1, 2])
+try:
+    h of 1
+catch e:
+    print of e.message

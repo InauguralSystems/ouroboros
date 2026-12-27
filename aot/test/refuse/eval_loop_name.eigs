@@ -1,0 +1,8 @@
+# EXPECT: names 'i', which belongs to the loop or `catch` around it
+# Text given to `eval` in a module-level loop sees the loop's variable.
+# Compiled code runs the text at module level and printed "module" twice.
+# VM: 0
+# VM: 1
+i is "module"
+for i in range of 2:
+    print of (eval of "i")

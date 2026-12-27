@@ -1,0 +1,3 @@
+- Passing a numeric variable to a parameter that takes any kind of value no longer leaks a value on every call (#286).
+- A list, text or call result passed as one of several arguments is freed when the statement ends. Each call used to leak it when the function reads that parameter by index.
+- The result of a builtin (`sort of xs`) can be one of several arguments of a function that reads that parameter by index. The build failed.

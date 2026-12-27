@@ -1,0 +1,18 @@
+size is 5
+size is 6
+define ask(n) as:
+    return prev of size
+define use(n) as:
+    define size(x) as:
+        return x
+    define width(x) as:
+        return x
+    return (size of n) + (width of n)
+define ask_own(n) as:
+    local depth is n
+    use_depth of n
+    return prev of depth
+define use_depth(n) as:
+    define depth(x) as:
+        return x
+    return depth of n

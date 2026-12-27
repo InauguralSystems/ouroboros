@@ -1,0 +1,8 @@
+# Companion of t966.
+count is 0
+items is [1, 2]
+label is "m"
+define size(q) as:
+    return len of items
+define name_of(q) as:
+    return label

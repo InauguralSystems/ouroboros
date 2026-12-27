@@ -1,0 +1,13 @@
+items is [1, 2]
+d is {"k": 1}
+label is "label"
+n is 4
+ch is channel of 2
+define make(z) as:
+    local pad is [z]
+    define g(x) as:
+        return [pad, x]
+    return g
+g is make of 1
+define own_items(q) as:
+    return items

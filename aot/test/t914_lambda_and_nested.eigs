@@ -1,0 +1,53 @@
+# ouroboros#424: a lambda that uses a nested function closes over the scope of
+# the call that made it.
+define outer(k) as:
+    define dbl(x) as:
+        return x * 2 + k
+    local f is (y) => dbl of y
+    return f
+a is outer of 0
+b is outer of 100
+print of [a of 2, b of 2, a of 3]
+print of [sort_by of [[3, 1, 2], a], (sort_by of [[3, 1, 2], a])[0]]
+# In a loop, as an argument, and returned with a sibling.
+define each(xs, f) as:
+    return [f of x for x in xs]
+define build(n) as:
+    local out is []
+    for i in range of n:
+        define add(x) as:
+            return x + i * 10
+        append of [out, (y) => (add of y) + 1]
+        append of [out, add]
+    return out
+for f in build of 2:
+    print of (each of [[1, 2], f])
+define passed(k) as:
+    define add(x) as:
+        return x + k
+    return each of [[1, 2, 3], (y) => add of (add of y)]
+print of [passed of 1, passed of 10]
+# A nested function that receives a lambda using its sibling.
+define crossed(k) as:
+    define low(x) as:
+        return x - k
+    define use(f, x) as:
+        return f of (low of x)
+    return use of [(y) => low of y, 100]
+print of (crossed of 7)
+# On a worker thread.
+print of (thread_join of (spawn of [b, 21]))
+# What a lambda looks like, and the message when it fails.
+print of [a, type of a, a == b, a == a]
+try:
+    a of "x"
+catch e:
+    print of e.message
+# Calls as arguments of calls.
+define run(n) as:
+    define dbl(x) as:
+        return x * 2
+    define add(x, y) as:
+        return x + y
+    return [dbl of (dbl of n), add of [dbl of n, dbl of (add of [n, 1])], add of [add of [1, 2], add of [3, 4]]]
+print of (run of 3)

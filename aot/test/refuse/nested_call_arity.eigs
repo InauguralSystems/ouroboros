@@ -1,0 +1,11 @@
+# EXPECT: call to 'g' passes 3 arguments
+#
+# The message names the function the way the program spells it, not by the
+# compiler's private name for a nested function.
+define f(n) as:
+    define g(a, b) as:
+        return a + b + n
+    if n > 100:
+        return g of [1, 2, 3]
+    return g of [1, 2]
+print of (f of 1)

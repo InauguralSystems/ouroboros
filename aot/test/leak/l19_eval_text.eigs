@@ -1,0 +1,12 @@
+# Text that raises, and text that runs a compiled function which runs text: the
+# text and the caller's frame are released (4 allocations stayed per call).
+define inner(q) as:
+    return eval of q
+run is inner
+for n in range of 200:
+    eval of "run of \"1\""
+    try:
+        eval of "throw of 1"
+    catch e:
+        last is e
+print of last

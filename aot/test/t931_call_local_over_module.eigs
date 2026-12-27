@@ -1,0 +1,50 @@
+# ouroboros#451: calling a `local` whose name the module uses too calls what
+# the `local` holds, once it has run; the module's value was called instead.
+define plus_one(x) as:
+    return x + 1
+define times_ten(x) as:
+    return x * 10
+define add(x, y) as:
+    return x + y
+define plain(x) as:
+    local g is plus_one
+    return g of x
+define branch(x) as:
+    if x > 3:
+        local g is plus_one
+    return g of x
+define forms(x) as:
+    local g is add
+    y is g of [x, 3]
+    local out is [y, (g of [y, 1]) + 1, f"{g of [1, 1]}", [7, 8, 9][g of [0, 1]]]
+    append of [out, g of [(g of [x, 1]), (g of [x, 2])]]
+    if (g of [x, x]) == 10:
+        append of [out, "ten"]
+    return out
+define number(x) as:
+    local n is plus_one
+    return [n of x, (n of x) + (n of 1)]
+define builtin(x) as:
+    local g is len
+    return g of x
+define walk(x) as:
+    local g is plus_one
+    if x > 2:
+        return g of x
+    return walk of (g of x)
+define rebound(x) as:
+    local g is plus_one
+    local a is g of x
+    g is times_ten
+    return [a, g of x]
+define later(x) as:
+    local a is g of x
+    local g is plus_one
+    return [a, g of x]
+g is times_ten
+n is 3
+print of [plain of 5, branch of 5, branch of 1]
+print of (forms of 5)
+print of [number of 5, builtin of "four", walk of 0]
+print of [rebound of 5, later of 5]
+print of [g of 5, n]

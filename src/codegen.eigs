@@ -1009,7 +1009,7 @@ define cg_node(c, node) as:
         cg_emit of [c, OP_NULL]
         return null
     if t == "try":
-        # ["try", try_body, err_name, catch_body]. TRY_BEGIN installs a handler
+        # ["try", try_body, err_name, catch_body, line]. TRY_BEGIN installs a handler
         # whose offset points at the catch; on throw the VM unwinds the try
         # body's stack and pushes the thrown value. Both paths leave one value.
         local tb is cg_emit_jump of [c, OP_TRY_BEGIN]
@@ -1022,6 +1022,8 @@ define cg_node(c, node) as:
         # saved parent if the handler itself raises.
         cg_emit of [c, OP_LOOP_ENV_FRESH]
         cg_lexical_push of [c, node[2]]
+        cg_emit of [c, OP_LINE]                         # the `catch` line, for `at`
+        cg_emit_u32 of [c, node[4]]
         cg_emit of [c, OP_SET_NAME_LOCAL]
         cg_emit_u16 of [c, cg_const of [c, node[2]]]
         cg_emit of [c, OP_POP]

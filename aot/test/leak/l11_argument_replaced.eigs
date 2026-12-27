@@ -1,0 +1,40 @@
+# A nested function replaces the field or variable its own argument was read
+# from, then uses the argument. The argument has to stay alive until the call
+# ends, and go away after it.
+kept is {"x": [0]}
+define direct(d) as:
+    define f(v) as:
+        d.x is 0
+        return [v, len of v]
+    return f of d.x
+define sibling(d) as:
+    define drop_it(q) as:
+        d.x is q
+        return q
+    define f(v, q) as:
+        drop_it of q
+        return (len of v) + q
+    return f of [d.x, 7]
+define by_value(d) as:
+    define f(v) as:
+        d.x is 0
+        return v[0]
+    local g is f
+    return g of d.x
+define element(d) as:
+    define f(v) as:
+        d[1] is 0
+        return v[0]
+    return f of d[1]
+define whole(n) as:
+    define f(v) as:
+        kept is {"x": [n]}
+        return v[0]
+    return f of kept.x
+total is 0
+i is 0
+loop while i < 2000:
+    total is total + (direct of {"x": [i, 2]})[1] + (sibling of {"x": "abc"})
+    total is total + (by_value of {"x": [i]}) + (element of [0, [i]]) + (whole of i)
+    i is i + 1
+print of total

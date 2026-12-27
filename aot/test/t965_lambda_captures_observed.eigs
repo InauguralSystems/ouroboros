@@ -1,0 +1,46 @@
+# The captures of t964, and handlers in loops, in a program that asks observer
+# questions.
+kept is []
+total is 0
+for i in [3, 4]:
+    total is total + i
+    append of [kept, (x) => [x, i, total]]
+print of [f of 1 for f in kept]
+print of [what is total at 6, prev of total, report of total]
+for k in [1, 2]:
+    k is k + 5
+    append of [kept, (x) => x * k]
+print of [kept[2] of 2, kept[3] of 2]
+try:
+    throw of "one"
+catch e:
+    append of [kept, (x) => [e, x, prev of total]]
+    print of (prev of e)
+print of (kept[4] of 9)
+define ask(n) as:
+    local seen is n
+    try:
+        throw of ([n])
+    catch e:
+        seen is seen + 1
+        return [(x) => [x, e], report of seen, when is e]
+answer is ask of 5
+print of [answer[0] of 1, answer[1], answer[2]]
+
+# A handler's variable named like the loop variable around it. Loops of an
+# observed program have a private name for theirs.
+i is "module"
+for i in range of 2:
+    for i in ["inner"]:
+        print of i
+    try:
+        throw of ("caught " + (str of i))
+    catch i:
+        i is i + "!"
+        append of [kept, (x) => [x, i]]
+        print of [kept[-1] of 1, [[i, z] for z in [2]]]
+        for i in [8]:
+            print of i
+    append of [kept, (x) => [x, i]]
+    print of (kept[-1] of 1)
+print of i

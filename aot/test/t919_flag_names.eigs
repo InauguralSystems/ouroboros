@@ -1,0 +1,24 @@
+# ouroboros#423: the flags the compiler keeps beside a variable have names no
+# program can use. No module variable here is called `x` or `m`, and `y` is
+# never bound: a bound one would hide a flag and with it the clash (t906 has
+# such a line).
+define bits(n) as:
+    local x_b is n + 1
+    for x in range of n:
+        x_b += x
+    for x in range of n:
+        x_b += x
+    return x_b
+print of [bits of 3, bits of 4]
+if 1 == 2:
+    y is 3.5
+define shadow(c) as:
+    y is 1.5
+    local y__loc is 9
+    local y__isloc is 1
+    return y + y__loc + y__isloc
+print of (shadow of 1)
+define tens(m, m_v) as:
+    local r is matmul of [m, m]
+    return [r[0][0], m_v]
+print of (tens of [[[1.0, 2.0], [3.0, 4.0]], 5])

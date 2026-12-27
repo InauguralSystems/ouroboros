@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'f' names 'xx', which belongs to that function
+# The VM looks up a name in the text in the function that calls `eval` first.
+# Compiled code runs the text at module level, where it found "module".
+# VM: 1
+xx is "module"
+define f(xx) as:
+    return eval of "xx"
+print of (f of 1)

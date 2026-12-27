@@ -1,0 +1,27 @@
+# A function's value as an argument is a reference of its own, released at
+# the end of the statement.
+define use(f, x) as:
+    if x == "again":
+        return f of "!"
+    return use of [f, "again"]
+define plain(x) as:
+    return "plain" + x
+define keep(f, box) as:
+    append of [box, f]
+    return 0
+define run(n) as:
+    local text is str of n
+    define g(x) as:
+        return text + x
+    define nested_use(f, x) as:
+        return f of x
+    local box is []
+    keep of [g, box]
+    local kept is box[0]
+    return len of ((use of [g, "!"]) + (nested_use of [g, "?"]) + (kept of "#") + (use of [box[0], "!"]) + (use of [plain, "!"]))
+total is 0
+i is 0
+loop while i < 500:
+    total is total + (run of i)
+    i is i + 1
+print of total

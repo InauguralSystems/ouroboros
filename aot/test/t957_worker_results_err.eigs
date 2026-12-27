@@ -1,0 +1,65 @@
+# What a worker leaves behind. A list, buffer or text builder it made belongs to
+# it, also after it has ended: a closure that captured one raises when another
+# thread calls it. An error in `eval` text on a worker reaches thread_join; it
+# used to end the program.
+define make_list_reader() as:
+    local xs is [1, 2, 3]
+    define at_(i) as:
+        return xs[i]
+    return at_
+define make_buffer_reader() as:
+    local b is buffer of 2
+    define at_(i) as:
+        return b[i]
+    return at_
+define make_builder() as:
+    local tb is text_builder_new of null
+    define add_(x) as:
+        text_builder_append of [tb, str of x]
+        return text_builder_to_string of tb
+    return add_
+define make_plain() as:
+    local n is 40
+    local s is "text"
+    define both(i) as:
+        return [n + i, s]
+    return both
+define message_of(f) as:
+    try:
+        return f of 1
+    catch e:
+        return e.message
+for make in [make_list_reader, make_buffer_reader, make_builder, make_plain]:
+    from_worker is thread_join of (spawn of make)
+    print of (message_of of from_worker)
+own is make_list_reader of []
+print of (own of 1)
+define indexes_far(x) as:
+    return eval of "[1, 2][7]"
+define make_nested(k) as:
+    define nested(x) as:
+        return eval of "[1, 2][7]"
+    return nested
+for f in [indexes_far, make_nested of 1]:
+    h is spawn of [f, 0]
+    try:
+        print of (thread_join of h)
+    catch e:
+        print of e.message
+define slow(x) as:
+    local i is 0
+    loop while i < 20000:
+        i is i + 1
+    return ["slow", i]
+define fails(x) as:
+    return eval of "nope_ + 1"
+healthy is spawn of [slow, 0]
+failing is spawn of [fails, 0]
+try:
+    print of (thread_join of failing)
+catch e:
+    print of [e.kind, e.message]
+print of (thread_join of healthy)
+define in_text(n) as:
+    return eval of "nope_ + 1"
+in_text of 1

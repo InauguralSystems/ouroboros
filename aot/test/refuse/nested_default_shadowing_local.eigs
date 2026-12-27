@@ -1,0 +1,10 @@
+# EXPECT: `local size` shadowing a module binding is not supported here (the name is referenced by a nested define/lambda)
+# The default of a nested function reads the encloser's `local`, not the module
+# variable of that name. Reading the module's was a silent wrong answer.
+size is 100
+define run(k) as:
+    local size is k
+    define pair(a, b is size + 1) as:
+        return [a, b]
+    return pair of 1
+print of (run of 3)

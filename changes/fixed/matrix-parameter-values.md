@@ -1,0 +1,1 @@
+- Functions with two or more matrix parameters can be used as values, and a matrix parameter can have a default. The AOT refused both, which also kept out `import tensor`.

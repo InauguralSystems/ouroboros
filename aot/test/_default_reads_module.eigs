@@ -1,0 +1,10 @@
+# Companion module of t953_default_reads_module.
+g is [1, 2]
+define lists(x is g) as:
+    local g is [x, 1]
+    return [x, g]
+define outer(p) as:
+    define inner(x is g) as:
+        local g is [x]
+        return [g, x]
+    return [inner of [], inner of 3]

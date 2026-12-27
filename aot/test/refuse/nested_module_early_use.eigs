@@ -1,0 +1,5 @@
+# EXPECT: 'helper' is used in 'early' at a point where its definition may not have run
+# In an imported file a function uses a name before it defines a nested function
+# with it. Until then the VM finds the module's own function (VM [6, 10]).
+import _nested_early_use
+print of (_nested_early_use.early of 5)

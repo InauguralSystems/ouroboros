@@ -1,0 +1,68 @@
+# ouroboros#424: interpreted code calls compiled closures. Each value says
+# which closure it is, also when the interpreted function is handed one and
+# calls another.
+define mk(k) as:
+    define key(i) as:
+        return i * k
+    return key
+a is mk of 1
+b is mk of -1
+viavm is eval of "(f) => b of 5"
+print of (viavm of a)
+define mk1(k) as:
+    define only(i) as:
+        return i * k
+    return only
+one is mk1 of 3
+via is eval of "(i) => one of i"
+print of (via of 5)
+# Many closures of one definition.
+fs is []
+for n in range of 200:
+    append of [fs, mk of (n - 100)]
+print of (sort_by of [[2, 3, 1], fs[0]])
+print of (sort_by of [[2, 3, 1], fs[199]])
+f is 102.0
+print of (dispatch of [fs, f, 5])
+# After an error thrown by one closure, the caller still has its captures:
+# caught in compiled code, and caught in interpreted code.
+define outer(a) as:
+    define bad(i) as:
+        throw of f"no {a}"
+    define run(i) as:
+        local r is 0
+        try:
+            r is bad of i
+        catch e:
+            r is 5
+        return a + i + r
+    return run of 1
+print of (outer of 10)
+quiet is eval of "define q(f) as:\n    try:\n        f of 1\n    catch e:\n        return 0\n    return 1\nq"
+define mkbad(k) as:
+    define boom(i) as:
+        throw of f"no {k}"
+    return boom
+worse is mkbad of 3
+define outer2(a) as:
+    define run2(i) as:
+        local r is quiet of worse
+        return a + i + r
+    return run2 of 1
+print of (outer2 of 10)
+# Interpreted code that keeps closures and calls them later, with omitted
+# arguments, too many, and inside its own closures.
+define pair(k) as:
+    define add(i, j is k) as:
+        return i + j
+    define times(i) as:
+        return i * k
+    return [add, times]
+p3 is pair of 3
+p4 is pair of 4
+keeper is eval of "define keep(fs) as:\n    define run(x) as:\n        return [f of x for f in fs]\n    return run\nkeep"
+r3 is keeper of p3
+r4 is keeper of p4
+print of [r3 of 10, r4 of 10, r3 of 10]
+arity is eval of "define over(f) as:\n    try:\n        return f of [1, 2, 3]\n    catch e:\n        return e.message\nover"
+print of (arity of p3[0])

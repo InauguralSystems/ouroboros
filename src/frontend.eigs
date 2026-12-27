@@ -677,7 +677,7 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["list", [elems]]
 #   ["index", target, idx]
 #   ["null"]
-#   ["try", try_body, err_name, catch_body]
+#   ["try", try_body, err_name, catch_body, line of the `catch`]
 #   ["block", [stmts]]
 #   ["dict", [[key, val], ...]]
 #   ["dot", target, "field"]
@@ -1047,6 +1047,7 @@ define _p_parse_statement(p) as:
             _p_skip_newlines of p
             try_body is _p_parse_block of p
             _p_skip_newlines of p
+            local catch_line is (_p_cur of p)[2]
             _p_expect_kw of [p, "catch"]
             err_name is "err"
             if (_tok_ident_like of (_p_cur of p)) == 1:
@@ -1056,7 +1057,7 @@ define _p_parse_statement(p) as:
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
             catch_body is _p_parse_block of p
-            return ["_line", _stmt_line, ["try", try_body, err_name, catch_body]]
+            return ["_line", _stmt_line, ["try", try_body, err_name, catch_body, catch_line]]
 
         # break
         if (_p_peek_val of p) == "break":

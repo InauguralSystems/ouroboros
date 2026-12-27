@@ -1,0 +1,9 @@
+# `return` at the end of the program's main file, from a loop in a `catch`.
+print of "start"
+try:
+    throw of 1
+catch e:
+    for x in ["a", "b"]:
+        print of [x, e]
+        return
+print of "not reached"

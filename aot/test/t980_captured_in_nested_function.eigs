@@ -1,0 +1,42 @@
+# A lambda in a nested function, over a caught value that the handler assigns.
+# The nested function holds the variable itself, so what the lambda gets from
+# it is a value. Compiled code gave the lambda the box around the variable
+# (`[2, [[5, 1]]]` for `[2, [5, 1]]`).
+define make(n) as:
+    try:
+        throw of n
+    catch e:
+        e is [e, 1]
+        define g(x) as:
+            return (y) => [y, e]
+        return g
+k is (make of 5) of 0
+print of (k of 2)
+define unassigned(n) as:
+    try:
+        throw of n
+    catch e:
+        define g(x) as:
+            return (y) => [y, e]
+        return g
+print of (((unassigned of 5) of 0) of 2)
+define both(n) as:
+    try:
+        throw of n
+    catch e:
+        e is [e, 1]
+        local pair is (y) => [y, e]
+        define g(x) as:
+            return [x, e, pair of x]
+        return [g, pair]
+r is both of 5
+print of [r[0] of 2, r[1] of 3]
+define as_default(n) as:
+    try:
+        throw of n
+    catch e:
+        e is [e]
+        define k(x, h is ((z) => [z, e])) as:
+            return h of x
+        return [k of 1, k of [1, (z) => z * 10]]
+print of (as_default of 7)

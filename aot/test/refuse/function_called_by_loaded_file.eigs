@@ -1,0 +1,17 @@
+# EXPECT: nested define 'g' reads 'x', which 'f' assigns without `local`
+# Only a file loaded while the program runs calls `f`, before the module binds
+# `x`. Compiled code took `f` for never called and `x` for the module's, so the
+# closure read 100.
+# VM: 5
+keep is [0]
+define f(v) as:
+    x is v
+    define g(d) as:
+        return x + d
+    return g
+define load(q) as:
+    load_file of "_calls_function.eigs"
+    return 0
+load of 1
+x is 100
+print of ((keep[0]) of 0)

@@ -1,0 +1,33 @@
+# ouroboros#424: nested functions and lambdas of an imported module. The names
+# they show and the module variables they read are the module's own.
+import _nested_module
+print of (_nested_module.plain of 4)
+print of (_nested_module.uses_module of 4)
+print of (_nested_module.uses_function of 4)
+print of (_nested_module.same_name of 4)
+print of (_nested_module.hides_module of 4)
+print of (_nested_module.via_variable of 5)
+print of (_nested_module.via_table of ["a", 5])
+print of (_nested_module.via_table of ["b", 5])
+f is _nested_module.adder of 3
+g is _nested_module.adder of 30
+print of [f of 1, g of 1, f, f == (_nested_module.adder of 3)]
+print of (_nested_module.scaled of [[1, 2, 3], 5])
+print of (_nested_module.chained of [[1, 2], 5])
+print of [_nested_module.bump of 5, _nested_module.bump of 5, _nested_module.count]
+print of (_nested_module.by_length of [["ccc", "a", "bb"]])
+base is 1
+x is 5
+print of (_nested_module.uses_module of x)
+print of (_nested_module.set_base of 100)
+print of [_nested_module.uses_module of 4, _nested_module.via_table of ["b", 5]]
+print of (_nested_module.chained of [[1, 2], 5])
+print of [_nested_module.twice of 7, (_nested_module.table["b"]) of 7]
+try:
+    (_nested_module.fails of 9) of [[1, 2]]
+catch e:
+    print of e.message
+try:
+    _nested_module.missing of 1
+catch e:
+    print of (starts_with of [e.message, "undefined variable 'nowhere'"])

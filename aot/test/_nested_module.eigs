@@ -1,0 +1,58 @@
+# Companion module of t909 and t913: nested functions and lambdas in an
+# imported file.
+base is 10
+define apply(f, x) as:
+    return f of x
+define plain(v) as:
+    return apply of [(x) => x * 2, v]
+define uses_module(v) as:
+    return apply of [(x) => x + base, v]
+define uses_function(v) as:
+    return apply of [(x) => plain of x, v]
+define same_name(v) as:
+    local x is 3
+    local y is apply of [(x) => x * 2, v]
+    return [x, y]
+define hides_module(v) as:
+    return apply of [(base) => base + 1, v]
+define set_base(v) as:
+    base is v
+    return base
+twice is (x) => x * 2
+define via_variable(v) as:
+    return twice of v
+table is {"a": (x) => x + 1, "b": (x) => x + base}
+define via_table(k, v) as:
+    return (table[k]) of v
+define adder(n) as:
+    define add(x) as:
+        return x + n
+    return add
+define scaled(xs, n) as:
+    define f(x) as:
+        return x * n
+    return [f of x for x in xs]
+define chained(xs, n) as:
+    define f(x) as:
+        return x * n
+    define g(x) as:
+        return (f of x) + base
+    return [g of (g of (xs[0])), g of (xs[1])]
+count is 0
+define bump(n) as:
+    define f(x) as:
+        count is count + x
+        return count
+    return f of n
+define by_length(words) as:
+    define key(a) as:
+        return len of a
+    return sort_by of [words, key]
+define fails(n) as:
+    define inner(x) as:
+        return x[n]
+    return inner
+define missing(n) as:
+    define f(x) as:
+        return nowhere + x + n
+    return f of 1

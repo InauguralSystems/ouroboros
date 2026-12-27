@@ -1,0 +1,38 @@
+# An error in a nested function that a builtin calls names that function, its
+# line and its file. The frame of the interpreted function that forwards the
+# call used to take their place.
+define make(n) as:
+    define element(x) as:
+        return x[n]
+    return element
+element_of is make of 5
+define frames_of(e) as:
+    return [[f.function, f.line, ends_with of [f.file, "t956_callback_error_frames.eigs"]] for f in e.frames]
+define direct(a) as:
+    return element_of of a
+define sorted(a) as:
+    return sort_by of [[a, a], element_of]
+define dispatched(a) as:
+    return dispatch of [[element_of], 0, a]
+define gradient(a) as:
+    return numerical_grad of [element_of, [1.0], 0.001]
+define inside(a) as:
+    define second(x) as:
+        return element_of of x
+    return sort_by of [[a, a], second]
+for call in [direct, sorted, dispatched, gradient, inside]:
+    try:
+        call of ([1, 2])
+    catch e:
+        print of [e.message, e.line, ends_with of [e.file, "t956_callback_error_frames.eigs"]]
+        print of (frames_of of e)
+
+# An error in the text given to `eval` names the function that called `eval`.
+# (Compiled code leaves out the functions around that one: ouroboros#482.)
+define evaluates(a) as:
+    return eval of "null + 1 + missing_name"
+try:
+    evaluates of 1
+catch e:
+    print of e.message
+    print of [(e.frames[i]).function for i in range of 2]

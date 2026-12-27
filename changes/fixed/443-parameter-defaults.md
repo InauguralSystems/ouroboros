@@ -1,0 +1,6 @@
+- A string, list or dict made by a parameter default is freed when the call returns. Each call that left the argument out used to leak it (#443).
+- An error in a parameter default names the line of the definition. It named the line of the call (#448).
+- A parameter default can contain a comprehension or a lambda, also in a nested function.
+- Functions that ask observer questions can have parameter defaults. Only a default that asks one itself is refused.
+- `prev of x`, `what is x at N` and `when is x` include the value that a default gave parameter `x`.
+- A parameter default that reads a module variable compiles when the function has a `local` of the same name. The build failed, or a nested function's default read nothing.

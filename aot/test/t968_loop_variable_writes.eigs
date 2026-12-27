@@ -1,0 +1,47 @@
+# Assignments to a loop variable from an inner block that has no scope of its
+# own, and to a caught value from a loop, keep their value. t981 has the
+# assignments that end with an inner scope (EigenScript#3317).
+define slots(q) as:
+    local out is []
+    for i in [4, 5]:
+        for j in [1, 2]:
+            i is 9
+        try:
+            throw of 1
+        catch e:
+            i is i + 1
+        append of [out, i]
+    return out
+print of (slots of 1)
+define nested(a) as:
+    define g(q) as:
+        local out is []
+        for q in [4, 5]:
+            for j in [1, 2]:
+                q is 9
+            append of [out, q]
+        for i in [1, 2]:
+            i is i + 1
+            if i > 2:
+                i is 7
+            loop while i < 7:
+                i is i + 2
+            for i in [30, 40]:
+                i is i + 1
+                append of [out, i]
+            append of [out, i]
+        try:
+            throw of 1
+        catch e:
+            for i in [1, 2]:
+                e is e + i
+            append of [out, e]
+        append of [out, q]
+        return out
+    return g of 3
+print of (nested of 1)
+for k in [4, 5]:
+    for j in [1, 2]:
+        print of [k, j]
+        k is 9
+    print of k

@@ -1,0 +1,4 @@
+# EXPECT: '_private_name_f.eigs' is loaded from function 'raise_count' and names '_count', which is private to the imported module
+# VM: 2
+import _private_name_m
+print of (_private_name_m.raise_count of 0)

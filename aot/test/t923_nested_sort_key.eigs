@@ -1,0 +1,97 @@
+# ouroboros#424: a nested function as sort_by's key. A key with one parameter
+# is called straight from compiled code; every other shape goes through its
+# value. Both must agree with the VM, a key that sorts included.
+define order(xs, w) as:
+    define key(v) as:
+        return w * v
+    return sort_by of [xs, key]
+print of [order of [[3, 1, 2], 1], order of [[3, 1, 2], -1], order of [[], 1]]
+define shapes(xs, w) as:
+    define spare(v, k is 10) as:
+        return (v % k) * w
+    define unused(v is 5) as:
+        return v * w
+    define flag(v) as:
+        if v == true:
+            return w
+        return 0
+    define rows(row) as:
+        return (len of row) * w
+    define two(a, b) as:
+        return (a - b) * w
+    print of [sort_by of [xs, spare], sort_by of [xs, unused]]
+    print of (sort_by of [[true, false, true, false], flag])
+    print of (sort_by of [[[1, 2], [], [3]], rows])
+    print of (sort_by of [[[3, 4], [9, 2], [2, 2]], two])
+    try:
+        print of (sort_by of [xs, two])
+    catch e:
+        print of e.message
+shapes of [[31, 12, 23], 1]
+# a key that sorts with another key, and one that sorts with itself
+define largest_first(table, w) as:
+    define down(v) as:
+        return 0 - v
+    define key(row) as:
+        local best is sort_by of [row, down]
+        return best[0] * w
+    return sort_by of [table, key]
+print of (largest_first of [[[1, 9], [3, 4], [2, 7]], 1])
+define again(xs, w) as:
+    define key(v) as:
+        if v > 9:
+            local s is sort_by of [[1, 5, 3], key]
+            return s[2] * w
+        return v
+    return sort_by of [xs, key]
+print of (again of [[30, 1, 2, 8], 1])
+# errors: raised in the key, raised by sort_by about the key, wrong operands
+define fails(xs, w) as:
+    define throws(v) as:
+        if v == 2:
+            throw of {"message": f"no {w}"}
+        return v
+    define text(v) as:
+        return f"{v}{w}"
+    define plain(v) as:
+        return v + w
+    for f in [throws, text, plain]:
+        for operand in [xs, 5, true, null]:
+            try:
+                print of (sort_by of [operand, f])
+            catch e:
+                print of e.message
+fails of [[3, 1, 2], 7]
+print of (order of [[3, 1, 2], 1])
+# a key whose only reference is the list it was passed in, and which takes
+# itself out of it while it runs
+define removes_itself(xs, w) as:
+    local call is [xs]
+    define key(v) as:
+        call[1] is null
+        return w * v
+    append of [call, key]
+    return call
+print of (sort_by of (removes_itself of [[3, 1, 2], -1]))
+# workers, with a key they share and with their own
+define weigh(w) as:
+    define key(v) as:
+        return w * v
+    return key
+shared is weigh of -1
+define sorts(n, key) as:
+    local t is 0
+    local i is 0
+    loop while i < n:
+        local a is sort_by of [[i % 7, 3, 5, i % 11], key]
+        local own is weigh of (i % 3 - 1)
+        local b is sort_by of [[i % 7, 3, 5, i % 11], own]
+        t is t + a[0] * 2 + b[0]
+        i is i + 1
+    return t
+workers is []
+for n in range of 4:
+    append of [workers, spawn of [sorts, 500, shared]]
+for h in workers:
+    print of (thread_join of h)
+print of (sorts of [500, shared])

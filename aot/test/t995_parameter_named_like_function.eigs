@@ -1,0 +1,24 @@
+# Observer questions about a parameter that has a function's name. Compiled code
+# answered for the function.
+define total(xs) as:
+    return sum of xs
+define asked(n, total) as:
+    total is total + 1
+    return [total, report of total, improving of total, trajectory of total, report_value of total]
+print of (asked of [1, 2])
+define by_default(n, total is n + 1) as:
+    total is total + 1
+    return [total, report of total]
+print of (by_default of 1)
+define never(total) as:
+    return report of total
+print of (never of 1)
+print of [total of ([1, 2]), report of total]
+# A loop over the name keeps the function apart from it.
+define mark(x) as:
+    return x
+define looped(mark) as:
+    for mark in [1, 2]:
+        mark is mark * 3
+    return [mark, report of mark]
+print of [looped of 1, mark of 5]

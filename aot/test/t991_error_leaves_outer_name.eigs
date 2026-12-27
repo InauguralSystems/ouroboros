@@ -1,0 +1,106 @@
+# After an error left a `for` and was caught, its variable keeps the loop's
+# value only when the loop has no scope of its own and the name already has a
+# slot: it is a parameter, or the variable of a loop around this one that has no
+# scope either. A caught value always comes back. Compiled code kept the loop's
+# value in the first three functions here, and gave a parameter back when it was
+# named like a module variable or was a buffer or dict.
+base is 1
+m is 100
+b is buffer of 3
+define caught(z) as:
+    try:
+        throw of "first"
+    catch v:
+        try:
+            for v in [1]:
+                throw of "out"
+        catch e:
+            return [v, e]
+print of (caught of 0)
+define outer_with_scope(z) as:
+    for v in [5]:
+        local h is (x) => x + base
+        try:
+            for v in [10]:
+                throw of "out"
+        catch e:
+            return [v, e]
+print of (outer_with_scope of 0)
+define loop_with_scope(v) as:
+    try:
+        for v in [10]:
+            local h is (x) => x + base
+            throw of "out"
+    catch e:
+        return [v, e]
+print of (loop_with_scope of 5)
+define outer_without_scope(z) as:
+    for v in [5]:
+        try:
+            for v in [10]:
+                throw of "out"
+        catch e:
+            return [v, e]
+print of (outer_without_scope of 0)
+define named_like_a_module_variable(m) as:
+    try:
+        for m in [1]:
+            throw of "out"
+    catch e:
+        return [m, e]
+print of (named_like_a_module_variable of 5)
+define elements(p) as:
+    local first is p[0]
+    try:
+        for p in [1]:
+            throw of "out"
+    catch e:
+        return [first, p, e]
+print of (elements of b)
+define fields(p) as:
+    local first is p.a
+    p.a is 3
+    try:
+        for p in ["text"]:
+            throw of "out"
+    catch e:
+        return [first, p, e]
+print of (fields of {"a": 1})
+
+# An inner loop that assigns the variable of a loop around it. Inside a `catch`
+# that binds the name too, the assignment changes the caught value.
+r is 0
+q is 0
+define assigns_caught(z) as:
+    try:
+        throw of "first"
+    catch r:
+        for r in [1]:
+            for q in [10]:
+                r is r + q
+            return r
+print of (assigns_caught of 0)
+u is 0
+w is 0
+define assigns_outer(w) as:
+    for u in [1]:
+        try:
+            throw of "caught"
+        catch w:
+            for w in [2]:
+                u is "inner"
+            return u
+print of (assigns_outer of 5)
+
+# A loop over fractions in a function with a `try`.
+define fractions(n) as:
+    local total is 0.5
+    local v is 0.25
+    try:
+        for v in [1.5, 2.5, 3.5]:
+            total is total + v
+            if total > 4:
+                throw of total
+    catch e:
+        return [v, total, e]
+print of (fractions of 0)

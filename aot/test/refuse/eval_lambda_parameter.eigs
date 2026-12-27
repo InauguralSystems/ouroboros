@@ -1,0 +1,8 @@
+# EXPECT: eval code in '<lambda>' names 'x', which belongs to that function
+# Text given to `eval` in a lambda sees the lambda's parameter. Compiled code
+# would read the module's `x`.
+# VM: [3, 2, 1]
+x is 5
+define order(xs) as:
+    return sort_by of [xs, (x) => eval of "x * -1"]
+print of (order of ([1, 2, 3]))

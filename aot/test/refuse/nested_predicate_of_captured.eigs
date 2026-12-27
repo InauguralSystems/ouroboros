@@ -1,0 +1,11 @@
+# EXPECT: `stable` of 'x' in 'g'
+#
+# A closure holds the value of a variable of the enclosing function, not its
+# history, so a predicate about it can't be answered. The message uses the
+# program's own word.
+define f(n) as:
+    local x is n
+    define g(d) as:
+        return stable of x
+    return g
+print of ((f of 1) of 0)

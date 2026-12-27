@@ -1,0 +1,1 @@
+- A program in `aot/test/refuse` can say in `# VM:` lines what the interpreter prints for it. When that changes, the test fails: it is time to check whether the refusal is still needed.

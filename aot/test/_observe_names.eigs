@@ -1,0 +1,11 @@
+# Companion module for t930. Not a test itself.
+define observe(a) as:
+    return ["module", a]
+define own(n) as:
+    return [observe of n, observe of (n + 1)]
+define parameter(observe, n) as:
+    return [observe of n, observe of (n + 1)]
+define nested(n) as:
+    define trajectory(a) as:
+        return ["nested", a]
+    return [(trajectory of n).kind, trajectory of (n + 1)]

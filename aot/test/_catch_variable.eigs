@@ -1,0 +1,27 @@
+# Imported by t959: the same names as there.
+e is "the module's"
+define show(n) as:
+    return e
+define run(n) as:
+    try:
+        throw of ["in the module", n]
+    catch e:
+        print of [e, show of 0]
+        e is "changed"
+        return [e, show of 0]
+define closures(n) as:
+    local fs is []
+    for i in range of 2:
+        try:
+            throw of [n, i]
+        catch e:
+            append of [fs, (x) => [x, e]]
+            define g(x) as:
+                return ["g", x, e]
+            append of [fs, g]
+    return [f of 0 for f in fs]
+try:
+    throw of "at the module's top level"
+catch e:
+    print of [e, show of 0]
+print of [e, show of 0]

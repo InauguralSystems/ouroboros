@@ -1,0 +1,31 @@
+# #443: a parameter default that builds a value is released when the function
+# returns, also after an error, and when the parameter is rebound.
+m is [1, 2]
+define builds(x, y is str of x) as:
+    return len of y
+define gives(x, y is [x]) as:
+    return y
+define reads(x, y is m) as:
+    return len of y
+define raises(x, y is [x, "a"]) as:
+    throw of "stop"
+define rebinds(x, y is [x]) as:
+    y is concat of [y, [x]]
+    y is concat of [y, y]
+    return y
+define two(x, y is [x], z is [y, x]) as:
+    return z
+define inner_scope(x, y is [x]) as:
+    define g(a, b is y) as:
+        return [a, b, y]
+    return g of x
+total is 0
+for q in range of 200:
+    total is total + (builds of q) + (reads of q)
+    total is total + (len of (gives of q)) + (len of (rebinds of q)) + (len of (two of q)) + (len of (inner_scope of q))
+    try:
+        raises of q
+    catch e:
+        total is total + 1
+print of total
+print of [gives of 5, rebinds of 5, two of 5, two of [5, 6], inner_scope of 5, m]

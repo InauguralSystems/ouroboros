@@ -1,0 +1,56 @@
+# A thread whose function only the interpreter runs also owns what it makes.
+# Compiled code noticed that a thread had run only when compiled code had run
+# on it, and read this one's list on the main thread.
+define show(e) as:
+    if (type of e) == "dict":
+        return [e.kind, e.message]
+    return ["thrown", e]
+shared is null
+text is "define worker(q) as:\n    shared is [q, [q]]\n    return 1\nworker"
+worker is eval of text
+print of (thread_join of (spawn of [worker, 5]))
+define element(q) as:
+    return shared[0]
+define length(q) as:
+    return len of shared
+define add(q) as:
+    append of [shared, 5]
+    return "added"
+define each(q) as:
+    local out is []
+    for x in shared:
+        append of [out, x]
+    return out
+for f in [element, length, add, each]:
+    try:
+        print of (f of 0)
+    catch e:
+        print of (show of e)
+try:
+    print of shared[0]
+catch e:
+    print of (show of e)
+
+# `spawn` as a value, and called by interpreted code
+start is spawn
+define same(q) as:
+    return q
+print of (thread_join of (start of [same, 6]))
+print of (thread_join of (eval of "spawn of [(q) => q + 1, 7]"))
+
+# The call limit counts the VM's `<module>` frame, which a worker doesn't have.
+define down(n) as:
+    if n == 0:
+        return 0
+    return 1 + (down of (n - 1))
+define deepest(q) as:
+    local n is 4090
+    loop while n < 4100:
+        try:
+            down of n
+        catch e:
+            return [n, e.message]
+        n is n + 1
+    return "no limit"
+print of (deepest of 0)
+print of (thread_join of (start of [deepest, 0]))

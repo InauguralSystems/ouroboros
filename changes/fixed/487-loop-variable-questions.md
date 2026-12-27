@@ -1,0 +1,4 @@
+- In a function that asks observer or history questions, a `for` loop no longer leaves an element in the variable or parameter it is named after, whether it ends or an error leaves it (#487). A variable that holds a fraction, such as `1.5`, kept the element after an error in every function.
+- `when is` a loop variable that isn't a parameter counts from 1 in each pass, instead of going on from the pass and the call before. Every element is in the history under the line of its `for` (#487).
+- A loop over a name that is also a module variable compiles in a function that asks observer questions. It was refused.
+- `continue` in a loop inside a `loop while` whose condition asks an observer question continues the inner loop. It jumped to the outer one.
