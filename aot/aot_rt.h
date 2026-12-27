@@ -3122,6 +3122,7 @@ static int aot_predicate(int kind) {
  * Undefined name raises, exactly like the VM's GET_NAME path. */
 static int aot_predicate_of(Env *e, const char *name, int kind, int is_compiled_fn) {
     aot_pred_unobserved_check(kind);
+    if (is_compiled_fn == 2) return 0;      /* a parameter that nothing has observed */
     int oidx = -1, odepth = 0;
     Env *oe = env_resolve_chain(e, name, env_hash_name(name), &oidx, &odepth);
     if (!oe) {
@@ -3170,16 +3171,21 @@ static int aot_predicate_of(Env *e, const char *name, int kind, int is_compiled_
  * the unobserved-binding answer, which is round 87's standing guess. */
 Value* builtin_observe(Value *arg);
 /* What the observer knows about a binding, with the entropy of the value it has
- * now: 0 if nothing. Otherwise the binding is locked until env_dump_unlock,
- * because the view shares its windows. */
-static int aot_slot_view(Env *e, int idx, ObserverSlot *view) {
+ * now: 0 if it never saw one (with UNSEEN: if it has no place for it either).
+ * Otherwise the binding is locked until env_dump_unlock, because the view shares
+ * its windows. The entropy of a list takes time that grows with the list, so,
+ * like the VM, this asks for it last. */
+static int aot_slot_view(Env *e, int idx, ObserverSlot *view, int unseen) {
     double entropy;
-    int measured = AOT_ASKED(observer_entropy_now(e, idx, &entropy));
     if (!e) return 0;
     env_dump_lock(e);
     const ObserverSlot *s = env_obs_slot(e, idx);
-    if (!s) { env_dump_unlock(e); return 0; }
-    *view = *s;
+    int known = s && (s->used || unseen);
+    env_dump_unlock(e);
+    if (!known) return 0;
+    int measured = AOT_ASKED(observer_entropy_now(e, idx, &entropy));
+    env_dump_lock(e);
+    *view = *env_obs_slot(e, idx);
     if (measured) view->ent_entropy = entropy;
     return 1;
 }
@@ -3236,8 +3242,8 @@ static Value *aot_interrogate_named(Env *e, const char *name, int kind, Value *v
         ObserverSlot q;
         val_decref(result);
         result = NULL;
-        if (aot_slot_view(oe, idx, &q)) {
-            if (q.used) result = observer_slot_readout(&q, kind);
+        if (aot_slot_view(oe, idx, &q, 0)) {
+            result = observer_slot_readout(&q, kind);
             env_dump_unlock(oe);
         }
         if (!result) result = make_float(kind == 5 ? 1.0 : 0.0);
@@ -3268,8 +3274,8 @@ static Value *aot_report(Env *e, const char *name, int band) {
     if (aot_slot_value_opaque(oe, oidx)) return make_str("opaque");
     const char *answer = "equilibrium";
     ObserverSlot q;
-    if (aot_slot_view(oe, oidx, &q)) {
-        if (q.used) answer = observer_slot_report(&q);
+    if (aot_slot_view(oe, oidx, &q, 0)) {
+        answer = observer_slot_report(&q);
         env_dump_unlock(oe);
     }
     return make_str(answer);
@@ -3300,16 +3306,18 @@ static Value *aot_trajectory(Env *e, const char *name, int band) {
     int oidx = -1;
     Env *oe = aot_obs_resolve(e, name, &oidx);
     if (!oe) return observer_slot_trajectory(NULL);
-    ObserverSlot q;
-    if (!aot_slot_view(oe, oidx, &q)) return observer_slot_trajectory(NULL);
-    /* Where nothing was observed the VM's environment has no slots at all; a
-     * spare one from another call can have empty ones. */
+    /* Where nothing was observed or sampled the VM's environment has no slots at
+     * all; a spare one from another call can have empty ones. */
     int observed = 0;
+    env_dump_lock(oe);
     for (int i = 0; i < oe->count && !observed; i++) {
         const ObserverSlot *s = env_obs_slot(oe, i);
-        observed = s && s->used;
+        observed = s && (s->used || s->best != 0);
     }
-    Value *answer = observer_slot_trajectory(observed ? &q : NULL);
+    env_dump_unlock(oe);
+    ObserverSlot q;
+    if (!observed || !aot_slot_view(oe, oidx, &q, 1)) return observer_slot_trajectory(NULL);
+    Value *answer = observer_slot_trajectory(&q);
     env_dump_unlock(oe);
     return answer;
 }
@@ -3366,14 +3374,12 @@ static Value *aot_observe_of(Env *e, const char *name, int band) {
     int opaque = aot_slot_value_opaque(oe, oidx);
     Value *list = NULL;
     ObserverSlot q;
-    if (aot_slot_view(oe, oidx, &q)) {
-        if (q.used) {
-            list = make_list(4);
-            list_append_owned(list, make_str(opaque ? "opaque" : observer_slot_report(&q)));
-            list_append_owned(list, observer_slot_readout(&q, 3));
-            list_append_owned(list, observer_slot_readout(&q, 4));
-            list_append_owned(list, observer_slot_readout(&q, 6));
-        }
+    if (aot_slot_view(oe, oidx, &q, 0)) {
+        list = make_list(4);
+        list_append_owned(list, make_str(opaque ? "opaque" : observer_slot_report(&q)));
+        list_append_owned(list, observer_slot_readout(&q, 3));
+        list_append_owned(list, observer_slot_readout(&q, 4));
+        list_append_owned(list, observer_slot_readout(&q, 6));
         env_dump_unlock(oe);
     }
     return list ? list : AOT_FOREIGN(builtin_observe(NULL));
@@ -3747,6 +3753,15 @@ static inline int aot_stored_at(Env *e, const char *name, const AotNameIC *c) {
     env_resolve_chain(e, name, env_hash_name(name), &idx, &depth);
     return idx;
 }
+/* For a sample that isn't a number the runtime only makes room. This mark tells
+ * that place from the empty ones that an environment brings along from an earlier
+ * call (aot_trajectory). Nothing reads `best` before the first number. */
+static void aot_mark_sample(Env *e, int idx) {
+    env_dump_lock(e);
+    ObserverSlot *s = env_obs_slot(e, idx);
+    if (s && !s->best_used) s->best = 1;
+    env_dump_unlock(e);
+}
 /* An assignment that the observer sees, through the runtime's own updaters. They
  * take every type of value, so whatever a variable holds, its history has no
  * gaps. `entry` is for aot_record_slot. An assignment in an `unobserved` block
@@ -3774,8 +3789,10 @@ static void aot_observed_val(Env *e, const char *name, AotNameIC *c, Value *val,
     aot_set_ic(e, name, c, val);
     int idx = aot_stored_at(e, name, c);
     if (idx >= 0 && val && val->type != VAL_NULL) {
-        if (g_unobserved_depth != 0) observer_slot_sample_gated(e, idx, val);
-        else {
+        if (g_unobserved_depth != 0) {
+            observer_slot_sample_gated(e, idx, val);
+            aot_mark_sample(e, idx);
+        } else {
             observer_slot_update(e, idx, val);
             g_last_obs_slot_env = e;
             g_last_obs_slot_idx = idx;

@@ -3112,7 +3112,9 @@ parameter or an earlier variable of that name, and only the value comes back
 after the loop. `when is` counts from 1 in each pass, except in a loop over a
 parameter, whose count goes on (#362). An element is recorded under the line of
 the `for`. Before the loop and after it `when is` raises like the other questions.
-`t969`, `t970`, `t1353` and `t1385` cover this.
+The place holds the element during the pass, because the entropy that a question
+computes is that of the value there. `t969`, `t970`, `t1353`, `t1385` and `t1389`
+cover this.
 
 An error that leaves a loop and is caught in the same function also puts the old
 value back (`t977`–`t979`, `t989`, `t991`). The VM leaves the loop's value only
@@ -3378,9 +3380,24 @@ the calls apart.
   the start value, and about the variable after the end.
 - *Questions about the past do reach it.* The history keeps the observer's
   numbers with the entry of the assignment. If the program asks for `where`,
-  `why` or `how is d` at a line or an occurrence, every function that assigns a
-  `d` observes it (`past_asked`), and the numbers go to the entry that this
-  assignment made, not to the newest of the name (`aot_record_slot`).
+  `why` or `how is d` at a line or an occurrence, every function whose assignments
+  to a `d` make entries observes it (`own_past_asked`), and the numbers go to the
+  entry that this assignment made, not to the newest of the name (`aot_record_slot`).
+  An assignment to a parameter makes one only if the function itself asks about that
+  name, one to an ordinary variable of a function if the VM keeps that by name
+  (`t1391`). Observing it for nothing costs time that grows with the value
+  (`cost/past_of_another`).
+- *A parameter isn't the module's variable of that name*, whatever it holds. A
+  dictionary, a buffer or a matrix that the function only reads or writes into isn't in
+  the environment of the call. So questions about it looked further out and answered for
+  the module's variable; they get the VM's answer for a value that nothing has observed
+  (`only_passed`, `t1386`). If the function assigns the parameter, that didn't count as
+  an assignment of its own. The history lost the observer's numbers for it, and `when is`
+  of the module's variable counted it (`own_past_asked`, `trace_fn`, `t1387`).
+- *A value that isn't a number and that only an `unobserved:` block assigns* has an empty
+  place with the observer. `trajectory of` it gives its entropy and 0 for `since`. An
+  environment that is used again also has empty places, and for those it gives nothing;
+  a mark tells the two apart (`aot_mark_sample`, `t1390`).
 - *A loop stops after 100 quiet passes only if its condition asks a bare
   predicate* (`eigen_asks_last`, also in the self-hosted compiler), not for
   `converged of x` (#486). The count belongs to the call (`_quiet`). An ordinary
@@ -3438,6 +3455,12 @@ variables behind, later ones don't (EigenScript#3320); and a module-level loop o
 name that was bound before keeps the observations from pass to pass, if the question
 isn't in its body (EigenScript#3321).
 
+`since` and `entropy` in the trajectory of a variable that nothing has observed: in the
+VM they depend on whether another variable of the call was observed before, or one of an
+earlier call whose memory is used again (EigenScript#3319). Compiled code gives the same
+if the program asks about that other variable too. If not, it isn't observed here, and
+the answers are null and 0. All other fields agree.
+
 **Cost,** in instructions of a small program that does little else: calls of a
 function that observes one local take 20% more, for the environment. A program
 that only has a question word somewhere takes 30% fewer, because its variables
@@ -3449,7 +3472,7 @@ function observes that calls something the compiler doesn't know.
 
 **Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056`,
 `t1089`–`t1091`, `t1206`, `t1312`, `t1346`, `t1348`, `t1352`, `t1354`–`t1358`,
-`t1361`, `t1363`, `t1365`, `t1372`, `t1374` and `t1375`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
+`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388`, `t1390` and `t1391`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
 The compiler before this fix gives wrong answers in `t999`, `t1003` and `t1004`, crashes
 in the last, and refuses the others up to there.
 

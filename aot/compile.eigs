@@ -364,17 +364,30 @@ define past_asked(name) as:
     if (g_past_is_asked == 1) and ((G_PAST_ASKED["*"] == 1) or (G_PAST_ASKED[history_key of name] == 1)):
         return 1
     return 0
-# Does a function with this body have such a variable of its own?
+# Does a function with this body make such an entry for a variable of its own?
+# Assignments don't all make one (traced_name).
 define own_past_asked(body) as:
     if g_past_is_asked == 0:
         return 0
     local bound is {}
-    nst_names_bound of [body, bound]
-    for name in keys of (collect_assigns of [body, {}]):
-        if g_module_names[name] != 1:
-            bound[name] is 1
+    names_of_binders of [body, bound]
     for name in keys of bound:
         if (past_asked of name) == 1:
+            return 1
+    local asked is {}
+    collect_own_questions of [body, asked]
+    local declared is {}
+    nst_declared of [body, declared]
+    local kept is G_KEPT[0]
+    for name in keys of (collect_assigns of [body, {}]):
+        local param is g_cur_params[name] == 1
+        if (past_asked of name) != 1:
+            continue
+        if (g_module_names[name] == 1) and (param == false) and (declared[name] != 1):
+            continue
+        if asked[source_spelling of name] == 1:
+            return 1
+        if (param == false) and ((kept == null) or ((kept_by_name of [name, kept.fn, kept.names]) == 1)):
             return 1
     return 0
 
@@ -4085,6 +4098,8 @@ define emit_val(node, nm, bt) as:
                     return "aot_when_of(\"" + counter + "\", " + (env_at of ie[1]) + ", " + before + ", " + (emit_val of [node[2], nm, bt]) + ")"
                 if ik > 2:
                     place is env_at of ie[1]
+                    if (only_passed of [ie[1], bt]) == 1:
+                        place is "__eigs_g, NULL"
                 return "aot_interrogate_named(" + place + ", " + (str of ik) + ", " + (emit_val of [node[2], nm, bt]) + ")"
             # The grammar admits expression operands.  Only `what` has a
             # value projection useful to the AOT; the other kinds receive the
@@ -4321,7 +4336,7 @@ define emit_val(node, nm, bt) as:
                 # unobserved). Same flag as compiled functions: an env
                 # miss on a known C-emitted name is not an undefined name.
                 if (only_passed of [pa[1], bt]) == 1:
-                    pfn is 1
+                    pfn is 2
                 local holds is "make_bool(aot_predicate_of(" + (env_at of pa[1]) + ", " + (str of callee[1]) + ", " + (str of pfn) + "))"
                 if (g_funcs[pa[1]] != null) and (g_cur_params[pa[1]] != 1):
                     return once_defined of [pa[1], holds]
@@ -5720,7 +5735,7 @@ define history_key(name) as:
 # only for a program that reads them (g_history_read). "": nothing to do.
 define trace_fn(name) as:
     local own is g_cur_active_for[name] == 1
-    if ((G_CUR_FN[0]) != "<module>") and ((g_module_names[name] != 1) or (g_cur_localmarked[name] == 1)):
+    if ((G_CUR_FN[0]) != "<module>") and ((g_module_names[name] != 1) or (g_cur_localmarked[name] == 1) or (g_cur_params[name] == 1)):
         own is 1
     return record_as of [name, own]
 define record_as(name, own) as:
@@ -6949,6 +6964,9 @@ define emit_stmt_inner(node, ind, nm, bt) as:
                 # binder over a list took an owned element per iteration and
                 # dropped the previous one (73 MB peak at 300k x 3).
                 fo is fo + ind + "    { Value* _old = " + (cn of fvar) + "; " + (cn of fvar) + " = aot_iter_get(" + itv + ", " + kv + "); if (" + (cn of fvar) + "$own) val_decref(_old); " + (cn of fvar) + "$own = 1; }\n"
+                if (obs_name of fvar) == 1:
+                    # The observer's copy, as after the loop.
+                    fo is fo + ind + "    val_incref(" + (cn of fvar) + "); aot_set(" + (env_at of fvar) + ", " + (cn of fvar) + ");\n"
                 if traced == 1:
                     # see the unboxed arm: binder stores trace in every scope
                     fo is fo + ind + "    " + record + "_val(\"" + filed + "\", " + (cn of fvar) + ");\n"
@@ -13399,6 +13417,18 @@ define starts_history(node) as:
 define record_definition(fn, value) as:
     return "{ Value *__def = " + value + "; aot_trace_own_val(\"" + (history_key of fn) + "\", __def); val_decref(__def); }"
 
+# The names that loops and handlers under `node` bind.
+define names_of_binders(node, out) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    if node[0] == "for":
+        out[node[1]] is 1
+    if (node[0] == "try") and (node[2] != null):
+        out[node[2]] is 1
+    for part in nst_parts of node:
+        names_of_binders of [part, out]
+    return 0
+
 # Every name a `local`, a `for` or a `catch` under `node` binds.
 define nst_names_bound(node, out) as:
     if (nst_is_node of node) == 0:
@@ -17967,6 +17997,7 @@ define emit_program(ast) as:
     g_dict is {}
     g_genp is {}
     g_cur_genp_rebound is {}
+    g_cur_observed_params is {}
     g_tensor is infer_tensors of rest
     g_tensor_buf is infer_tensor_buf of [rest, bt]
     # for-in loop-var unboxing at module scope. Safe to mutate nm here: the

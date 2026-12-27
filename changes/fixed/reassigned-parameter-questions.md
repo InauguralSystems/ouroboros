@@ -1,2 +1,4 @@
 - `how is x`, `where is x` and `why is x` answer for parameter `x` after the function has assigned it. They always gave 1, 0 and 0.
 - `report of x`, `converged of x` and the like answer for the parameter `x` when a function has that name too. They answered for the function.
+- `where is x`, `why is x`, `how is x` and the predicates answer for a dictionary, buffer or matrix that the function was passed. They answered for the module's variable of that name.
+- `when is x` of the module's variable no longer counts the assignments to a buffer parameter with that name, and `where is x at 12` finds the numbers of an assigned parameter.

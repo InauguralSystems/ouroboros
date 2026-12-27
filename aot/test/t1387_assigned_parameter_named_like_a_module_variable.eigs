@@ -1,0 +1,40 @@
+# The same names as in t1386, and the function assigns its parameter. The module's
+# variable keeps its own count, and what the function asks about the past doesn't
+# take the observer's numbers out of the history.
+define history(name) as:
+    local n is 1
+    loop while (what is d when n) != null:
+        print of [name, n, what is d when n, where is d when n, why is d when n, how is d when n]
+        n is n + 1
+    return 0
+define reads_past(d) as:
+    print of (what is d at 1)
+    d is d + 100.0
+    d is d + 100.0
+    return d
+d is 1.0
+print of (reads_past of 10)
+history of "after a parameter"
+define grows(b) as:
+    b[1] is b[0] + 1
+    b is buffer of 3
+    print of [when is b, len of b]
+    return 0
+b is buffer of 2
+b is buffer of 4
+b is buffer of 6
+grows of b
+grows of (b)
+print of [when is b, len of b]
+define observes(c) as:
+    c[1] is c[0] + 1
+    c is c
+    print of [report of c, converged of c, where is c, when is c]
+    c is buffer of 9
+    print of [report of c, stable of c, where is c, when is c]
+    return c[1]
+c is buffer of 4
+print of (observes of c)
+c is buffer of 5
+print of (observes of (buffer of 2))
+print of [c[1], when is c, report of c]

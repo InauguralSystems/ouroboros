@@ -1,0 +1,46 @@
+# A list, text or dictionary that an `unobserved:` block assigns has a place with the
+# observer, although nothing was observed: `trajectory of` gives the entropy of the
+# value, and `since` is 0. This doesn't depend on what else the program observes.
+define show(name, seen) as:
+    print of [name, seen.entropy, seen.since, seen.observed, seen.best, seen.last_value]
+    return 0
+unobserved:
+    first is [1, 2, 3]
+show of ["first", trajectory of first]
+z is 5
+unobserved:
+    word is "abcdef"
+    show of ["inside", trajectory of word]
+show of ["beside another", trajectory of word]
+define quiet(n) as:
+    unobserved:
+        m is range of n
+    show of ["in a call", trajectory of m]
+    return n
+quiet of 4
+quiet of 9
+define both(n) as:
+    x is n * 2
+    unobserved:
+        m is {"n": n, "x": x}
+    show of ["observed", trajectory of x]
+    show of ["sampled", trajectory of m]
+    m is "seen"
+    show of ["observed later", trajectory of m]
+    unobserved:
+        m is 7
+    show of ["a number later", trajectory of m]
+    return report of x
+print of (both of 1)
+print of (both of 2)
+define assigns(n) as:
+    local own is range of n
+    show of ["called quietly", trajectory of own]
+    return n
+unobserved:
+    assigns of 5
+assigns of 5
+for i in [1, 2]:
+    unobserved:
+        in_loop is [i, i]
+    show of ["in a loop", trajectory of in_loop]

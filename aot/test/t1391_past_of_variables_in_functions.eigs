@@ -1,0 +1,54 @@
+# The program asks at its end what the observer knew about earlier values. The functions
+# that assigned them ask nothing themselves. The interpreter keeps the numbers of a
+# variable that a nested function reads, of variables of nested functions, of a `local`
+# over a module variable, and of loop variables and caught values with such a name. An
+# ordinary variable or parameter of a function has no history.
+define read_by_nested(n) as:
+    a is n
+    a is a + 10
+    a is [a, n]
+    define step(x) as:
+        return [a, x]
+    return len of (step of 1)
+define of_nested(n) as:
+    define inner(k) as:
+        b is k * 2
+        b is b + 0.5
+        return b
+    return inner of n
+c is 1
+define over_module(n) as:
+    local c is n
+    c is c * 3
+    return c
+define looped(n) as:
+    for c in [n, "four"]:
+        n is n + 1
+    try:
+        throw of [n, n]
+    catch c:
+        n is len of c
+    return n
+define ordinary(n) as:
+    e is n
+    e is [e, e]
+    n is e
+    return len of n
+define show(name, at_that_time) as:
+    print of [name, at_that_time]
+    return 0
+print of [read_by_nested of 3, of_nested of 4, over_module of 5, looped of 6, ordinary of 7]
+c is 9
+show of ["a 1", [what is a when 1, where is a when 1, why is a when 1, how is a when 1]]
+show of ["a 2", [what is a when 2, where is a when 2, why is a when 2, how is a when 2]]
+show of ["a 3", [what is a when 3, where is a when 3, why is a when 3, how is a when 3]]
+show of ["b 1", [what is b when 1, where is b when 1, why is b when 1, how is b when 1]]
+show of ["b 2", [what is b when 2, where is b when 2, why is b when 2, how is b when 2]]
+show of ["c 1", [what is c when 1, where is c when 1, why is c when 1, how is c when 1]]
+show of ["c 2", [what is c when 2, where is c when 2, why is c when 2, how is c when 2]]
+show of ["c 3", [what is c when 3, where is c when 3, why is c when 3, how is c when 3]]
+show of ["c 4", [what is c when 4, where is c when 4, why is c when 4, how is c when 4]]
+show of ["c 5", [what is c when 5, where is c when 5, why is c when 5, how is c when 5]]
+show of ["c 6", [what is c when 6, where is c when 6, why is c when 6, how is c when 6]]
+show of ["c 7", [what is c when 7, where is c when 7, why is c when 7, how is c when 7]]
+show of ["n, e", [what is n when 1, what is e when 1]]

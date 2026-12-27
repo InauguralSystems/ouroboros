@@ -1,0 +1,41 @@
+# A loop without a scope of its own uses the variable of a parameter with its name. What
+# was observed stays, and the entropy that a question computes is that of the element.
+define texts(c) as:
+    c is c
+    for c in ["abcd", "abcdefgh"]:
+        print of [where is c, why is c, how is c, when is c]
+        print of [report of c, converged of c, observe of c, (trajectory of c).entropy]
+    print of [where is c, when is c, (trajectory of c).entropy]
+    return 0
+define lists(c) as:
+    c is c
+    for c in [[1, 2, 3, 4], [1, 2, 3, 4, 5, 6]]:
+        append of [c, 7]
+        print of [len of c, where is c, observe of c]
+        if (len of c) > 5:
+            c is [where is c]
+            print of [c, where is c]
+    print of [c, where is c, observe of c]
+    return 0
+define others(c, name) as:
+    c is c
+    for c in [buffer of 4, {"a": 1, "b": 2}, 5, "abc", null, buffer of 9]:
+        print of [name, where is c, how is c, when is c, observe of c]
+    print of [name, where is c, when is c]
+    return 0
+define left_by_an_error(c) as:
+    c is c
+    try:
+        for c in ["abcd", "abcdefgh"]:
+            if (len of c) > 4:
+                throw of "enough"
+    catch e:
+        print of [e, c, where is c, when is c]
+    return where is c
+texts of "xy"
+lists of ([1, 2])
+others of [buffer of 2, "buffer"]
+others of [[1, 2], "list"]
+others of [{"z": 5}, "dict"]
+others of [3, "number"]
+print of (left_by_an_error of "xyz")
