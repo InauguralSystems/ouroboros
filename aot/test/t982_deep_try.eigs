@@ -2,6 +2,8 @@
 # without: 4000 calls deep has to fit. Each `try` kept its own 200-byte jump
 # buffer in the frame and each scope its own space, because such a function is
 # compiled without optimization (#466).
+# The errors here are thrown values: one that the runtime raises keeps the whole
+# call trace, and 4000 of those need 3 GB.
 define walk(n) as:
     local out is []
     try:
@@ -18,7 +20,7 @@ define walk(n) as:
     catch e:
         append of [out, e]
     try:
-        append of [out, out[9]]
+        throw of {"kind": "index_range"}
     catch e:
         append of [out, e.kind]
     try:
