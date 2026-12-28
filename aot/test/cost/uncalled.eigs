@@ -1,0 +1,18 @@
+# Nobody calls `spare`. What it passes on and stores says nothing about the numbers of
+# the rest of the program, which stay in C.
+define mix(a, b) as:
+    return (a * 3 + b) % 1021
+define spare(x) as:
+    for i in x:
+        start is i
+    return mix of [x, i]
+start is 7
+define work(n) as:
+    local t is start
+    for i in range of n:
+        t is mix of [t, i]
+    return t
+file_exists of "/call-cost/begin"
+r is work of 200
+file_exists of "/call-cost/end"
+print of r

@@ -4082,8 +4082,10 @@ variable what it can hold: "int", "float", "buf", "bytes", "num" (now one kind
 of number, now the other) or "any". It goes over all stores, returns, loops and
 calls of the program until nothing changes and starts from "nothing arrives
 here", so that a recursive function doesn't stand in its own way. Where nothing has
-arrived at the end, in a function that nobody calls, it can be "any", and what depends
-on that is looked at once more (`t1399`). A name that
+arrived at the end, in a function that nobody calls, it can be "any", and so can the
+variables of that function that get it (`t1399`). What such a function passes, returns
+or stores elsewhere doesn't count: it never runs, and the numbers of the others would
+go into boxes for it (`cost/uncalled`). A name that
 something else can reach is "any": a function used as a value, a captured
 variable, a module's public name, a name in interpreted text. A parameter,
 result, local or loop variable with "int" becomes an `int64_t`, with "float" a
@@ -4115,9 +4117,10 @@ keeps its state in a dict, so its K stays far above `aot/k_budget.txt` (#333).
 **Order.** Native operators and checked unboxings can raise, and C leaves the
 order of a call's arguments open. `order_weight` says for each operand whether
 it runs code or can raise; two such operands are put in temporaries, in the
-order of the source. One difference is left on purpose: in a function the VM
-looks up the element of `xs[0].a is value` after it has evaluated the value
-(EigenScript#3325), and only when the index is a constant.
+order of the source. Two differences are left on purpose, both in functions and only
+when the index is a constant: the VM looks up the element of `xs[0].a is value` after
+it has evaluated the value (EigenScript#3325), and it says that it can't index a
+string or buffer when `xs[0]` has no field `a` (EigenScript#3352).
 
 **Fixtures.** `t1079_number_kinds`, `t1080_number_loops`,
 `t1081_range_unknown_bounds`, `t1318_range_of_one_argument`,

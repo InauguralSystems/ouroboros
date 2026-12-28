@@ -32,6 +32,7 @@ fib_int      12100  12    177 calls at 68, marks included. #422 asked for at mos
 fib_float    13400  15    The same calls with double.
 buffer_scan  13500  12    200 elements at 67: an index check, a load, `-`, two or three comparisons and the line stamps, no box.
 range_sum     5350  12    200 passes at 27: the loop counts in C and doesn't build the list; `%` checks its divisor.
+uncalled     11200  12    200 passes at 56, each with a call that gets two integers. A function that nobody calls passes on values that the compiler knows nothing about, and stores one where the loop starts. It never runs, so the numbers of the others stay in C; when its values counted, this took 226500.
 text_call    75300  10    20 calls at 3400 of a function that could run text, each with a call of its parameter. The environment for what text makes costs nothing until something needs it (#507). What is left keeps the results by name and observes them, because the text could ask about them. The parameters aren't kept there, since nobody can ask; keeping them too took 106600.
 text_deep   241000  10    100 calls at 2400 of a function that text has made, with 1500 compiled calls under them. The VM lists every running call (#482), but each of them only once; listing all of them for each of the 100 took twenty times as much. On the VM the 100 calls take 183700.
 text_dispatch 34300 10    20 calls at 1600 of `dispatch of [table, key, x]` where the name can have a new value: it is looked up, but the three are not put in a list; that took about half as much again.

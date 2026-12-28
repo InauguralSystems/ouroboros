@@ -3440,8 +3440,9 @@ g_kind_units is {}
 g_kinds_known is 1     # 0: the program has a function that the analysis can't place
 # One more pass over the stores, returns and calls of one function (or of the
 # module, "<module>", which has no returns). Returns the names of what changed
-# and can be read elsewhere: variables of the module, and results.
-define kind_pass(unit) as:
+# and can be read elsewhere: variables of the module, and results. With `own` 1
+# it only looks at the unit's own variables.
+define kind_pass(unit, own) as:
     G_KIND_OWN[0] is unit.own
     G_KIND_OWN[1] is unit.both
     local changed is {}
@@ -3461,6 +3462,8 @@ define kind_pass(unit) as:
                 again is 1
                 if unit.returns == null:
                     changed[looped[0]] is 1
+        if own == 1:
+            continue
         for store in unit.outward:
             local kind is "any"
             if store[1] != null:
@@ -3468,6 +3471,8 @@ define kind_pass(unit) as:
             if (kind_raise of [g_module_kinds, store[0], kind]) == 1:
                 again is 1
                 changed[store[0]] is 1
+    if own == 1:
+        return changed
     if unit.returns != null:
         for returned in unit.returns:
             if (kind_raise of [g_result_kinds, unit.name, kind_in of [returned, {}]]) == 1:
@@ -3583,8 +3588,11 @@ define find_kinds(funcs, rest) as:
                 if readers[used] == null:
                     readers[used] is []
                 append of [readers[used], unit]
-    find_all_kinds of [units, readers]
-    # What nothing here gives a value can be anything, and what depends on it too.
+    find_all_kinds of [units, readers, 0]
+    # What has no value yet never gets one: it's in a function that nobody calls, or
+    # it needs itself. The code has to compile all the same, so it can be anything,
+    # and so can the variables of the function that get it. What it passes, returns or
+    # stores elsewhere doesn't count, because it never runs.
     for table in [g_module_kinds, g_result_kinds]:
         for name in keys of table:
             if table[name] == "":
@@ -3597,12 +3605,12 @@ define find_kinds(funcs, rest) as:
             if (unit.own)[name] == "":
                 (unit.own)[name] is "any"
                 unit.due is 1
-    find_all_kinds of [units, readers]
+    find_all_kinds of [units, readers, 1]
     return module_kinds of null
 
 # Look at the units that are due, and at those that read what changes, until
-# nothing changes any more.
-define find_all_kinds(units, readers) as:
+# nothing changes any more. For `own` see kind_pass.
+define find_all_kinds(units, readers, own) as:
     local working is 1
     loop while working == 1:
         working is 0
@@ -3610,7 +3618,7 @@ define find_all_kinds(units, readers) as:
             if unit.due == 1:
                 unit.due is 0
                 working is 1
-                for name in keys of (kind_pass of unit):
+                for name in keys of (kind_pass of [unit, own]):
                     if readers[name] != null:
                         for reader in readers[name]:
                             reader.due is 1
