@@ -3754,10 +3754,11 @@ print of (prev of x)               VM 2   AOT 1
   through environments, so a call remembers where it was (`g_found_at`).
 - *A variable that a branch or pattern of a function may not have assigned* means
   the one outside until then, also if only a text or a loaded file has made that.
-  Such a function looks it up (`look_up_made`, `t1316`); it stopped with "undefined
-  variable". Assigned directly in the body of a loop, a `try` or a `case`, the
-  variable reads as null until then, in the VM too, unless the program's source binds
-  the name outside.
+  Such a function looks it up (`look_up_made`, `t1316`), also to answer a question about
+  it (`t1407`). It stopped with "undefined variable", and still does if the function runs
+  a text itself or has a nested function that reads the variable (#484). Assigned
+  directly in the body of a loop, a `try` or a `case`, the variable reads as null until
+  then, in the VM too, unless the program's source binds the name outside.
 - *A comprehension has a scope of its own for a text*, as `catch` has
   (`emit_text_loop`, `open_text_scope`), and so has a `for` whose body has one in the
   VM (`nst_for_scope`): at the top level always, in a function under the conditions in
@@ -3893,10 +3894,10 @@ native code (EigenScript#3327); here that happens when it calls a compiled funct
 `t1202`, `t1203`, `t1207`–`t1213`, `t1215`–`t1222`, `t1225`–`t1227`,
 `t1229`–`t1231`, `t1235`–`t1238`, `t1246`–`t1249`, `t1257`, `t1315`–`t1317`, `t1325`,
 `t1327`, `t1329`, `t1332`–`t1335`, `t1340`–`t1342`, `t1344`, `t1345`, `t1347`,
-`t1349`, `t1350`, `t1359`, `t1362`, `t1367`, `t1368`, `t1383` and `t1384`. Up to `t1101`,
-the compiler before this fix gives wrong answers in `t1024`, `t1025`, `t1031`, `t1033`,
-`t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses the
-others.
+`t1349`, `t1350`, `t1359`, `t1362`, `t1367`, `t1368`, `t1383`, `t1384` and `t1407`. Up to
+`t1101`, the compiler before this fix gives wrong answers in `t1024`, `t1025`, `t1031`,
+`t1033`, `t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses
+the others.
 
 ## F-OURO-52 — an error in a `case` was filed under another line — FIXED
 

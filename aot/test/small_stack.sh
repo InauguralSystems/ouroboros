@@ -31,4 +31,22 @@ for kb in 256 2048; do
     [ "$got" = "500
 [0, \"$kb\\n\"]" ] || fail "with $kb KB, got '$(echo "$got" | tr '\n' '|')'"
 done
+# A program without recursion keeps the stack as it is, and so do its threads, which
+# start faster that way. A function that starts a thread, waits for one or uses a
+# channel doesn't count as recursive.
+cat > "$T/threads.eigs" <<'EIGS'
+define pass_on(x) as:
+    send of [c, x]
+    send of [c, x]
+    send of [c, x]
+    return [recv of c, try_recv of c, recv_timeout of [c, 1000]]
+define start(x) as:
+    return thread_join of (spawn of [pass_on, x])
+c is channel of 3
+print of (thread_join of (spawn of [start, 7]))
+print of (exec_capture of ["sh", "-c", "grep 'Max stack size' /proc/$PPID/limits"])
+EIGS
+build "$T/threads.eigs" "$T/threads"
+got=$( (ulimit -S -s 4096 && timeout 60 "$T/threads") 2>&1 | head -c 400)
+[[ $got == *'[[true, 7], [true, 7], [true, 7]]'*'Max stack size '*' 4194304 '* ]] || fail "threads: $got"
 echo 'PASS: small_stack (a stack that runs out is an error, not a crash)'

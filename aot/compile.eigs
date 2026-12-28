@@ -12542,7 +12542,7 @@ define made_outside(name) as:
         return 1
     return 0
 G_TEXT_IN is {}            # function -> those in the text that it runs
-G_TEXT_MADE is {}          # nested function -> those that it assigns
+G_TEXT_MADE is {}          # function -> its variables that can be one of those
 define names_code_binds(code) as:
     local out is {}
     for tree in code.texts:
@@ -12648,13 +12648,24 @@ define look_up(body, name, fn, declared is 0) as:
     return list_insert_at of [body, 0, note]
 
 # Only a text or a loaded file makes variables `names` outside `fn`, and `fn`
-# can read them before it has assigned its own. Look them up, except for those
-# with which that would be refused.
+# can read them before it has assigned its own. Look them up, unless a closure or a
+# text in `fn` can use them: that would be refused.
 define look_up_made(fn, names) as:
     if (len of names) == 0:
         return 0
     local uses is uses_for_look_up of fn
-    names is [name for name in names if (can_look_up of [uses, name, 1]) == 1]
+    local found is []
+    for name in names:
+        if (can_look_up of [uses, name, 1]) == 1:
+            append of [found, name]
+        elif (uses.text == 0) and (uses.inside[name] != 1):
+            # The function asks about it. Only the environment that has the variable
+            # then knows how often it was assigned.
+            if G_TEXT_MADE[fn[1]] == null:
+                G_TEXT_MADE[fn[1]] is {}
+            (G_TEXT_MADE[fn[1]])[name] is 1
+            append of [found, name]
+    names is found
     if G_SAYS_LOCAL[fn[1]] == null:
         G_SAYS_LOCAL[fn[1]] is {}
     local declared is {}
@@ -13248,9 +13259,9 @@ define split_pattern(node, at) as:
 # look up such a variable where it is used.
 G_SAYS_LOCAL is {}     # function -> the names this was done for
 
-# Does the function being emitted, a nested one, assign a variable `name` that
-# text around it can have made? Then only the environment that has it knows how
-# often it was assigned.
+# Does the function being emitted use a variable `name` that can be its own or one
+# that a text has made, in the function around it or in the module? Then only the
+# environment that has it knows how often it was assigned.
 define made_by_text(name) as:
     if G_EMIT_FN[0] == null:
         return 0
@@ -15558,6 +15569,10 @@ define lift_nested_fn(node, later, cx, out_funcs) as:
 # Any other genuine builtin cannot call back, so a call to it is not an
 # edge. An unknown callee name IS opaque (see cg_walk).
 CALLBACK_BUILTINS is {"dispatch": 1, "eval": 1, "sandbox_run": 1, "vm_run_bytecode": 1, "load_file": 1, "import": 1, "spawn": 1, "thread_join": 1, "task_spawn": 1, "task_sleep": 1, "task_yield": 1, "must_not_yield": 1, "sort_by": 1, "numerical_grad": 1, "numerical_grad_rows": 1, "numerical_grad_cols": 1, "send": 1, "recv": 1, "try_recv": 1, "recv_timeout": 1, "eigen_run": 1, "exec": 1}
+# What `spawn` starts runs on another thread, which has a stack, a count of its calls
+# and a last observed variable of its own. The others only wait. So a call of one of
+# these isn't an edge either.
+THREAD_BUILTINS is {"spawn": 1, "thread_join": 1, "send": 1, "recv": 1, "try_recv": 1, "recv_timeout": 1}
 
 # The variables that the code to be walked can call: a name that a variable
 # has too can mean any function there.
@@ -15594,7 +15609,7 @@ define cg_walk(node, direct, values, opaque) as:
                 opaque["x"] is 1
             elif g_funcs[c[1]] != null:
                 direct[c[1]] is 1
-            elif CALLBACK_BUILTINS[c[1]] == 1:
+            elif (CALLBACK_BUILTINS[c[1]] == 1) and (THREAD_BUILTINS[c[1]] != 1):
                 opaque["x"] is 1
             elif (aot_is_builtin_name of c[1]) == 0:
                 # not a runtime builtin: an imported / module / parameter
