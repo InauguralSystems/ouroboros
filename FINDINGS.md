@@ -3436,7 +3436,10 @@ the calls apart.
   made before the call has one (`t1394`). Parameters are C variables, but the
   environment also holds the lists, dicts and functions in them: the closure can be in
   one of these, and in the VM that is a cycle (`aot_env_param`, `t1395`, `t1406`, for
-  closures that a text makes `t1402`). So a function that makes a closure has an environment even
+  closures that a text makes `t1402`). The caller can let go of an argument while the
+  call still runs, so such a call holds its arguments itself; without that the
+  environment took a freed value, and a number in another list changed
+  (`aot_param_ref`, `t1409`). So a function that makes a closure has an environment even
   if it assigns nothing (`t1403`). `[a, b] is list` reads the elements without a second
   reference to the list: that would leave the list, and a closure in it, to the collector
   (`G_TAKEN_APART`, `t1401`).
@@ -3485,13 +3488,14 @@ that only has a question word somewhere takes 30% fewer, because its variables
 stay in C. With a bare predicate anywhere, a function that makes closures
 observes the variables that it assigns, and each closure holds the environment of its
 call. A million such calls take 0.9 s, against 1.4 s on the VM and 0.14 s when nothing
-asks. If the lambda is a parameter's default, or the function can also run `eval` text, a
+asks, and each closure that the program keeps takes 1.2 KB more: with 100,000 of them it
+needs 276 MB, against 152 MB when nothing asks and 130 MB on the VM. If the lambda is a parameter's default, or the function can also run `eval` text, a
 call takes up to twice as long as on the VM. If a text or a file that the compiler can
 read asks one, every function observes that calls something the compiler doesn't know.
 
 **Fixtures.** Parity `t997`–`t1004`, `t1027`, `t1036`–`t1046`, `t1056`,
 `t1089`–`t1091`, `t1206`, `t1312`, `t1346`, `t1348`, `t1352`, `t1354`–`t1358`,
-`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388`, `t1390`–`t1395` and `t1401`–`t1406`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
+`t1361`, `t1363`, `t1365`, `t1372`, `t1374`, `t1375`, `t1386`–`t1388`, `t1390`–`t1395`, `t1401`–`t1406` and `t1409`; `t1054` and `leak/l21_loop_names_error` for memory; `test/programs/loop_counting`.
 The compiler before this fix gives wrong answers in `t999`, `t1003` and `t1004`, crashes
 in the last, and refuses the others up to there.
 
@@ -3755,8 +3759,10 @@ print of (prev of x)               VM 2   AOT 1
 - *A variable that a branch or pattern of a function may not have assigned* means
   the one outside until then, also if only a text or a loaded file has made that.
   Such a function looks it up (`look_up_made`, `t1316`), also to answer a question about
-  it (`t1407`). It stopped with "undefined variable", and still does if the function runs
-  a text itself or has a nested function that reads the variable (#484). Assigned
+  it (`t1407`), after a loop that assigns its own variable of that name (`t1410`), and if
+  the program also uses the function's name for a loop or `catch` (`t1408`). It stopped with
+  "undefined variable", and still does if the function runs a text itself or has a nested
+  function that reads the variable (#484). Assigned
   directly in the body of a loop, a `try` or a `case`, the variable reads as null until
   then, in the VM too, unless the program's source binds the name outside.
 - *A comprehension has a scope of its own for a text*, as `catch` has
@@ -3876,8 +3882,7 @@ program is built, or from `load_file` or `eval` used as a value, isn't noticed
 function: for the name of a variable of the call it finds the program's variable, or
 none. What a loop, comprehension or `catch` binds, it finds (`t1341`). A function that
 assigns a name only in one of its branches doesn't find what a text or a loaded file made
-of it if the function also asks about the name, uses it in a closure or runs a text
-itself. A nested function doesn't find what a file made that a text put
+of it if the function uses the name in a closure or runs a text itself. A nested function doesn't find what a file made that a text put
 together at run time loads. When such text gives the name of a compiled function another
 value, or a file that is loaded through `load_file` as a value or that the program only
 writes while it runs, calls of that name still run the compiled function (all #484). The
@@ -3894,7 +3899,8 @@ native code (EigenScript#3327); here that happens when it calls a compiled funct
 `t1202`, `t1203`, `t1207`–`t1213`, `t1215`–`t1222`, `t1225`–`t1227`,
 `t1229`–`t1231`, `t1235`–`t1238`, `t1246`–`t1249`, `t1257`, `t1315`–`t1317`, `t1325`,
 `t1327`, `t1329`, `t1332`–`t1335`, `t1340`–`t1342`, `t1344`, `t1345`, `t1347`,
-`t1349`, `t1350`, `t1359`, `t1362`, `t1367`, `t1368`, `t1383`, `t1384` and `t1407`. Up to
+`t1349`, `t1350`, `t1359`, `t1362`, `t1367`, `t1368`, `t1383`, `t1384`, `t1407`, `t1408` and
+`t1410`. Up to
 `t1101`, the compiler before this fix gives wrong answers in `t1024`, `t1025`, `t1031`,
 `t1033`, `t1061` and `t1066`, stops with an error in `t1029`, passes `t1101` and refuses
 the others.
@@ -4084,9 +4090,11 @@ of number, now the other) or "any". It goes over all stores, returns, loops and
 calls of the program until nothing changes and starts from "nothing arrives
 here", so that a recursive function doesn't stand in its own way. Where nothing has
 arrived at the end, in a function that nobody calls, it can be "any", and so can the
-variables of that function that get it (`t1399`). What such a function passes, returns
-or stores elsewhere doesn't count: it never runs, and the numbers of the others would
-go into boxes for it (`cost/uncalled`). A name that
+variables of that function that get it (`t1399`, `t1411`). What becomes "any" that way
+isn't passed on to other functions, results or module variables: the function never runs,
+and the numbers of the others would go into boxes for it (`cost/uncalled`). A value that
+it has without a call, such as `1.5`, `null` or a list, does count, although it never runs
+either. A name that
 something else can reach is "any": a function used as a value, a captured
 variable, a module's public name, a name in interpreted text. A parameter,
 result, local or loop variable with "int" becomes an `int64_t`, with "float" a
@@ -4099,9 +4107,12 @@ code of the same kind or goes through `aot_unbox_i64_owned` or
 `aot_unbox_f64_owned`, which check the box. The loops read what they walk without
 a box: `number_loop_source` decides by what is walked, not by the kind of the
 element. That a function indexes a parameter in arithmetic makes it a C pointer, not a
-buffer: a loop over it only takes numbers if every call gives a buffer
-(`iter_yields_nums`, `t1400`), and a number that a call gives is boxed for it
-(`borrowed_name`, `t1398`). A loop over a byte_buffer checks once, before its first pass, that it is one
+buffer. A loop over it takes numbers if every call gives a buffer (`iter_yields_nums`,
+`t1400`). Often the compiler can't see that: the value is a field, an element, a slice or
+the result of a builtin, or the function is called through a value. Then the loop is there
+twice, once for buffers with C numbers and once for everything else, and the value decides
+(`emit_if_buffers`, `t1412`, `cost/buffer_field`). A number that a call gives is boxed for
+such a parameter (`borrowed_name`, `t1398`). A loop over a byte_buffer checks once, before its first pass, that it is one
 (`aot_bytes_len`), and then reads the bytes directly; in a loop over a buffer every
 read checks the type and the bounds (`aot_buf_get_i`). (An early version took every
 other integer source for a byte_buffer; DMG ran into it, 400 random programs hadn't.)
@@ -4130,7 +4141,8 @@ string or buffer when `xs[0]` has no field `a` (EigenScript#3352).
 `t1120_no_result`, `t1130_field_from_own_name`, `t1133_operand_order`,
 `t1138_index_of_field`, `t1134_field_kinds_unknown`, `t1396_loop_over_a_float_variable`,
 `t1398_float_variable_to_an_indexed_parameter`, `t1399_loops_of_other_kinds_inside`,
-`t1400_list_in_an_indexed_parameter`, `t1290_copies_keep_their_kind`
+`t1400_list_in_an_indexed_parameter`, `t1411_least_of_nothing`,
+`t1412_loops_over_indexed_parameters`, `t1290_copies_keep_their_kind`
 (#457, #489, #499), `t1083_number_prototypes` with `number_kind_emission.py`,
 which reads the emitted C, and `call_cost.py` with `aot/call_budget.txt`, which
 counts instructions.

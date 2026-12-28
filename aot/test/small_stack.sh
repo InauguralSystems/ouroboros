@@ -49,4 +49,27 @@ EIGS
 build "$T/threads.eigs" "$T/threads"
 got=$( (ulimit -S -s 4096 && timeout 60 "$T/threads") 2>&1 | head -c 400)
 [[ $got == *'[[true, 7], [true, 7], [true, 7]]'*'Max stack size '*' 4194304 '* ]] || fail "threads: $got"
+# Closures that hold the scope they were made in can form a chain, and to free it takes
+# stack: the threads get 16 MB, enough for more than the VM can free. glibc keeps the
+# stacks of threads that have ended for the next ones, but no more than 40 MB of them.
+cat > "$T/held.eigs" <<'EIGS'
+define asks(x) as:
+    return improving
+define link(rest) as:
+    local v is 1
+    return (x) => x
+define chain(n) as:
+    local last is null
+    for i in range of n:
+        last is link of (last)
+    return n
+define largest(x) as:
+    return exec_capture of ["sh", "-c", "while read at how rest; do [ $how = rw-p ] && echo $(((0x${at#*-} - 0x${at%-*}) >> 20)); done < /proc/$PPID/maps | sort -n | tail -1"]
+print of (thread_join of (spawn of [largest, 0]))
+print of (thread_join of (spawn of [chain, 100000]))
+EIGS
+build "$T/held.eigs" "$T/held"
+got=$( (ulimit -S -s 8192 && timeout 60 "$T/held") 2>&1 | head -c 400)
+size=$(echo "$got" | sed -n 's/^\[0, "\([0-9]*\)\\n"\]$/\1/p')
+[ "${size:-99}" -le 40 ] && [[ $got == *$'\n100000' ]] || fail "closures: got '$(echo "$got" | tr '\n' '|')'"
 echo 'PASS: small_stack (a stack that runs out is an error, not a crash)'

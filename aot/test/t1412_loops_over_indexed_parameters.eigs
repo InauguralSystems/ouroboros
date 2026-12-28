@@ -1,0 +1,104 @@
+# A parameter that is indexed in arithmetic can be a buffer or a list. The value decides
+# which of two loops over it runs: one with C numbers, or one with a box for each
+# element. Whole numbers of a list stay whole.
+define total(xs) as:
+    local t is 0
+    for v in xs:
+        t is t + v
+    return [t, xs[0] * 2]
+define pick(xs, limit) as:
+    local n is 0
+    for v in xs:
+        if v == 2:
+            continue
+        if v > limit:
+            break
+        n is n + v
+        last is v
+    return [n, last, xs[0] + 1]
+define first_big(xs, limit) as:
+    for v in xs:
+        if v > limit:
+            return v
+    return xs[0] * 0
+define nested(xs, ys) as:
+    local out is []
+    for v in xs:
+        for w in ys:
+            append of [out, v * w]
+        for v in ys:
+            append of [out, v]
+        append of [out, v]
+    return [out, xs[0] * 2, ys[0] * 2]
+define assigns(xs, ys) as:
+    local out is []
+    for v in xs:
+        v is v * 2
+        append of [out, v]
+        for w in ys:
+            w is 0
+            append of [out, w]
+    for v in xs:
+        v is "text"
+        append of [out, v]
+    return [out, xs[0] * 2, ys[0] * 2]
+define replaced(xs) as:
+    local out is []
+    for v in xs:
+        xs is [7, 8.5]
+        append of [out, v]
+    for v in xs:
+        append of [out, v]
+    return [out, xs[0] * 2]
+define grows(xs) as:
+    local out is []
+    for v in xs:
+        xs[1] is v + 0.5
+        append of [out, v]
+    return [out, xs[0] * 2]
+define around(xs) as:
+    v is "before"
+    for v in xs:
+        try:
+            if v > 1:
+                throw of v
+        catch v:
+            print of v
+    return [v, xs[0] * 2]
+define asks(xs) as:
+    local out is []
+    for v in xs:
+        q is v * 2
+        append of [out, [v, prev of q, when is q]]
+    return [out, xs[0] * 2]
+define shown(xs) as:
+    local out is ""
+    for v in xs:
+        out is out + (type of v) + " " + (str of v) + ";"
+    return out + (str of (xs[0] * 2))
+define again(loop_over, xs) as:
+    return [loop_over of (xs), loop_over of (xs)]
+bag is {"b": buf_from_list of [1, 2, 3, 4], "y": byte_buffer of ([1, 2, 3, 4]), "l": [1, 2, 3, 4], "m": [1.5, 2, 3.25, 4]}
+for name in ["b", "y", "l", "m"]:
+    print of name
+    print of (total of (bag[name]))
+    print of (pick of [bag[name], 3])
+    print of (first_big of [bag[name], 2])
+    print of (nested of [bag[name], [1, 2]])
+    print of (nested of [[1, 2], bag[name]])
+    print of (nested of [bag[name], bag["b"]])
+    print of (assigns of [bag[name], bag["b"]])
+    print of (replaced of (bag[name]))
+    print of (around of (bag[name]))
+    print of (asks of (bag[name]))
+    print of (shown of (bag[name]))
+    print of (again of [total, bag[name]])
+    print of (shown of (bag[name][1:3]))
+print of (grows of (buf_from_list of [1, 2, 3]))
+print of (grows of ([1, 2, 3]))
+for odd in [["a", "b"], "ab", [], buffer of 0, null, 5, [[1], [2]]]:
+    for loop_over in [total, shown]:
+        try:
+            print of (loop_over of (odd))
+        catch e:
+            print of [e.message, e.line]

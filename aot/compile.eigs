@@ -3263,6 +3263,8 @@ define kind_of_call(n, nm) as:
     if given[0] == "list":
         parts is given[1]
     local all is ""
+    if (len of parts) == 0:
+        all is "any"
     for part in parts:
         local one is kind_in of [part, nm]
         if one == "":
@@ -3591,8 +3593,9 @@ define find_kinds(funcs, rest) as:
     find_all_kinds of [units, readers, 0]
     # What has no value yet never gets one: it's in a function that nobody calls, or
     # it needs itself. The code has to compile all the same, so it can be anything,
-    # and so can the variables of the function that get it. What it passes, returns or
-    # stores elsewhere doesn't count, because it never runs.
+    # and so can the variables of the function that get it. That isn't passed on to other
+    # functions, results or module variables, because the function never runs. (What it has
+    # without a call, like 1.5 or null, has counted above.)
     for table in [g_module_kinds, g_result_kinds]:
         for name in keys of table:
             if table[name] == "":
@@ -5143,6 +5146,76 @@ define emit_number_loop(node, ind, nm, bt) as:
     restore_name of [name, outside]
     note_loop_type of [name, KIND_CTYPE[kind]]
     return out + ind + "  }" + back + " }\n"
+
+# A loop over a parameter that the function also indexes in arithmetic. It gets a
+# buffer, whose numbers need no box, or something else, and the calls don't always
+# show which. Then there are two versions of the loop, and the value decides. The
+# first one covers the loops in it that walk such parameters as well: then all of
+# them have to be buffers. "": one version is enough.
+G_TWO_LOOPS is [0]     # 1: in the first version, 2: about to emit the second
+define emit_if_buffers(node, ind, nm, bt) as:
+    local version is G_TWO_LOOPS[0]
+    if version == 2:
+        G_TWO_LOOPS[0] is 0             # the loops in it can have two versions again
+    if (version != 0) or ((G_CUR_FN[0]) == "<module>") or ((owns_variable of node) == 0):
+        return ""
+    local own is G_KIND_OWN[0]
+    local name is node[1]
+    local bound is {}                   # name -> how many loops and handlers in here bind it
+    count_binders of [node, bound]
+    local stored is collect_assigns of [node[3], {}]
+    local outside is {}                 # names that the body reads outside the loop for them
+    nst_free_reads of [node[3], {}, outside]
+    local kinds is {}                   # what holds in the first version
+    local tests is []
+    for looped in for_loops of [node, []]:
+        local item is looped[1]
+        local walked is unwrap of looped[2]
+        local alone is (bound[item] == 1) and ((item == name) or ((stored[item] == null) and (outside[item] != 1)))
+        if alone and (walked[0] == "ident"):
+            local source is walked[1]
+            if (bt[source] == 1) and (g_cur_params[source] == 1) and (g_genp[source] != 1) and (own[source] == "any") and (stored[source] == null) and (bound[source] == null):
+                if kinds[source] == null:
+                    append of [tests, "aot_is_buffer(" + (cn of source) + ")"]
+                kinds[source] is "buf"
+                kinds[item] is "float"
+        if kinds[name] == null:
+            return ""                   # `node` itself, the first of them
+    local before is {}
+    for known in keys of kinds:
+        before[known] is own[known]
+        own[known] is kinds[known]
+    local floats is 1
+    if stored[name] != null:
+        for value in stored[name]:
+            if (kind_in of [value, nm]) != "float":
+                floats is 0
+    local seen is copy_map of G_BOUND_SO_FAR[0]
+    local numbers is ""
+    if floats == 1:
+        G_TWO_LOOPS[0] is 1
+        numbers is emit_number_loop of [node, ind + "  ", nm, bt]
+        G_TWO_LOOPS[0] is 0
+    for known in keys of before:
+        own[known] is before[known]
+    if numbers == "":
+        return ""
+    G_BOUND_SO_FAR[0] is seen
+    G_TWO_LOOPS[0] is 2
+    local boxes is emit_stmt_inner of [node, ind + "  ", nm, bt]
+    G_TWO_LOOPS[0] is 0
+    return ind + "if (" + (join of [tests, " && "]) + ") {\n" + numbers + ind + "} else {\n" + boxes + ind + "}\n"
+define count_binders(node, out) as:
+    if (nst_is_node of node) == 0:
+        return 0
+    local own is names_inside of node
+    if own != null:
+        if out[own[0]] == null:
+            out[own[0]] is 0
+        out[own[0]] is out[own[0]] + 1
+    for part in nst_parts of node:
+        count_binders of [part, out]
+    return 0
 
 # 1 if a closure can hold the scope that it was made in (aot_env_hold).
 G_SCOPES_HELD is [0]
@@ -6794,6 +6867,8 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         if ((obs_name of node[1]) == 1) and ((owns_variable of node) == 1):
             return emit_observed_loop of [node, ind, nm, bt]
         local counted is emit_number_loop of [node, ind, nm, bt]
+        if counted == "":
+            counted is emit_if_buffers of [node, ind, nm, bt]
         if counted != "":
             return counted
         note_loop_type of [node[1], ""]
@@ -12252,6 +12327,8 @@ define emit_function(fn, finfo, gnm, gbt) as:
     # nothing in this function needs a real Env. A boxed module shadow does
     # (aot_get_sh dispatches on binding PRESENCE in __eigs_l), so its presence
     # vetoes lowering for the whole function.
+    local before_env is decls
+    decls is ""
     local param_obs is ""
     local scope_held is ""
     for pk in range of (len of params):
@@ -12306,8 +12383,12 @@ define emit_function(fn, finfo, gnm, gbt) as:
     local bodyc is emit_stmts of [body, "    ", fnm, fbt]
     for param in G_CALL_PARAMS[0]:          # the body can have a C variable of that name
         if param[2] == 1:
-            decls is decls + "    Value* " + param[1] + " = " + (cn of params[(param[0])]) + ";\n"
-    decls is decls + holds
+            local given is "aot_param_ref(" + (cn of params[(param[0])]) + ")"
+            if g_text_fns[name] == null:    # otherwise `__text` lets go of it
+                before_env is before_env + "    AotForOwned " + param[1] + "$o __attribute__((cleanup(aot_owned_close)));\n"
+                given is "aot_default(&" + param[1] + "$o, " + given + ")"
+            before_env is before_env + "    Value* " + param[1] + " = " + given + ";\n"
+    decls is before_env + decls + holds
     if g_dump == 1:
         dump_loops of [(module_fn_name of name), body, ba]
     local tailret is ""
@@ -12606,9 +12687,8 @@ define loop_names_outside(body, made, facts) as:
         return 0
     local read is {}
     nst_free_reads of [body, {}, read]
-    local assigned is collect_assigns of [body, {}]
     for name in loops:
-        if (read[name] == 1) and (assigned[name] == null) and (facts.params[name] == null):
+        if (read[name] == 1) and (facts.params[name] == null) and ((assigns_name of [body, name]) == 0):
             private_binders of [body, name, facts, 0]
     return 0
 
@@ -13344,7 +13424,8 @@ define set_functions_aside(stmts) as:
             if (bound[name] == 1) and (g_hidden_fns[name] == null):
                 g_hidden_fns[name] is "@fn" + (str of (len of (keys of g_hidden_fns))) + "_" + name
                 g_lift_source[g_hidden_fns[name]] is name
-                G_SAYS_LOCAL[g_hidden_fns[name]] is G_SAYS_LOCAL[name]
+                for table in [G_SAYS_LOCAL, G_TEXT_MADE, G_TEXT_IN]:
+                    table[g_hidden_fns[name]] is table[name]
             if g_hidden_fns[name] != null:
                 fn[1] is g_hidden_fns[name]
                 local known is G_FACTS[name]

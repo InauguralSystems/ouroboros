@@ -434,6 +434,13 @@ static inline Env *aot_env_param(Env *e, const char *as, Value *v) {
     env_set_local_owned(e, as, v);
     return e;
 }
+/* Such a parameter is held for the length of the call, as in the VM. The caller may
+ * only lend it (emit_borrow_arg), and the function can drop what holds it. */
+static inline Value *aot_param_ref(Value *v) {
+    if (!v) return make_null();
+    val_incref(v);
+    return v;
+}
 /* The variable of a comprehension, whose scope is `e`, has this value now. */
 static inline void aot_env_item(Env *e, EigsSlot item) {
     Value *v = slot_is_heap(item) ? slot_as_ptr(item) : NULL;
@@ -1030,10 +1037,16 @@ static inline int aot_lane_buffer(EigsSlot s, double **data, int64_t *count) {
  * count where the address space is limited (`ulimit -v`): there the workers
  * keep the usual size, so that as many as before can start. A program without
  * recursion (AOT_RECURSES) doesn't need this, and its workers start faster
- * without: glibc doesn't keep stacks of that size for the next one. But where
+ * without: glibc keeps stacks for the next ones, but no more than 40 MB. Where
  * closures hold their scopes (AOT_SCOPES_HELD), these can form a chain, and to
- * free that takes about 130 bytes for each. */
+ * free that takes about 130 bytes for each. So the program gets the 97 MB there
+ * as well, but a worker only 16. */
 #define AOT_STACK_ROOM ((size_t)AOT_FRAMES_MAX * (24 << 10) + (1 << 20))
+#ifdef AOT_RECURSES
+#define AOT_WORKER_ROOM AOT_STACK_ROOM
+#else
+#define AOT_WORKER_ROOM ((size_t)16 << 20)
+#endif
 /* What stays free of a stack: for the runtime, and to raise the error. */
 #define AOT_STACK_LEFT(size) ((size) / 4 < 256 << 10 ? (size) / 4 : 256 << 10)
 extern char **environ;
@@ -1073,8 +1086,10 @@ static void aot_deep_stacks(void) {
     }
 #ifdef __GLIBC__
     pthread_attr_t attr;                    /* for the threads that `spawn` makes */
-    if (getrlimit(RLIMIT_AS, &limit) == 0 && limit.rlim_cur == RLIM_INFINITY && pthread_attr_init(&attr) == 0) {
-        if (pthread_attr_setstacksize(&attr, room) == 0) pthread_setattr_default_np(&attr);
+    size_t usual;
+    if (getrlimit(RLIMIT_AS, &limit) == 0 && limit.rlim_cur == RLIM_INFINITY && pthread_getattr_default_np(&attr) == 0) {
+        if (pthread_attr_getstacksize(&attr, &usual) == 0 && usual < AOT_WORKER_ROOM && pthread_attr_setstacksize(&attr, AOT_WORKER_ROOM) == 0)
+            pthread_setattr_default_np(&attr);
         pthread_attr_destroy(&attr);
     }
 #endif
@@ -1502,6 +1517,7 @@ static __attribute__((noinline)) void aot_env_owner_drop(AotForOwned *r) {
                 aot_env_param(h->env, h->params[i].as, h->params[i].value);
             env_decref(h->env);
         }
+        for (int i = 0; i < h->nparams; i++) val_decref(h->params[i].value);
     } else if (r->slot == &aot_text_call_mark) {
         /* For the same reason, a closure that the text made holds the variables
          * of the call. */
@@ -2740,6 +2756,9 @@ static double aot_buf_len_at(Value *b, const char *site) {
     aot_buf_expect_at(b, site);
     return (double)b->data.buffer.count;
 }
+
+/* Which version of a loop runs: compile.eigs, emit_if_buffers. */
+static inline int aot_is_buffer(const Value *v) { return v && v->type == VAL_BUFFER; }
 
 /* Token-stringifying wrappers: `aot_buf_get(asg, i)` reports `asg`. */
 #define aot_buf_get(b, i)        aot_buf_get_at((b), (i), #b)

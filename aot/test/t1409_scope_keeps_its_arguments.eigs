@@ -1,0 +1,55 @@
+# A closure holds the variables of the call that made it, also the parameters. The scope
+# has to own them, because the caller's value can go while the call still runs. Without
+# that, the scope read a freed value, and a number in another list changed.
+define ask(at) as:
+    return [at, improving]
+define change(xs, holder) as:
+    holder.item is null
+    holder.other is null
+    fresh is [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5]
+    one is (x) => x
+    return [fresh, one]
+define change_by_text(xs, holder) as:
+    holder.item is null
+    holder.other is null
+    fresh is [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5]
+    one is eval of "(x) => x"
+    return [fresh, one]
+define go(h, how) as:
+    if how == 1:
+        return change of [h.item, h]
+    return change_by_text of [h.item, h]
+for i in range of 4:
+    h is {"item": (x) => x, "other": (x) => x}
+    got is go of [h, i % 2]
+    print of got[0]
+print of (ask of 1)
+# The value of a default goes when the call ends, but not before the scope has it.
+keep is []
+define with_default(n, xs is [1, 2]) as:
+    append of [keep, eval of "(x) => x + 1"]
+    local v is 4
+    v is v / 2
+    return n
+print of (with_default of 1)
+print of (ask of 2)
+print of (keep[0] of 5)
+# An error lets go of everything.
+define fails(xs, n) as:
+    one is (x) => x
+    local v is 8
+    v is v / 2
+    if n > 1:
+        throw of "stop"
+    return one of n
+define tries(n) as:
+    try:
+        fails of [[n, n + 1], n]
+    catch e:
+        return 1
+    return 0
+total is 0
+for i in range of 20:
+    total is total + (tries of i)
+print of total
+print of (ask of 3)

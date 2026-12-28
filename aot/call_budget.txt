@@ -31,6 +31,7 @@
 fib_int      12100  12    177 calls at 68, marks included. #422 asked for at most 468 a call, twice what `4afbfdd` took. Parameter, result, `-` and `+` are int64_t; what is left is the call's own bookkeeping: its record (name, file, line) in the list of running calls and the two limits, 4096 calls and the C stack.
 fib_float    13400  15    The same calls with double.
 buffer_scan  13500  12    200 elements at 67: an index check, a load, `-`, two or three comparisons and the line stamps, no box.
+buffer_field 12100  12    200 elements at 43, with `v * v`, `+` and the line stamps, no box. The compiler can't see that `bag.xs` is a buffer, so the loop is there twice and the value decides; with a single loop for all values an element took 1100.
 range_sum     5350  12    200 passes at 27: the loop counts in C and doesn't build the list; `%` checks its divisor.
 uncalled     11200  12    200 passes at 56, each with a call that gets two integers. A function that nobody calls passes on values that the compiler knows nothing about, and stores one where the loop starts. It never runs, so the numbers of the others stay in C; when its values counted, this took 226500.
 text_call    75300  10    20 calls at 3400 of a function that could run text, each with a call of its parameter. The environment for what text makes costs nothing until something needs it (#507). What is left keeps the results by name and observes them, because the text could ask about them. The parameters aren't kept there, since nobody can ask; keeping them too took 106600.

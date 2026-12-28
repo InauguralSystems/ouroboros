@@ -1,0 +1,45 @@
+# A loop can assign its own variable. In a function that also asks about the name, and
+# where a text can have made it, that is no assignment of the function: outside the loop
+# the name means the one from the text.
+define asks_after(n) as:
+    for x in [1]:
+        x is x + 1
+    return [stable of x, when is x]
+define reads_before(n) as:
+    print of x
+    for x in range of 3:
+        x is x + 1
+        if x > 1:
+            x is x * 2
+        print of [x, when is x, prev of x]
+    return [x, report of x, when is x]
+define both(n) as:
+    [a, x] is [n, n + 1]
+    for x in [3, 4]:
+        x is x + 1
+        print of x
+    return [a, x]
+define with_closure(n) as:
+    local out is []
+    for x in [3, 4]:
+        x is x + 1
+        fs is (y) => y
+        append of [out, fs of x]
+    append of [out, x]
+    return out
+define outer(n) as:
+    define inner(k) as:
+        for x in [1, 2]:
+            x is x + k
+        return [x, stable of x]
+    return inner of n
+eval of "x is 11"
+print of (asks_after of 1)
+eval of "x is 12"
+print of (reads_before of 1)
+eval of "x is 13"
+print of (reads_before of 1)
+print of (with_closure of 5)
+print of (outer of 1)
+print of (both of 5)
+print of x
