@@ -1,0 +1,15 @@
+# Parameters may have any name, also one that the compiler uses for its own parts
+# of a program: here with an imported module whose functions call builtins, and
+# with `eval` text.
+import _named_nodes
+define by_index(index) as:
+    return index + 1
+define by_dot(dot) as:
+    return dot + 2
+define by_store(index_assign, dot_assign) as:
+    return index_assign + dot_assign
+short is (index) => index * 2
+wide is (lambda, index, dot) => [lambda, index, dot]
+print of [_named_nodes.size of "ab", by_index of 1, by_dot of 1, by_store of [1, 2], short of 4, wide of [1, 2, 3]]
+eval of "zz is 5"
+print of zz

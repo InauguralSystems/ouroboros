@@ -1,0 +1,8 @@
+# As t1119, with a file that defines a function of that name.
+define add(x) as:
+    return x + 1
+define run(n) as:
+    return dispatch of [[add], 0, n]
+print of (run of 1)
+load_file of "_dispatch_defined.eigs"
+print of [run of 2, dispatch of [[add], 0, 5], own of 1]

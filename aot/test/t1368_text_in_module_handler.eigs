@@ -1,0 +1,17 @@
+# In a function of an imported module, a text declares a name in a `catch` that the
+# module has too. From then on the name means the text's variable there. Compiled
+# code still used the module's.
+import _t1368_sizes
+print of (_t1368_sizes.literal of 0)
+for text in ["local size is 20", "size is 30", "1 + 1", "local other is 4"]:
+    print of (_t1368_sizes.computed of text)
+    print of (_t1368_sizes.goes_on of text)
+    print of (_t1368_sizes.twice of text)
+    print of (_t1368_sizes.history of text)
+    print of [_t1368_sizes.size, _t1368_sizes.plain of 0]
+print of (_t1368_sizes.changes of "local words is [7]")
+print of (_t1368_sizes.plain of 1)
+print of (_t1368_sizes.changes of "1")
+print of (_t1368_sizes.plain of 2)
+size is 100
+print of [size, _t1368_sizes.literal of 1, _t1368_sizes.size]

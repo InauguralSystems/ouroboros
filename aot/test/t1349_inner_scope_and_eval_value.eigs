@@ -1,0 +1,37 @@
+# As t1344, where the program keeps `eval` in a variable: every call of a value can run
+# a text then, also that of a lambda. The names of nested functions' variables are
+# changed several times in the compiler.
+run is eval
+x is "program"
+held is []
+define outer(n) as:
+    define inner(m) as:
+        local out is []
+        for i in [n, m]:
+            for x in ["a", "b"]:
+                match 3:
+                    case ((a) => a + 1) of 2:
+                        append of [out, i]
+                i is x
+                append of [out, i]
+            append of [out, i]
+        for i in [n, m]:
+            append of [held, (a) => [a, i]]
+            for x in ["a", "b"]:
+                append of [out, i]
+                i is [x, i]
+                append of [held, (a) => [a, i, x]]
+                append of [out, run of "i"]
+            for i in ["c"]:
+                run of "i is [i]"
+                append of [out, i]
+            try:
+                throw of 5
+            catch e:
+                i += e
+                append of [out, run of "[i, e]"]
+            append of [out, i]
+        return out
+    return inner of 2
+print of (outer of 1)
+print of [f of 0 for f in held]

@@ -1,0 +1,11 @@
+# EXPECT: AOT: a parameter default of 'inner' makes a function that reads 'size', a variable of the body.
+# VM: [6, 9]
+# The same for a nested function. `size` outside it is another variable, whose
+# value (9) the compiled program must not use.
+size is 9
+define outer(n) as:
+    define inner(m, grow is (q) => size + q) as:
+        local size is 5
+        return grow of m
+    return inner of n
+print of [outer of 1, size]

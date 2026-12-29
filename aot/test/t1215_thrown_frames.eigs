@@ -1,0 +1,76 @@
+# A thrown value can have a list `frames` of its own: that of an error caught
+# before, or one the program made. It is thrown as it is, and no calls go into it.
+define get_error(n) as:
+    try:
+        x is [1][n]
+    catch e:
+        return e
+    return null
+define rows(e) as:
+    return [[f.function, f.line] for f in e.frames]
+define attempt(f, x) as:
+    return f of x
+try:
+    r is ((x) => throw of (get_error of x)) of 5
+catch e:
+    print of (rows of e)
+try:
+    r is attempt of [(x) => throw of (get_error of x), 5]
+catch e:
+    print of (rows of e)
+eval of "define again(f, x) as:\n    try:\n        return f of x\n    catch e:\n        append of [e.frames, {\"file\": \"notes\", \"line\": 7, \"function\": \"mine\"}]\n        throw of e"
+define bad(x) as:
+    return x.no
+define two(p) as:
+    return again of [p[0], p[1]]
+try:
+    two of [two, [bad, 5]]
+catch e:
+    print of (rows of e)
+eval of "define wrap(f, x) as:\n    try:\n        return f of x\n    catch e:\n        throw of {\"kind\": \"w\", \"message\": \"wrapped\", \"cause\": e}"
+define down(k) as:
+    if k == 0:
+        return k.no
+    return wrap of [down, k - 1]
+try:
+    down of 2
+catch e:
+    local at_cause is e
+    loop while at_cause != null:
+        print of [at_cause.message, rows of at_cause]
+        at_cause is at_cause.cause
+
+# What the program made itself, valid or not.
+define row(l) as:
+    return {"file": "f", "line": l, "function": "g"}
+define thrown(v) as:
+    try:
+        throw of v
+    catch e:
+        return e
+inner is {"kind": "a", "message": "b", "file": "f", "line": 1, "frames": []}
+native is {"file": "<native>", "line": 0, "function": "g"}
+for v in [{"file": "x", "frames": [{"file": "<native>", "line": 0}]},
+          {"kind": "k", "message": "m", "frames": null}, {"kind": "k", "message": "m", "frames": []},
+          {"kind": "k", "message": "m", "file": "f", "line": -1, "frames": [row of 0]},
+          {"kind": "k", "message": "m", "file": "f", "line": 1, "frames": [1]},
+          {"kind": "k", "message": "m", "file": "<native>", "line": 0, "frames": [native], "cause": inner},
+          {"kind": "k", "message": "m", "cause": null}, {"kind": "k", "message": "m", "cause": inner},
+          {"kind": "k", "message": "m", "file": "mine", "line": "mine", "cause": inner},
+          {"kind": 1, "message": "m", "cause": 5}, {"message": "m", "frames": 5}, {"frames": [1, 2]}]:
+    before is str of v
+    got is thrown of v
+    print of [(str of v) == before, same_object of [v, got], got.line, got.frames]
+
+# The line of a call in an expression over several lines.
+define inner_no(k) as:
+    return k.no
+define split_call(k) as:
+    local z is (k +
+        1 +
+        (inner_no of k) * 2)
+    return z
+try:
+    print of (split_call of 3)
+catch e:
+    print of (rows of e)

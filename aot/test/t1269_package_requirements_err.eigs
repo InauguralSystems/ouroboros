@@ -1,0 +1,4 @@
+# A package can name the runtime and the parts of it that it needs. Compiled
+# code used one whose needs aren't met as if they were.
+load_file of "data/t1269/app.eigs"
+load_file of "data/t1269/needs_newer.eigs"

@@ -1,0 +1,5 @@
+# EXPECT: import 'qk' not found (the VM's chain from
+# ... and only if the folder with `eigs_modules` has an eigs.json.
+exit of 0
+load_file of "data/unnamed/uses.eigs"
+print of answer

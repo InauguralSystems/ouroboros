@@ -1,0 +1,1 @@
+- A function in a compiled program no longer overwrites a variable of another file that has the same name as its own. In the VM an assignment in a function reaches a module variable only if the function's own file has one of that name (#453). `prev of x` in a function of an imported module also counts the assignments to `x` in other files.

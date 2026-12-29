@@ -1,0 +1,14 @@
+_count is 1
+_seen is []
+_unused is 7
+define _twice(x) as:
+    return x * 2
+define raise_count(q) as:
+    load_file of "data/t1262/count.eigs"
+    return _count
+define by_text(q) as:
+    eval of "load_file of \"data/t1262/names.eigs\""
+    return _seen
+define compiled(q) as:
+    _unused is _unused + 1
+    return [_unused, _twice of _count]

@@ -1,0 +1,22 @@
+# A file of the standard library that is loaded while the program runs can define
+# one of the program's functions again, as any other file can.
+define take(xs, n) as:
+    return ["own", xs, n]
+define drop(xs, n) as:
+    return ["own", xs, n]
+define wait_for(job) as:
+    load_file of "lib/list.eigs"
+    return take of [[1, 2, 3], job]
+define partition(items, test) as:
+    return ["own", items]
+print of [take of [[1, 2, 3], 2], drop of [[1, 2, 3], 2]]
+print of [wait_for of 1, drop of [[1, 2, 3], 2]]
+print of (partition of [[1, 2, 3], (x) => x > 1])
+
+# The same through a file of the program.
+define capitalize(text) as:
+    return ["own", text]
+print of (capitalize of "ab")
+if 1 == 1:
+    load_file of "data/t1281/loads_library.eigs"
+print of (capitalize of "ab")

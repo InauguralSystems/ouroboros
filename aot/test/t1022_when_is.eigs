@@ -1,0 +1,151 @@
+# `when is x` counts the assignments of the variable that x means there: the
+# module's, the function's own, a parameter, a loop variable, a caught value, an
+# imported module's (#458). None of them counts for the others.
+h is 2.5
+define with_parameter(h) as:
+    return [what is h, who is h, when is h, where is h, why is h, how is h]
+print of (with_parameter of 1)
+print of [when is h, what is h]
+import _t1022_when_is_mod
+q is 1
+q is 2
+q is 3
+print of [when is q, who is q, what is q]
+print of [when is _t1022_when_is_mod.q, what is _t1022_when_is_mod.q]
+print of (_t1022_when_is_mod.asks of [])
+q is 4
+print of (_t1022_when_is_mod.sets of 9)
+print of (_t1022_when_is_mod.asks of [])
+print of [when is q, prev of q, where is q, why is q, how is q]
+
+x is 1
+define f1(x is 5) as:
+    x is x + 1
+    return [x, when is x]
+print of (f1 of [])
+print of (f1 of [])
+print of (when is x)
+define g1(n) as:
+    x is n
+    return when is x
+print of [g1 of 1, g1 of 2, when is x]
+for x in range of 3:
+    print of (when is x)
+    x is x + 1
+    print of (when is x)
+print of (when is x)
+l is [x for x in [1, 2, 3]]
+print of [when is x, when is l, l]
+try:
+    throw of 1
+catch x:
+    print of [x, when is x]
+    x is 5
+    print of [x, when is x]
+print of [x, when is x]
+define h1(q) as:
+    local y is 0
+    for i in range of q:
+        y is y + i
+        y is y + 0.5
+    return when is y
+print of [h1 of 3, h1 of 0]
+define k1(q) as:
+    local z is []
+    local z2 is "a"
+    z is [1]
+    z is [2]
+    if q:
+        z2 is "b"
+    define inner(u) as:
+        local z2 is u
+        return when is z2
+    inner of 1
+    return [when is z, when is z2]
+print of [k1 of 1, k1 of 0]
+
+v is 7
+v is 8
+for v in [1, 2, 3]:
+    print of [v, when is v, prev of v]
+print of [v, when is v, prev of v]
+for u in [4, 5]:
+    print of [u, when is u, prev of u]
+for v in [1, 2]:
+    v is v + 10
+    print of [v, when is v, prev of v]
+print of [v, when is v, prev of v, what is v at 3]
+define f2(p) as:
+    for v in [21, 22]:
+        p is v
+    return [when is v, prev of v, p]
+print of (f2 of 1)
+for w in [1, 2]:
+    for w in [3, 4]:
+        print of [w, when is w, prev of w]
+    print of [w, when is w, prev of w]
+
+e is 1
+e is 2
+e is 3
+try:
+    throw of "a"
+catch e:
+    print of [e, when is e, prev of e]
+print of [e, when is e]
+q is 5
+q is 6
+xs is [q * 2 for q in [1, 2, 3]]
+print of [xs, when is q]
+define f3(a) as:
+    define g(q) as:
+        return [q, when is q]
+    local q is 9
+    h is (e) => [e, when is e]
+    return [g of 1, when is q, h of 4]
+print of (f3 of 0)
+define k3() as:
+    q is 7
+    return when is q
+print of [k3 of [], k3 of [], when is q]
+define m3() as:
+    try:
+        throw of "z"
+    catch q:
+        return [q, when is q]
+print of [m3 of [], when is q]
+[q, e] is [10, 11]
+print of [when is q, when is e]
+d is {"q": 1}
+d.q is 2
+print of [when is d]
+b is buffer of 2
+b[0] is 1
+b is buffer of 3
+print of [when is b]
+unobserved:
+    q is 12
+print of (when is q)
+define late() as:
+    newvar is 1
+    newvar is 2
+    return when is newvar
+print of (late of [])
+
+q is 5
+q is 6
+define f4(a) as:
+    define g(q) as:
+        return q + 1
+    local q is 9
+    return [g of 1, when is q]
+print of (f4 of 0)
+define f5(a) as:
+    local q is 9
+    return [a, when is q]
+print of (f5 of 0)
+
+# The history of a function's name holds its definition.
+define asked_about() as:
+    return 1
+print of [prev of asked_about, when is asked_about]

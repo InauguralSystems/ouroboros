@@ -1,0 +1,26 @@
+# An imported module's variable that only a pattern in a block binds: the
+# module, its functions and the importing file all mean the same one. A name
+# that such a pattern never came to is looked up when it is used.
+import _module_pattern_names
+print of (keys of _module_pattern_names)
+print of [_module_pattern_names.a, _module_pattern_names.b, _module_pattern_names.total]
+define shown(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+print of (_module_pattern_names.see_c of 0)
+print of (_module_pattern_names.set_c of 9)
+print of (_module_pattern_names.see_c of 0)
+print of [_module_pattern_names.set_min of 9, _module_pattern_names.ask_min of 9]
+print of [(shown of [_module_pattern_names.maybe, 3]), (shown of [_module_pattern_names.maybe, 0])]
+print of (_module_pattern_names.nested of 4)
+print of (_module_pattern_names.see_c of 0)
+_module_pattern_names.c is 7
+print of [_module_pattern_names.c, _module_pattern_names.see_c of 0, _module_pattern_names.lam of 1]
+print of [_module_pattern_names.looped of 1, _module_pattern_names.own of 1, _module_pattern_names.see_c of 0]
+try:
+    print of _module_pattern_names.never
+catch e:
+    print of e.message
+print of (max of [3, 4])

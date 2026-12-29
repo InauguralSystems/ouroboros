@@ -1,0 +1,15 @@
+# Loading a file that can't be parsed is an error when it is loaded. A program
+# whose text names such a file was refused, also if it never runs that text.
+eval of "define later(k) as:\n    load_file of \"data/t1225_broken.eigs\"\n    return 1"
+print of "not loaded so far"
+define in_text(k) as:
+    return eval of "load_file of \"data/t1225_broken.eigs\""
+define as_module(k) as:
+    return eval of "import _t1225_broken"
+define direct(k) as:
+    load_file of "data/t1225_broken.eigs"
+for run in [later, in_text, as_module, direct]:
+    try:
+        run of 1
+    catch e:
+        print of [e.message, e.line]

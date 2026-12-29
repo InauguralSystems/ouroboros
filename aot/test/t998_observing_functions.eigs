@@ -1,0 +1,150 @@
+# Functions that ask observer questions call each other and themselves. Each
+# call observes its own variables (#123, #124).
+define settle(v) as:
+    local x is v
+    x is x + 5
+    x is x + 5
+    return [report of x, x]
+define around(v) as:
+    local x is v
+    x is x - 1
+    x is x - 1
+    local r is settle of v
+    return [report of x, x, r]
+print of (around of 100)
+print of (around of 7)
+
+define even(n) as:
+    local state is n
+    state is state * 2
+    if n == 0:
+        return ["even", report of state]
+    local below is odd of (n - 1)
+    state is state + 1
+    return [n, report of state, state, below]
+define odd(n) as:
+    local state is n
+    state is state * 3
+    if n == 0:
+        return ["odd", report of state]
+    local below is even of (n - 1)
+    state is state - 1
+    return [n, report of state, state, below]
+print of (even of 5)
+print of (odd of 4)
+define halve(x, depth) as:
+    local v is x
+    loop while not (converged of v):
+        v is v / 2
+        if depth > 0:
+            local inner is halve of [x + 1, depth - 1]
+            if inner < 0:
+                return inner
+    return v
+print of (halve of [64, 2])
+
+# a `local` over a module variable that the program asks about too
+level is 100
+name is "top"
+define climb(n) as:
+    local level is n
+    local name is "low"
+    level is level + 1
+    name is name + "er"
+    return [level, name, report of level, prev of level, prev of name]
+print of (climb of 1)
+print of (climb of 5)
+print of [level, name]
+define bump() as:
+    level is level + 1
+    return [level, report of level, prev of level]
+print of (bump of null)
+print of (bump of null)
+print of [level, prev of level]
+
+# module variables and a function's own ones side by side
+energy is 10
+define drain(x) as:
+    local left is x
+    left is left / 2
+    energy is energy - x
+    return [left, report of left, report of energy]
+print of (drain of 1)
+print of (drain of 2)
+print of [energy, report of energy, trajectory of energy]
+define peek() as:
+    return [energy, report of energy, prev of energy]
+print of (peek of null)
+
+# a function's variable is not the module's afterwards
+define setter(v) as:
+    local hidden is v
+    hidden is hidden + 1
+    return report of hidden
+print of (setter of 1)
+define reader(v) as:
+    return hidden
+try:
+    print of (reader of 1)
+catch e:
+    print of e.message
+
+# parameters, defaults, nested functions, callbacks and errors
+define walk(n, step) as:
+    n is n + step
+    if n < 5:
+        local got is walk of [n, step + 1]
+        n is n * 10
+        return [n, prev of n, report of n, got]
+    return [n, prev of n, report of n]
+print of (walk of [0, 1])
+define grow(items, x) as:
+    append of [items, x]
+    items is concat of [items, [x]]
+    x is x + 1
+    return [items, x, report of x, what is items, when is x]
+print of (grow of [[1], 2])
+print of (grow of [[], 0])
+define with_default(a, b is 5) as:
+    a is a + b
+    return [a, b, when is a, prev of a, report of b]
+print of (with_default of [1])
+print of (with_default of [1, 2])
+define make(n) as:
+    local x is n
+    x is x + 1
+    define show(k) as:
+        local y is k
+        y is y + x
+        return [y, prev of y, report of y]
+    return [show of 3, report of x, prev of x]
+print of (make of 1)
+print of (make of 10)
+define key(v) as:
+    local x is v * 2
+    x is x + 1
+    return x + 0 * (len of (report of x))
+define sorted(xs) as:
+    local x is 50
+    x is x + 1
+    local out is sort_by of [xs, key]
+    return [x, report of x, out]
+print of (sorted of ([5, 3, 9, 1]))
+define fail(n) as:
+    local w is n
+    w is w * 2
+    if n == 0:
+        throw of ("down at " + (str of w))
+    local r is fail of (n - 1)
+    return [w, r, report of w]
+define guard(n) as:
+    local w is n
+    try:
+        w is w + 1
+        w is w + (fail of n)[0]
+    catch e:
+        w is w * 10
+        return [w, e, report of w, prev of w]
+    return [w]
+print of (guard of 3)
+print of (guard of 0)

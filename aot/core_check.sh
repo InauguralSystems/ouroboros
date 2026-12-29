@@ -71,7 +71,7 @@ if [ -n "$lost" ]; then
     fail_n=1
 fi
 
-# Raw payloads may only be used in the three typed Value readers/writers.
+# Raw payloads may only be used in the typed Value readers/writers of one block.
 # EigsSlot readers delegate to the runtime's checked accessors. Poison the
 # raw macros and fields after this block so generated C cannot bypass it.
 RT="$HERE/aot_rt.h"
@@ -94,23 +94,27 @@ for field in f64_ i64_ d_; do
     fi
 done
 # Each raw access appears on the same line as its guard or type assignment.
-# Exactly one occurrence of each of the four allowed combinations is expected.
+# Exactly one occurrence of each of the allowed combinations is expected.
 if ! awk '
-    /^static / { fn=$0; sub(/\(.*/, "", fn); sub(/^.* /, "", fn) }
+    /^static / { fn=$0; sub(/\(.*/, "", fn); sub(/^.* \*?/, "", fn) }
     /^#/ { next }
     /(VAL_(I64|F64)|SLOT_F64)_RAW\(/ {
         line=$0
         n=gsub(/(VAL_(I64|F64)|SLOT_F64)_RAW\(/, "", line)
-        if (n != 1) bad=1
+        if (fn == "aot_int_pair" && n == 2 && /if \(a && a->type == VAL_INT && b && b->type == VAL_INT\) \{ \*x = VAL_I64_RAW\(a\); \*y = VAL_I64_RAW\(b\);/) pair++
+        else if (n != 1) { print "core_check: two raw accesses in one line of " fn ": " $0; bad=1 }
         else if (fn == "aot_num_if" && /if \(v && v->type == VAL_FLOAT\) \{ [^{}]*VAL_F64_RAW\(v\)/) rf++
         else if (fn == "aot_num_if" && /if \(v && v->type == VAL_INT\) \{ [^{}]*VAL_I64_RAW\(v\)/) ri++
         else if (fn == "aot_num_put" && /if \(v && v->type == VAL_FLOAT\) \{ VAL_F64_RAW\(v\) = d;/) wf++
         else if (fn == "aot_num_init" && /v->type = VAL_FLOAT; VAL_F64_RAW\(v\) = d;/) init++
+        else if (fn == "aot_unbox_i64_owned" && /if \(v && v->type == VAL_INT && !v->handle_kind\) \{ n = VAL_I64_RAW\(v\);/) ui++
+        else if (fn == "aot_unbox_f64_owned" && /if \(v && v->type == VAL_FLOAT\) \{ d = VAL_F64_RAW\(v\);/) uf++
+        else if (fn == "aot_int_reuse" && /if \(a->type == VAL_INT && !a->handle_kind && __atomic_load_n\(&a->refcount, __ATOMIC_ACQUIRE\) == 1\) \{ VAL_I64_RAW\(a\) = n;/) wi++
         else { print "core_check: unguarded raw access in " fn ": " $0; bad=1 }
     }
-    END { exit (bad || rf!=1 || ri!=1 || wf!=1 || init!=1) }
+    END { exit (bad || rf!=1 || ri!=1 || wf!=1 || init!=1 || pair!=1 || ui!=1 || uf!=1 || wi!=1) }
 ' <<<"$block"; then
-    echo "core_check: expected only the guarded integer and float reads and two float writes"; fail_n=1
+    echo "core_check: expected each guarded read and write of a number once, and no other"; fail_n=1
 fi
 nr_files=0; nr_bad=0; nr_prov=0
 while IFS= read -r f; do

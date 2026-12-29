@@ -37,6 +37,34 @@ if ! EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/slot_scalar_emission.py;
   echo 'FAIL: slot scalar emission coverage' >&2
   exit 1
 fi
+if ! PYTHONDONTWRITEBYTECODE=1 python3 test/number_kind_emission.py --selftest; then
+  echo 'FAIL: number kind emission selftests' >&2
+  exit 1
+fi
+if ! EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/number_kind_emission.py; then
+  echo 'FAIL: number kind emission coverage' >&2
+  exit 1
+fi
+if ! PYTHONDONTWRITEBYTECODE=1 python3 test/call_cost.py --selftest; then
+  echo 'FAIL: call cost selftests' >&2
+  exit 1
+fi
+EIGS="$EIG" PYTHONDONTWRITEBYTECODE=1 python3 test/call_cost.py
+cost_rc=$?
+if [ "$cost_rc" -eq 2 ] && [ "$(uname -sm)" != 'Linux x86_64' ]; then
+  echo 'NOT CHECKED: call cost (it counts instructions on Linux for x86-64 only)'
+elif [ "$cost_rc" -ne 0 ]; then
+  echo 'FAIL: call cost' >&2
+  exit 1
+fi
+if ! EIGS="$EIG" bash test/compiler_unobserved.sh; then
+  echo 'FAIL: the compiler runs observed' >&2
+  exit 1
+fi
+if ! EIGS="$EIG" bash test/random_seed.sh; then
+  echo 'FAIL: random numbers with a given seed' >&2
+  exit 1
+fi
 if ! python3 test/strict_emission.py --selftest; then
   echo 'FAIL: strict operation emission selftests' >&2
   exit 1
@@ -74,6 +102,20 @@ fxb=$(printf '%s\n' "$fx" | grep -c '^FAIL'); [ "$fxn" -gt 0 ] && [ "$fxb" -eq 0
   { echo "FAIL: line-restore sites: $fxn examined, $fxb outside AOT_FOREIGN"; exit 1; }
 echo "--- line-restore: $fxn call(s) leaving compiled code, all inside AOT_FOREIGN ---"
 strict_n=0
+# A packed loop (compile.eigs, "packed loops") prints what the ordinary one would,
+# so the output can't tell whether there is one (#508). A program says how many it
+# has in a line `# packed loops: <number>`.
+packed_n=0
+packed_as_declared() {
+  local declared packed
+  declared=$(sed -n 's/^# packed loops: //p' "$1")
+  [ -n "$declared" ] || return 0
+  packed_n=$((packed_n + 1))
+  packed=$(timeout 120 "$EIG" compile.eigs "$1" "${EIGS_DIR:-../../EigenScript}" 2>/dev/null | grep -c 'int _tries[0-9]* = AOT_VW')
+  [ "$packed" = "$declared" ] && return 0
+  echo "FAIL: $(basename "$1"): $packed packed loop(s), declared: $declared"
+  return 1
+}
 fail=0
 for prog in test/*.eigs; do
   name=$(basename "$prog")
@@ -120,17 +162,13 @@ for prog in test/*.eigs; do
   # an unnecessary source-line store on every loop back-edge.
   if [ "$name" = "t540_loop_scalar_no_restamp.eigs" ]; then
     scalar_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" 2>&1); scalar_gen_rc=$?
-    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(aot_set_location\(aot_current_file, __aot_ln = [0-9]+\),' >/dev/null; then
+    if [ "$scalar_gen_rc" -ne 0 ] || printf '%s\n' "$scalar_gen" | grep -E 'while \(\(aot_set_line\(__aot_ln = [0-9]+\),' >/dev/null; then
       echo "FAIL: $name: non-raising scalar loop condition emitted a per-iteration line store"
       fail=1; rm -f "$bin"; continue
     fi
   fi
-  # Scalar output alone cannot establish that either SIMD emitter ran.
-  if [ "$name" = "t647_rowmap_offsets.eigs" ]; then
-    if ! timeout 120 "$EIG" test/_simd_emission.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" --dump-inference >/dev/null; then
-      echo "FAIL: $name: SIMD emission checks"
-      fail=1; rm -f "$bin"; continue
-    fi
+  if ! packed_as_declared "$prog"; then
+    fail=1; rm -f "$bin"; continue
   fi
   # BOTH sides run under a timeout. Neither did, and on 2026-08-23 a built
   # test binary hung and was still spinning a full core 3.8 days later --
@@ -195,12 +233,12 @@ PY
       [ "$ref" = "$got" ] && match=1
       ;;
     *_err.eigs)
-      # Live VM errors can include source excerpts and column carets derived
-      # from bytecode offsets. Native calls use statement stamps. Compare the
-      # error location, message and preceding output across these renderers.
+      # Only the VM shows the source line and a caret (#268). The rest has to be
+      # the same: what was printed before, the message, its place and the list
+      # of calls.
       norm() {
         printf '%s\n' "$1" \
-          | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^|^  at '
+          | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^'
       }
       [ "$(norm "$ref")" = "$(norm "$got")" ] && match=1
       ;;
@@ -319,6 +357,7 @@ for prog in bench/*.eigs; do
   bin=$(mktemp /tmp/aot_bench.XXXXXX)
   if bash build.sh "$prog" "$bin" >/tmp/aot_bench_build.log 2>&1; then
     echo "PASS: bench build $name"
+    packed_as_declared "$prog" || fail=1
   else
     echo "FAIL: bench build $name (transpile/compile rc!=0 — the AOT envelope no longer admits its own bench corpus)"
     tail -3 /tmp/aot_bench_build.log
@@ -332,6 +371,13 @@ if [ "$bench_n" -eq 0 ]; then
 else
   echo "--- bench tier: $bench_n program(s) build-checked ---"
 fi
+# A floor like the one of the _strict class: with fewer, a program was lost or has
+# lost its line.
+if [ "$packed_n" -lt 86 ]; then
+  echo "FAIL: $packed_n program(s) say how many packed loops they have, floor 86"; fail=1
+else
+  echo "--- packed loops: $packed_n program(s) examined ---"
+fi
 # ---- load_file shadow arm (ouroboros#147) ---------------------------------
 # The parity loop above runs every fixture from aot/ with the fixture beside
 # its dependencies, so it can never observe a cwd-vs-file-directory
@@ -339,6 +385,7 @@ fi
 # both sides from the SHADOWING cwd (test/load_file_shadow.sh).
 if EIGS="$EIG" bash test/load_file_shadow.sh; then :; else fail=1; fi
 if EIGS="$EIG" bash test/path_macro_escape.sh; then :; else fail=1; fi
+if bash test/small_stack.sh; then :; else fail=1; fi
 # ---- --dump-inference agreement gate (#126 follow-up) ---------------------
 # The tiers above adjudicate what a fixture PRINTS. The compiler's own storage
 # report (--dump-inference, #65) prints nothing at run time and had no test at
@@ -452,6 +499,7 @@ rtrefuse_n=0
 for prog in test/rtrefuse/*.eigs; do
   [ -f "$prog" ] || continue
   name=$(basename "$prog" .eigs)
+  case "$name" in _*) continue ;; esac   # files that such a program loads
   rtrefuse_n=$((rtrefuse_n + 1))
   want=$(grep -m1 '^# EXPECT:' "$prog" | sed 's/^# EXPECT:[[:space:]]*//')
   if [ -z "$want" ]; then

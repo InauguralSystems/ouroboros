@@ -1,0 +1,44 @@
+# Matrices that a statement has made so far, when it raises inside a `try`, and
+# the dict whose field an operand is.
+define raises(m) as:
+    try:
+        local y is matmul of [add of [m, m], [[1, 2, 3]]]
+    catch e:
+        return e.kind
+    return "no error"
+define raises_in_a_loop(n) as:
+    local m is [[1, 2], [3, 4]]
+    local caught is 0
+    for i in range of n:
+        try:
+            local y is add of [relu of m, "no"]
+        catch e:
+            caught is caught + 1
+    return caught
+define inner_raises(m) as:
+    local y is matmul of [relu of (add of [m, m]), [[1, 2, 3]]]
+    return y
+define outer_catches(m) as:
+    try:
+        local z is add of [relu of m, inner_raises of m]
+    catch e:
+        return e.line
+    return 0
+define layer(k) as:
+    return {"w": [[1, 2], [3, 4]], "v": [[1, 0], [0, 1]]}
+define fields(k) as:
+    local x is relu of (layer of k).w
+    local d is layer of k
+    local y is add of [d.w, d.v]
+    return [x[0][0], y]
+define corner(m) as:
+    return m[0][0]
+define passed_on(m) as:
+    local x is add of [m, m]
+    return corner of x
+a is [[1, 2], [3, 4]]
+print of (raises of (a))
+print of (raises_in_a_loop of 5)
+print of (outer_catches of (a))
+print of (fields of 1)
+print of (passed_on of (a))

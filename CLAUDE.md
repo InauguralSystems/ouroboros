@@ -37,10 +37,11 @@ write the upstream issue instead of only the guard.
 |---|---|
 | `src/frontend.eigs` | The **second parser** (lexer+parser shared by both compilers) — must match `EigenScript/src/parser.c` exactly |
 | `src/codegen.eigs` | Self-hosting compiler: AST → the C VM's bytecode (`vm_run_bytecode` runs it) |
+| `src/evaluator.eigs` | The interpreter that came with the front-end (`eigen_run`). Tests use it; no compiler loads it |
 | `aot/compile.eigs` | AOT compiler: AST → C, linked against the runtime (`aot/aot_rt.h` helpers) |
 | `aot/build.sh` | `eigenscript compile.eigs PROG > gen.c && gcc gen.c libeigsrt.a` (`EIGS_DIR` defaults to `../../EigenScript`) |
 | `test/run.sh` | Self-host suite: `test/programs/*.eigs` parity (`*_err.eigs` = both sides must die) + `reject_one` (both parsers reject) + `must_reject` (C rejects at runtime, ouroboros must too) + the **byte-exact bootstrap fixed point, which also EXECUTES the self-compiled program** and diffs its stdout vs the C evaluator (#102) |
-| `aot/test/run.sh` | AOT parity suite: every `tN_*.eigs` diffed byte-for-byte vs the VM (`*_tol` = FP tolerance; `*_err` = both die, normalized message, **equal death codes**). Exit codes are part of every class's contract |
+| `aot/test/run.sh` | AOT parity suite: every `tN_*.eigs` diffed byte-for-byte vs the VM (`*_tol` = FP tolerance; `*_err` = both die with the same report, apart from the VM's source excerpt, and **equal death codes**). Exit codes are part of every class's contract |
 | `aot/k_oracle.sh` | **The speed oracle.** Measures K (host instructions retired per emulated cycle) for DMG at a pinned window and diffs it against the DECLARED budget in `aot/k_budget.txt`. `--origins` adds exact per-symbol attribution via callgrind; `--selftest` runs its plants |
 | `aot/k_budget.txt` | What the AOT *declares* DMG should cost, per origin, each row with a written basis. Hand-declared, never regenerated |
 | `aot/fuzzdiff.py` | Differential fuzzer across the edge classes (`--count`, `--seed`); VM-rejected programs are error-class cases (AOT must refuse or die matching), never skipped |
@@ -107,19 +108,20 @@ stub checks; the same command runs those checks alone from the repository root.
   nodes`); mixed-type returns are generic `Value*`. When declared type
   and emission can't share one inference, coerce at the boundary
   (`g_ret_type`) — value-preserving keeps byte-exactness.
-- **The AOT envelope is deliberately partial** — defaulted params,
-  under-arity calls, and whole-list args to user fns all **throw loudly**
-  at build time (F-OURO-23) rather than guessing. Also loud at build
-  time: the `when` qualifier, module-shadowing
-  `local` on BUFFER globals (numeric shadows compile to C block-scope
-  locals since #109 — F-OURO-33; BOXED string/list/dict shadows are
-  per-call-env bindings with runtime chain dispatch since #86's
-  F-OURO-35 — nested-fn reads, binder re-binding and observed/temporal
-  functions stay refused), and plain fn-body writes
-  to builtin names (F-OURO-31/32);
-  tensor-add broadcast/mixed-shape refuses at *runtime*. Full semantics
-  parity is proven at the self-host tier; the AOT proves the subset it
-  claims.
+- **The AOT envelope is deliberately partial** — what it cannot compile
+  exactly, it refuses at build time and says why, rather than guessing.
+  Most refusals have a program in `aot/test/refuse/`; the messages
+  without one are internal checks or known gaps. The ones you meet
+  most: `task_spawn` (F-OURO-41); a lambda that captures a function's own
+  variable, and a nested function that assigns one (F-OURO-45); a name
+  whose variable only the program's order decides (the function's own or
+  the one outside), if the function also asks about it, loops over it or
+  has a nested function that reads it (F-OURO-49/50; everything else is
+  looked up at run time, F-OURO-35); `load_file` of a computed path, and
+  code in `eval` text or a file loaded at run time that would replace a
+  compiled function (F-OURO-51); and plain fn-body writes to builtin names
+  (F-OURO-31/32). Full semantics parity is proven at the self-host tier;
+  the AOT proves the subset it claims.
 - **Opcode numbers are an ABI** — new opcodes append at the enum end
   (hand-built bytecode in upstream tests hardcodes them). **So is every
   operand's WIDTH**, and that half has no upstream number-guard. v0.33.0
@@ -129,8 +131,9 @@ stub checks; the same command runs those checks alone from the repository root.
   misaligned. Every chunk we produced ran as garbage — empty output, exit 0,
   all 44 parity programs — while `bootstrap fixed point` still PASSED, because
   back then self-host-compiling ourselves compared bytes and never executed
-  the result. That exact hole is closed (#102: rebinding sentinels + the
-  self-compiled program is executed and diffed), but the lesson stands:
+  the result. That exact hole is closed (#102: the self-compiled compiler signs
+  its work, and the program it compiled is executed and diffed), but the lesson
+  stands:
   **a green check that never executes its subject is not evidence.** At every pin bump,
   diff `src/vm.h`'s enum comments for operand-width changes, and treat an
   emitter change as landing WITH the `EIGS_REF` bump (the deferred-mirror
@@ -150,6 +153,20 @@ stub checks; the same command runs those checks alone from the repository root.
   check: predicted MHz is `(dIr/dt)/K_declared` while observed is
   `dcycles/dt`, so their ratio is exactly `K_measured/K_declared`. The MHz
   line is the K line in wall units, not a second witness agreeing with it.
+- **A fast path needs a check that it is still taken.** It prints what the slow
+  path prints, so parity can't tell. Once the runtime told integers from floats,
+  every number went through a box (#422) and most loops over buffers lost their
+  vector code (#508). Nothing went red, while `aot/bench/matmul.eigs` took twice
+  as long as on the VM. Now a test says in a line `# packed loops: N` how many of
+  its loops do several passes at once, and `aot/call_budget.txt` declares what
+  calls and loops cost in instructions. A new fast path needs such a check, and a
+  change to what the compiler knows about types has to be looked at with both.
+- **`aot/compile.eigs` must not make the VM observe it.** If a program asks the
+  observer something, mentions `eval`, or uses a question word as a name, the VM
+  follows every assignment in the program. The compiler did the last two without
+  need, and took twice as long (F-OURO-56). `why is "dict"` inside a function
+  isn't even an assignment: it asks a question and changes nothing
+  (EigenScript#3316). `aot/test/compiler_unobserved.sh` checks this.
 - **`aot/build.sh` is NOT safe to run twice concurrently — the build dir is
   shared and the stamp makes it thrash.** `BDIR` is the fixed path
   `aot/build` (only `AOT_SAN=asan` moves it), and the `.libsrc` stamp is the

@@ -1,0 +1,120 @@
+# ouroboros#446: `local` gives a function a variable of its own, also when the
+# module, or the language, has the name too. From there on the name means the
+# function's variable, in nested functions as well. It has a private name in
+# compiled code, so it can hold another type of value than the module's.
+total is 1
+word is "module"
+items is [1, 2]
+grid is buffer of 3
+pair is {"a": 1}
+define size(xs) as:
+    return (len of xs) + 100
+
+define sums(n) as:
+    local total is n
+    define add_to(x) as:
+        return total + x
+    return [add_to of 1, total]
+define texts(n) as:
+    local seen is [word]
+    local word is word + "!"
+    define twice(s) as:
+        return word + s + word
+    append of [seen, twice of (str of n)]
+    return seen
+define lists(n) as:
+    local items is []
+    define put(x) as:
+        append of [items, x]
+        return len of items
+    put of n
+    put of (n + 1)
+    return items
+define buffers(n) as:
+    local grid is buffer of n
+    grid[0] is n
+    define first(k) as:
+        return grid[0] + k
+    return [first of 1, len of grid]
+define other_type(n) as:
+    local grid is "text"
+    local pair is n * 2
+    local total is [n]
+    define all_of(k) as:
+        return [grid, pair, total, k]
+    return all_of of 0
+print of [sums of 5, texts of 2, lists of 3, buffers of 2, other_type of 4]
+print of [total, word, items, len of grid, grid[0], pair]
+
+# The names of a builtin and of a function.
+define builtins(n) as:
+    local before is len of [1, 2, 3]
+    local len is 0
+    for i in range of n:
+        len is len + i
+    define show(k) as:
+        return len + k
+    return [before, len, show of 1]
+define functions(n) as:
+    local before is size of items
+    local size is n
+    define show(k) as:
+        return size + k
+    return [before, size, show of 1]
+print of [builtins of 4, functions of 5, size of items, len of items]
+
+# In a nested function, and in both.
+define nested(n) as:
+    define own(k) as:
+        local total is k
+        total is total * 2
+        return [total, n]
+    define reads(k) as:
+        return total + k
+    return [own of n, reads of 0]
+define both(n) as:
+    local total is n
+    define own(k) as:
+        local outer is total
+        local total is k
+        total += 1
+        return [outer, total]
+    return [own of 10, total]
+# A default of a nested function reads the function's variable too.
+define defaults(n) as:
+    local total is n
+    define pair(a, b is total + 1) as:
+        return [a, b]
+    return pair of 1
+print of [nested of 3, both of 7, defaults of 3, total]
+
+# Declared in a block that is sure to run, or in every pass of a loop.
+define blocks(n) as:
+    if n > 2:
+        local total is n
+    else:
+        local total is 0 - n
+    total is total * 10
+    return total
+define passes(n) as:
+    local seen is []
+    for i in range of n:
+        local word is i * 2
+        append of [seen, word]
+    return seen
+define tried(n) as:
+    try:
+        local items is n / 2
+    catch e:
+        local items is "none"
+    return items
+print of [blocks of 5, blocks of 1, passes of 3, tried of 3, tried of null]
+print of [total, word, items]
+
+# Not declared yet: the assignment changes the module's variable.
+define writes_first(n) as:
+    total is total + n
+    local before is total
+    local total is "own"
+    return [before, total]
+print of [writes_first of 5, total, writes_first of 5, total]

@@ -1,0 +1,15 @@
+# Text can ask how often a variable of the module has been assigned, also one
+# that a loop over buffers uses for its counter.
+# packed loops: 0
+xs is buffer of 9
+out is buffer of 9
+for k in range of 9:
+    xs[k] is k * 0.5
+i is 0
+t is 0.0
+loop while i < 9:
+    t is xs[i] * 2.0
+    out[i] is t + 1.0
+    i is i + 1
+print of (eval of "[when is i, when is t, i, t]")
+print of [x for x in out]

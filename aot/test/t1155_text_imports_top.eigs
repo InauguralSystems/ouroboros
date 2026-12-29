@@ -1,0 +1,14 @@
+# `import` in `eval` text outside functions gives the module's variable of that
+# name another value, which a function sees.
+_text_imported is 5
+define bump(n) as:
+    return _text_imported + n
+define show(n) as:
+    return _text_imported
+print of [bump of 1, type of (show of 0)]
+eval of "import _text_imported"
+print of [(show of 0).top, type of (show of 0)]
+try:
+    print of (bump of 1)
+catch e:
+    print of [e.line, e.message]

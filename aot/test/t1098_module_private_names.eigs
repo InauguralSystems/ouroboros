@@ -1,0 +1,10 @@
+# A nested function of an imported module reads the module's private variable
+# before it declares its own, and a private function shows its own name.
+import _module_private_names
+print of (_module_private_names.reads_then_declares of 2)
+print of (_module_private_names.reads_then_sets of 5)
+print of (_module_private_names.reads_then_declares of 2)
+print of (_module_private_names.hidden of 1)
+print of (_module_private_names.hidden_text of 1)
+print of ((_module_private_names.hidden of 1) of 4)
+print of (keys of _module_private_names)

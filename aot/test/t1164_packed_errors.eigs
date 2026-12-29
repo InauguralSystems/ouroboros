@@ -1,0 +1,131 @@
+# An error in a loop over buffers leaves the variables and the buffers as they
+# were on the pass that raised it, whatever later passes would have done, and
+# names that pass's line.
+# packed loops: 8
+define state(f) as:
+    try:
+        return f of 0
+    catch e:
+        return [e.line, e.message]
+acc is 7.5
+define partial_sum(taps, signal, out, n) as:
+    local x is 0
+    loop while x < 4:
+        acc is 0.0
+        local d is 0
+        loop while d < n:
+            acc is acc + taps[d] * signal[d + x]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return acc
+define own_sum(taps, signal, out, n) as:
+    local x is 0
+    local sum is 7.5
+    try:
+        loop while x < 5:
+            sum is 0.0
+            local d is 0
+            loop while d < n:
+                sum is sum + taps[d] * signal[d + x]
+                d is d + 1
+            out[x] is sum
+            x is x + 1
+    catch e:
+        return [e.line, e.message, sum, x]
+    return sum
+define factor(out, a, b, k) as:
+    local x is 0
+    loop while x < 8:
+        out[1 + x] is a[x] * b[k]
+        x is x + 1
+    return out[2]
+define element(out, a, k) as:
+    local x is 0
+    loop while x < 8:
+        out[x] is a[x] * a[k]
+        x is x + 1
+    return out[2]
+define columns(out, a, rows) as:
+    local i is 0
+    loop while i < 2:
+        local x is 0
+        loop while x < late:
+            acc is 0.0
+            local d is 0
+            loop while d < 2:
+                acc is acc + a[i * 2 + d] * a[d * 4 + x]
+                d is d + 1
+            out[i * 4 + x] is acc
+            x is x + 1
+        i is i + 1
+    return acc
+define rows(a, b, out, n) as:
+    local i is 0
+    loop while i < 3:
+        local x is 0
+        loop while x < n[2]:
+            local sum is 0.0
+            local d is 0
+            loop while d < 3:
+                sum is sum + a[d] * b[d + x]
+                d is d + 1
+            out[i + x] is sum
+            x is x + 1
+        i is i + 1
+    return i
+define into(out, a, shift, n) as:
+    local x is 0
+    local last is 0 - 1
+    try:
+        loop while x < n:
+            last is a[x] * 2.0
+            out[shift + x] is last
+            x is x + 1
+    catch e:
+        return [e.line, e.message, x, last]
+    return [x, last]
+define two(out, more, a, n) as:
+    local x is 0
+    local half is 0 - 1
+    try:
+        loop while x < n:
+            half is a[x] / 2
+            out[x] is half
+            half is a[x + 5] / 4
+            more[x + 6] is half
+            x is x + 1
+    catch e:
+        return [e.line, e.message, x, half]
+    return [x, half]
+ones is buffer of 8
+twos is buffer of 16
+for i in range of 16:
+    twos[i] is 2 + i
+    if i < 8:
+        ones[i] is 1.0
+into_this is buffer of 16
+print of (state of ((q) => partial_sum of [ones, twos, into_this, 8]))
+print of (state of ((q) => partial_sum of [ones, twos, into_this, 9]))
+print of [acc, into_this[0], into_this[3]]
+print of (own_sum of [ones, twos, into_this, 8])
+print of (own_sum of [ones, twos, into_this, 9])
+print of (state of ((q) => factor of [into_this, twos, ones, 8]))
+print of (state of ((q) => factor of [into_this, twos, ones, 8.0]))
+print of (state of ((q) => factor of [into_this, twos, ones, 0 - 8]))
+print of (state of ((q) => factor of [into_this, twos, ones, 0 - 9]))
+print of (state of ((q) => element of [into_this, twos, 16]))
+print of (state of ((q) => columns of [into_this, twos, 2]))
+late is 4
+print of (state of ((q) => columns of [into_this, twos, 2]))
+late is [4]
+print of (state of ((q) => columns of [into_this, twos, 2]))
+print of (state of ((q) => rows of [twos, twos, into_this, [4]]))
+print of (state of ((q) => rows of [twos, twos, into_this, [4, 4, 4]]))
+for shift in [0 - 3, 0, 5, 8, 9, 13, 16]:
+    into_this is buffer of 16
+    print of [shift, (into of [into_this, twos, shift, 8]), into_this[0], into_this[8], into_this[13], into_this[15]]
+for n in [5, 8, 10, 11, 12, 16]:
+    into_this is buffer of 16
+    more is buffer of 16
+    print of [n, (two of [into_this, more, twos, n]), into_this[4], into_this[10], more[10], more[15]]

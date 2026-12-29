@@ -1,0 +1,160 @@
+# Integers that aren't the same in all passes of a group, and counters far away:
+# there a double doesn't hold every integer, and the sums overflow. Only the
+# first pass's integers are computed, so they have to be far from the limits.
+# packed loops: 8
+define show(f) as:
+    try:
+        print of (f of 0)
+    catch e:
+        print of [e.message, e.line]
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define squares(out, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is i * i
+        i is i + 1
+    return list_of of out
+define at_squares(out, n) as:
+    i is 0
+    loop while i < n:
+        out[i * i] is i + 1
+        i is i + 1
+    return list_of of out
+define halves(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i // 2]
+        i is i + 1
+    return list_of of out
+define rests(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i % 3] + (i & 6)
+        i is i + 1
+    return list_of of out
+define of_two(out, n, k) as:
+    i is 0
+    loop while i < n:
+        j is i * 2 + k
+        out[i] is j * j
+        i is i + 1
+    return [j, list_of of out]
+# Beyond 2^53 a double doesn't hold every integer.
+define far(out, start, n) as:
+    try:
+        i is start
+        stop is start + n
+        loop while i < stop:
+            out[i - start] is i * 1.0
+            i is i + 1
+        return [i - start, [x - start * 1.0 for x in out]]
+    catch e:
+        return [e.message, e.line, list_of of out]
+define far_part(out, start, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is (i + start) * 1.0
+            i is i + 1
+        return [x - start * 1.0 for x in out]
+    catch e:
+        return [e.message, e.line, list_of of out]
+define far_step(out, start, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is (start - i * 3) * 1.0
+            i is i + 1
+        return [x - start * 1.0 for x in out]
+    catch e:
+        return [e.message, e.line, list_of of out]
+define far_variable(out, start, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            j is start - i
+            out[i] is j
+            i is i + 1
+        return [j - start, [x - start * 1.0 for x in out]]
+    catch e:
+        return [e.message, e.line, list_of of out]
+define far_index(out, xs, start, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[start + i]
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+define from_far(out, start) as:
+    try:
+        i is start
+        loop while i < 5:
+            out[i - start] is i * 1.0
+            i is i + 1
+    catch e:
+        return [e.message, e.line, i - start, [x - start * 1.0 for x in out]]
+# Out of the integers' range and back again.
+define there_and_back(out, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is (i * 3 + big) - big
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+define back_and_there(out, big, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is big - (big - i * 3)
+            i is i + 1
+        return list_of of out
+    catch e:
+        return [e.message, e.line, list_of of out]
+define big_steps(out, n) as:
+    i is 0
+    loop while i < n:
+        j is i * 999983
+        k is j * 999979
+        out[i] is k * 999977
+        i is i + 1
+    return [out[i] - i * 999983 * 999979 * 999977 * 1.0 for i in range of n]
+show of ((q) => squares of [fresh of 9, 9])
+show of ((q) => at_squares of [fresh of 17, 5])
+show of ((q) => at_squares of [fresh of 16, 5])
+show of ((q) => halves of [fresh of 9, fresh of 9, 9])
+show of ((q) => rests of [fresh of 9, fresh of 9, 9])
+show of ((q) => of_two of [fresh of 9, 9, 1])
+define all_of(start) as:
+    print of (far of [fresh of 9, start, 9])
+    print of (far_part of [fresh of 9, start, 9])
+    print of (far_step of [fresh of 9, start, 9])
+    print of (far_variable of [fresh of 9, start, 9])
+    print of (far_index of [fresh of 9, fresh of 9, start, 9])
+all_of of (63 - (1 << 60))
+all_of of (62 - (1 << 60))
+all_of of ((1 << 60) - 60)
+all_of of ((1 << 60) + 127)
+all_of of (9223372036854775807 - 12)
+all_of of (9223372036854775807 - 8)
+all_of of (9223372036854775807 - 7)
+all_of of (9223372036854775807 - 3)
+all_of of (0 - 9223372036854775807 - 1)
+all_of of (0 - 9223372036854775807 + 20)
+print of (from_far of [fresh of 9, 63 - (1 << 60)])
+print of (from_far of [fresh of 9, 61 - (1 << 60)])
+print of (there_and_back of [fresh of 9, 9223372036854775807 - 5, 9])
+print of (there_and_back of [fresh of 9, 9223372036854775807 - 17, 9])
+print of (there_and_back of [fresh of 9, 5, 9])
+print of (back_and_there of [fresh of 9, 5 - 9223372036854775807, 9])
+print of (back_and_there of [fresh of 9, 5, 9])
+print of (big_steps of [fresh of 9, 9])

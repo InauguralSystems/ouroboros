@@ -1,0 +1,4 @@
+# Imported by t1141 and t1143.
+define go(table) as:
+    return dispatch of [table, 0, 6]
+top is dispatch of [[(x) => ["at top", x]], 0, 7]

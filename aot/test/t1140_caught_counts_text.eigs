@@ -1,0 +1,81 @@
+# How often a caught variable was assigned, when text can assign it as well.
+e is "outside"
+e is "again"
+define hand(t) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of t
+        return [e, when is e]
+print of (hand of "1")
+print of (hand of "e is 7")
+print of (hand of "e is 7\ne is 8")
+print of (hand of "local e is 7")
+print of [e, when is e]
+define both(t) as:
+    try:
+        throw of "x"
+    catch e:
+        e is 5
+        eval of t
+        e is e + 1
+        return [e, when is e]
+print of (both of "1")
+print of (both of "e is 7")
+print of [e, when is e]
+define inner(t) as:
+    try:
+        throw of "x"
+    catch e:
+        eval of t
+        try:
+            throw of "y"
+        catch e:
+            eval of t
+            print of [e, when is e]
+        return [e, when is e]
+print of (inner of "1")
+print of (inner of "e is 7")
+define lam(t) as:
+    try:
+        throw of "x"
+    catch e:
+        f is (u) => eval of u
+        f of t
+        return [e, when is e]
+print of (lam of "1")
+print of (lam of "e is 7")
+define loops(t) as:
+    out is []
+    for i in range of 3:
+        try:
+            throw of i
+        catch e:
+            if i > 0:
+                eval of t
+            append of [out, [e, when is e]]
+    return out
+print of (loops of "e is 7")
+print of (loops of "1")
+print of [e, when is e]
+
+# The same at module level.
+try:
+    throw of "x"
+catch e:
+    print of [e, when is e]
+    eval of "e is 7"
+    print of [e, when is e]
+    e is 8
+    print of [e, when is e]
+    e += 1
+    print of [e, when is e]
+print of "between"
+e is 1
+print of [e, when is e]
+try:
+    throw of "x"
+catch e:
+    eval of "e is 7"
+    print of [e, when is e, prev of e]
+print of [e, when is e]

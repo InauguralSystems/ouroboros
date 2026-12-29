@@ -1,0 +1,47 @@
+# Functions that ask the observer about `level`: the module has a variable of
+# that name, and most of the functions have one of their own on some paths.
+level is null
+define moves(n) as:
+    for i in [7, 8]:
+        level is n
+define in_handler(n) as:
+    local seen is []
+    try:
+        throw of "bad"
+    catch a:
+        local level is [n, level]
+    append of [seen, report of level]
+    return [seen, level]
+define in_branch(n) as:
+    local seen is []
+    if n > 0:
+        local level is [n, level]
+    append of [seen, report of level]
+    return [seen, level]
+define first(n) as:
+    local seen is []
+    local level is [n, level]
+    append of [seen, report of level]
+    return [seen, level]
+define in_loop(n) as:
+    local seen is []
+    for i in [1]:
+        local level is [n, level]
+    append of [seen, report of level]
+    return [seen, level]
+define asks_values(n) as:
+    local seen is []
+    if n > 0:
+        local level is [n, level]
+    append of [seen, [stable of level, report_value of level, (trajectory of level).observed, observe of level]]
+    return [seen, level]
+define asks_numbers(n) as:
+    local seen is []
+    if n > 0:
+        local level is n
+        level is n + 1
+        level is n + 1
+    append of [seen, [stable of level, equilibrium of level, report_value of level, (trajectory of level).observed, observe of level]]
+    return [seen, level]
+define asks_others(n) as:
+    return [report of moves, stable of moves, report of n, report of level, stable of level, report_value of level]

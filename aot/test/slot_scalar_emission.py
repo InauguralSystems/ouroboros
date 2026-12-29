@@ -10,7 +10,7 @@ FIXTURES = {
     't343_slot_scalar_conditions.eigs': {'aot_scalar_slot', 'aot_scalar_index', 'aot_scalar_equal', 'aot_scalar_add_slots', 'aot_lv_index_add_slots'},
     't344_slot_scalar_errors.eigs': {'aot_scalar_index', 'aot_scalar_equal', 'aot_lv_index_add_slots'},
     't345_slot_scalar_callbacks.eigs': set(),
-    't346_slot_scalar_traced.eigs': set(),
+    't346_slot_scalar_traced.eigs': {'aot_scalar_slot', 'aot_scalar_index', 'aot_scalar_equal'},
     't347_slot_scalar_observed.eigs': set(),
     't348_slot_scalar_rhs_excluded.eigs': set(),
 }

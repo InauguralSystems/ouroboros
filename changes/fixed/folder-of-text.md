@@ -1,0 +1,2 @@
+- In a compiled program, `import` and `load_file` in `eval` text, and `load_file` in an imported module, start in the folder of the file they stand in, as in the interpreter. They started in the main program's folder, so a file with the same name there was taken for the right one. A loaded file may also contain a `load_file` that nothing can be found for: it raises when it runs.
+- The AOT compiler finds a package that is installed beside the package which imports it.

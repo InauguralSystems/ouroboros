@@ -1,0 +1,1 @@
+- A number can go to a parameter that the function also indexes in arithmetic, for instance `xs[0] * 2` in one branch and `xs` as a number in another. The AOT compiler refused such a call if the number was in the source, and a compiled program stopped with `undefined variable` if it was a fraction in a variable.

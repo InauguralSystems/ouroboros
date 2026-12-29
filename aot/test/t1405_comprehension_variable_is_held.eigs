@@ -1,0 +1,84 @@
+# A comprehension has a scope of its own, with its variable. A closure made in it
+# holds that scope. If it is put into the variable's value, that is a cycle, and the
+# scope of the call around it stays until the collector runs.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+define idle(a, b) as:
+    return a
+define after(at) as:
+    print of (ask of at)
+    idle of [[3], "text"]
+    idle of [[4], [5]]
+    print of (ask of at)
+define put(items, f) as:
+    append of [items, f]
+    return 1
+keep is []
+
+define into_the_variable(n) as:
+    local v is n
+    out is [put of [row, (x) => x + 1] for row in [[1], [2]]]
+    v is v / 2
+    return v
+into_the_variable of 8
+after of "into the variable"
+define into_the_last(n) as:
+    local v is n
+    out is [put of [row, (x) => x + 1] for row in [[1], [2]] if (len of row) == 1]
+    v is v / 2
+    return v
+into_the_last of 8
+after of "with a condition"
+define in_the_condition(n) as:
+    local v is n
+    out is [row for row in [[1], [2]] if (put of [row, (x) => x + 1]) == 1]
+    v is v / 2
+    return len of out
+print of (in_the_condition of 8)
+after of "in the condition"
+define into_a_dict(n) as:
+    local v is n
+    out is [put of [row.items, (x) => x + 1] for row in [{"items": []}]]
+    v is v / 2
+    return v
+into_a_dict of 8
+after of "into a dict"
+define make(n) as:
+    local v is n
+    v is v / 2
+    return (x) => x + 1
+define variable_holds(fs) as:
+    return [(x) => x for f in fs]
+append of [keep, variable_holds of ([make of 8])]
+after of "the variable holds a closure"
+
+# The elements of a comprehension, and numbers and texts as its variable.
+define elements(n) as:
+    local v is n
+    local fs is [(x) => x + 1 for i in range of 3]
+    v is v / 2
+    return [(fs[0]) of 1, (fs[2]) of 5, len of fs]
+print of (elements of 8)
+define mixed(n) as:
+    local v is n
+    local fs is [[(x) => x, row] for row in [1, "text", [2], null, {"k": 3}, 2.5]]
+    v is v / 2
+    return [(pair[0]) of pair[1] for pair in fs]
+print of (mixed of 8)
+
+# Nothing holds a closure.
+define only_called(n) as:
+    local v is n
+    out is [((x) => x + 1) of row for row in [1, 2]]
+    v is v / 2
+    return out
+print of (only_called of 8)
+print of (only_called of 6)
+after of "only called"
+define none(n) as:
+    local v is n
+    out is [row + 1 for row in [1, 2]]
+    v is v / 2
+    return out
+print of (none of 8)
+after of "none"

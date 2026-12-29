@@ -4,6 +4,7 @@
 # enters and leaves it at 0. The hoist is now ceil-and-clamp, which
 # matches the VM's 0-base/step-1 iteration count and final counter
 # for every bound sign and fraction.
+# packed loops: 2
 b is buffer of 10
 n is 2.5
 i is 0

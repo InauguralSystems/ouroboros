@@ -1,0 +1,46 @@
+# A comprehension has a scope of its own. `eval` text in it finds the variable, and
+# what such a text declares is gone when the comprehension ends. All its passes
+# share the scope, also with the functions that a text makes there.
+x is 10
+print of [eval of "x * 2" for x in [1, 2]]
+print of [x for x in [1, 2, 3] if eval of "x > 1"]
+print of [[eval of "x is x + 1\nx", x] for x in [1.5, 2.5]]
+print of [eval of ("local seen" + " is x\n[seen, x]") for x in ["a", "b"]]
+total is 1
+print of [eval of "local total is total + x\ntotal" for x in [1, 2, 3]]
+print of [x, total]
+print of [eval of "last is x\nlast" for x in [1, 2]]
+print of last
+
+run is eval
+print of [run of code for code in ["define total(a) as:\n    return a * 2\ntotal of 4", "total of 5", "import math\nmath.gcd of [12, 18]"]]
+print of total
+made is []
+print of [eval of "append of [made, (a) => [a, x]]\nx" for x in [1, 2]]
+print of [(f of 0) for f in made]
+print of [[(eval of "[x, y]") for y in [x, 3]] for x in [1, 2]]
+print of [((s) => eval of s) of "x + 1" for x in [1, 2]]
+print of [((a) => a + (eval of "x")) of 10 for x in [1, 2]]
+
+# In functions, also when an error ends the comprehension
+define each(n, codes) as:
+    local own is n + 1
+    local out is [[own, eval of code, (eval of "code")[0]] for code in codes]
+    try:
+        out is [eval of "throw of (code + \"!\")" for code in codes]
+    catch e:
+        append of [out, [e, own]]
+    return out
+print of (each of [1, ["x", "[total, x]"]])
+define outer(n) as:
+    define inner(k) as:
+        return [eval of "local total is z\n[total, z]" for z in [k, k + 1]]
+    return [inner of n, total]
+print of (outer of 3)
+for x in [1, 2]:
+    print of [eval of "[x, z]" for z in [x, 5]]
+print of x
+
+# Questions about the variable
+print of [eval of "[what is x, prev of x, when is x, why is x]" for x in [3, 4, 6]]
+print of [eval of "x is x * 2\n[report of x, how is x]" for x in [3, 4]]

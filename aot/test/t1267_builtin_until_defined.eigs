@@ -1,0 +1,15 @@
+# `eval` is the builtin until the program's `define eval` has run, and in every
+# function but the one whose parameter has the name. Only functions call it
+# before the `define`, one of them through another that comes after it.
+define parameter(eval) as:
+    return eval + 1
+define through(t) as:
+    return direct of t
+define direct(t) as:
+    return eval of t
+x is 1
+through of "x is x + 1"
+print of [x, parameter of 4]
+define eval(t) as:
+    return ["own", t]
+print of [eval of "x is 9", through of "x is 9", parameter of 4, x]

@@ -1,0 +1,30 @@
+# So can a file that the interpreter runs, and a text. The functions here can be
+# called by what is loaded that way, before the program has given `total` a value
+# or defined `late`.
+define early(n) as:
+    total is n
+    total is total + 1
+    return total
+define needs_late(n) as:
+    return late of n
+define makes(n) as:
+    calls of "made is 5"
+    return made + n
+if 1 == 1:
+    load_file of "data/t1301/gives.eigs"
+part is "data/t1301/"
+for loads in [from_file, (from_function of 1)]:
+    loads of (part + "asks.eigs")
+word is "early of "
+print of [(calls of (word + "1")), (makes of 2)]
+try:
+    print of made
+catch problem:
+    print of problem.message
+from_text is eval of "eval"
+print of (from_text of (word + "3"))
+total is 10
+define late(n) as:
+    return [n, "late"]
+from_file of (part + "asks.eigs")
+print of [(early of 4), total]

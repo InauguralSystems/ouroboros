@@ -1,0 +1,88 @@
+# The right side of an `and` or `or` in a condition, on a line of its own: an
+# error in its first part names that line, also where the condition compares list
+# elements that stay in their slots (#481).
+define and_index(xs, n) as:
+    if (n > 0 and
+            xs[9] > 2):
+        return 1
+    return 2
+define or_index(xs, n) as:
+    if (n > 5 or
+            xs[9] > 2):
+        return 1
+    return 2
+define and_field(xs, n) as:
+    if (n > 0 and
+            xs.k):
+        return 1
+    return 2
+define loop_index(xs, n) as:
+    local i is 0
+    loop while (i < 3 and
+            xs[i + 1] != 9):
+        i is i + 1
+    return i
+define both_equal(xs, n) as:
+    local ys is [1, 2]
+    if (ys[0] == 1 and
+            ys[n + 8] == 2):
+        return 1
+    return 2
+define either_equal(xs, n) as:
+    local ys is [1, 2]
+    local k is n + 8
+    if (ys[0] == 3 or
+            ys[k] == 2):
+        return 1
+    return 2
+define not_index(xs, n) as:
+    if not (n > 0 and
+            xs[9] > 2):
+        return 1
+    return 2
+define find(ws, at) as:
+    local count is 0
+    for q in range of 3:
+        w is ws
+        v is at[0]
+        i is at[1]
+        k is at[2]
+        if (w[i] == v and
+                w[i + k] == v):
+            count is count + 1
+        if (w[i] == 5 or
+                w[i + k] != 7):
+            count is count + 1
+    return count
+define seek(ws, at) as:
+    local count is 0
+    for q in range of 3:
+        w is ws
+        v is at[0]
+        i is at[1]
+        k is at[2]
+        if (w[i] == 5 or
+                w[k] == v):
+            count is count + 1
+    return count
+define run(f, name) as:
+    try:
+        print of f"{name} {f of [[1, 2], 1]}"
+    catch e:
+        print of f"{name} {e.line} {e.message}"
+define slots(f, a, b) as:
+    try:
+        print of (f of [a, b])
+    catch e:
+        print of [e.line, e.message]
+run of [and_index, "and_index"]
+run of [or_index, "or_index"]
+run of [and_field, "and_field"]
+run of [loop_index, "loop_index"]
+run of [both_equal, "both_equal"]
+run of [either_equal, "either_equal"]
+run of [not_index, "not_index"]
+slots of [find, [1, 2, 3], [1, 0, 9]]
+slots of [find, ["a", "b"], ["a", 0, 1]]
+slots of [seek, [1, 2, 3], [1, 0, 9]]
+slots of [seek, [1, 2, 3], [1, 0, "x"]]

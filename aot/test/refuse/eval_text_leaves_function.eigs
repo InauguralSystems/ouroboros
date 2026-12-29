@@ -1,0 +1,10 @@
+# EXPECT: eval code in 'sizes' names 'size', which belongs to that function
+# The text runs before the function has bound `size`, but the function it defines is
+# called after that.
+# VM: [3, 3]
+size is 10
+define sizes(n) as:
+    eval of "define look() as:\n    return size"
+    local size is n
+    return [look of [], size]
+print of (sizes of 3)

@@ -1,0 +1,1 @@
+- A compiled program waits for its threads when an error ends the main thread, as the interpreter does. It stopped at once, so what they printed after that was lost (#467).

@@ -1,0 +1,7 @@
+# Loaded twice by t1089. The loop waits for a bare predicate.
+passes is 0
+loop while not stable:
+    passes is passes + 1
+    if passes > 3:
+        break
+print of ["loaded", passes]

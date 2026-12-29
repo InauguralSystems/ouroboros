@@ -1,0 +1,32 @@
+# A lambda runs on another thread for a while and reads the variable of a loop in every pass
+# of a comprehension, in the condition or in the element, and the program keeps assigning the
+# variable. Each pass releases what it has read. The lambda kept all of it until it ended:
+# 75 MB here. Linux only (see t943).
+define peak(x) as:
+    local shown is exec_capture of ["sh", "-c", "grep VmHWM /proc/$PPID/status | tr -dc 0-9"]
+    return num of shown[1]
+base is join of [["0123456789" for k in range of 5000], ""]
+ready is channel of 1
+go_on is channel of 1
+define waits(x) as:
+    send of [ready, 1]
+    recv of go_on
+    return x
+define changes(n) as:
+    return base + (str of n)
+for word in ["a"]:
+    f is (n) => len of [k for k in range of n if (waits of (len of word)) == 0]
+    t is spawn of [f, 1500]
+    for i in range of 1500:
+        recv of ready
+        word is changes of i
+        send of [go_on, 1]
+    print of (thread_join of t)
+    f is (n) => len of [waits of (len of word) for k in range of n]
+    t is spawn of [f, 1500]
+    for i in range of 1500:
+        recv of ready
+        word is changes of i
+        send of [go_on, 1]
+    print of (thread_join of t)
+print of ((peak of 0) < 45000)

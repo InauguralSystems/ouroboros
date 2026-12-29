@@ -1,0 +1,4 @@
+- Functions, parameters and variables of a program can have the name of a builtin that the AOT compiler treats in a special way: `load_file`, `eval`, `spawn`, `task_spawn` and a few more. The compiler took them for the builtin, so it refused the program, or a call with a text as its argument loaded that file. A program is still refused if a function assigns such a name without `local`, or if a block at the top level assigns `task_spawn`, or a `load_file` that is called with anything but a text constant.
+- The same goes for `add`, `matmul`, `relu` and `buffer`, wherever a program gives them another meaning: `r is add of [a, b]` ran the builtin although `add` was a parameter (#435, #492).
+- `add` and `matmul` with a third operand raise the interpreter's error in compiled programs. They ignored it.
+- When `eval` text or a loaded file gives `load_file` another meaning, later calls of a compiled program use that. The files they named were still built into the program.

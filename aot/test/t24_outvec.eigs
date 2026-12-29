@@ -1,6 +1,7 @@
 # Output-axis SIMD matmul: byte-exact (each lane = one output column summed in
 # the VM's exact d-order). Dout=7 is not a multiple of any SIMD width, so this
 # exercises the scalar tail; also a non-square shape (Din=5).
+# packed loops: 1
 define matmul(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

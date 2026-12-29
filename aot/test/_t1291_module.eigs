@@ -1,0 +1,4 @@
+# Loaded by t1291: keeps a builtin at hand under its own name.
+local abs is abs
+define twice(x) as:
+    return 2 * (abs of x)

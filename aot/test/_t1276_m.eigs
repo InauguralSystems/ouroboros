@@ -1,0 +1,11 @@
+# Part of t1276.
+define helper(x) as:
+    return [x, "the module's"]
+define _hidden(x) as:
+    return [x, "the module's own"]
+define load(path) as:
+    local loader is load_file
+    return loader of path
+define run(text) as:
+    local runner is eval
+    return runner of text

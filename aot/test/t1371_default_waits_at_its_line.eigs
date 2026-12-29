@@ -1,0 +1,28 @@
+# While the default of a parameter calls a function, the list of calls has the line of the
+# default. If the call left out only the second of two defaults on one line, the compiled
+# program had the line that the function was called from. (An error in the default itself
+# is filed under that line, EigenScript#3322.)
+define pick(at) as:
+    local xs is [1, 2]
+    return xs[at]
+define shown(call) as:
+    try:
+        print of (call of null)
+    catch e:
+        print of [e.line, [frame.line for frame in e.frames]]
+define direct(x is 1, y is pick of 5) as:
+    return [x, y]
+define by_builtin(x is 1, y is dispatch of [[pick], 0, 5]) as:
+    return [x, y]
+define in_operator(x is 1, y is (x + 1) + (pick of 5)) as:
+    return [x, y]
+define after_call(x is 1, y is (pick of 0) + (pick of 5)) as:
+    return [x, y]
+define no_call(x is 1, y is [1][5]) as:
+    return [x, y]
+define split(x is 1, y is pick of
+        5) as:
+    return [x, y]
+for f in [direct, by_builtin, in_operator, after_call, no_call, split]:
+    shown of ((given) => f of 7)
+    shown of ((given) => f of [])

@@ -1,0 +1,7 @@
+# A module's own things with the names of builtins that the compiler looks for.
+task_spawn is 10
+define state_at(k) as:
+    return k + task_spawn
+define run(k) as:
+    local math_flags is state_at of k
+    return [math_flags, [eval for eval in [k, k + 1]]]

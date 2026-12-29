@@ -1,0 +1,8 @@
+i is 0
+loop while i < 6:
+    i is i + 1
+for y in [1]:
+    j is 0
+    loop while j < 2:
+        j is j + 1
+file_count is eval of ("__loop_" + "iterations__")

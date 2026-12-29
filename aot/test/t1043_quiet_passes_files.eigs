@@ -1,0 +1,23 @@
+# A file that is loaded or imported counts the quiet passes of its loops for
+# itself. The program's own count goes on after it.
+c is 5
+n is 0
+loop while not diverging:
+    n is n + 1
+    c is 5
+    if n == 60:
+        break
+load_file of "_t1043_loop.eigs"
+n is 0
+loop while not diverging:
+    n is n + 1
+    c is 5
+    if n == 20:
+        break
+import _t1043_loop
+print of k
+n is 0
+loop while not diverging:
+    n is n + 1
+    c is 5
+print of n

@@ -1,0 +1,47 @@
+# ouroboros#453: a function assigns a variable that only another file binds at
+# module level. The VM decides that file by file: the assignment makes a
+# variable of the function. Compiled code changed the other file's variable.
+total is 100
+word is "main"
+items is [1, 2, 3]
+first is "a"
+load_file of "_t1005_counter.eigs"
+load_file of "_t1005_other.eigs"
+data is "text"
+second is null
+define state(at) as:
+    print of [at, total, word, items, first, second, data, count, names, table["from"], cells[0]]
+state of "before"
+print of [sum_to of 5, swap of [1, 2], collect of 3, spell of 4, numbers of 3]
+state of "numbers, lists, texts and buffers"
+print of [add_to_count of 5, add_to_count of 5, count]
+print of [late of 3, maybe of 5, maybe of 1, either of 5, either of 1]
+state of "read before the assignment"
+print of [last_of of 4, looped of 3]
+print of [inner of 4, caught of 3, squares of 4]
+one is adder of 1
+two is adder of 2
+print of [one of 10, two of 10, one of 10]
+state of "loops, closures and caught values"
+
+# The other way round: the loaded file's variables, assigned in this one.
+define bump(n) as:
+    count is n
+    count is count + 1
+    count += 1
+    return count
+define fill(n) as:
+    cells is buffer of 1
+    cells[0] is n
+    names is "none"
+    table is n
+    return [cells[0], names, table]
+print of [bump of 1, fill of 5, shares of 6, reads of 0]
+state of "the other way round"
+
+# Both files bind this one, so there is one variable.
+count is 50
+define sets(n) as:
+    count is n
+    return count
+print of [sets of 3, count, add_to_count of 1, count]

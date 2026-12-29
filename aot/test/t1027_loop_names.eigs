@@ -1,0 +1,124 @@
+# `__loop_iterations__` and `__loop_exit__` after a loop: every question about
+# them, in a function and in the module, in lambdas, and what the history has
+# of them.
+define f(n) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    print of [what is __loop_iterations__, who is __loop_iterations__, when is __loop_iterations__]
+    print of [where is __loop_iterations__, why is __loop_iterations__, how is __loop_iterations__]
+    print of (prev of __loop_iterations__)
+    print of [what is __loop_exit__, who is __loop_exit__, when is __loop_exit__]
+    print of [where is __loop_exit__, why is __loop_exit__, how is __loop_exit__]
+    print of (prev of __loop_exit__)
+    return 0
+print of (f of 3)
+j is 0
+loop while j < 2:
+    j is j + 1
+print of [what is __loop_iterations__, who is __loop_iterations__, when is __loop_iterations__]
+print of [where is __loop_iterations__, why is __loop_iterations__, how is __loop_iterations__]
+print of (prev of __loop_iterations__)
+print of (prev of __loop_exit__)
+j is 0
+loop while j < 5:
+    j is j + 1
+print of (prev of __loop_iterations__)
+print of (when is __loop_iterations__)
+print of (report of __loop_iterations__)
+
+define before(n) as:
+    try:
+        print of (prev of __loop_iterations__)
+    catch e:
+        print of e.message
+    try:
+        print of (when is __loop_iterations__)
+    catch e:
+        print of e.message
+    return n
+print of (before of 1)
+
+for i in range of 3:
+    k3 is 0
+    loop while k3 < i + 2:
+        k3 is k3 + 1
+    f3 is (q) => q * __loop_iterations__
+    g3 is (q) => (sort_by of [[1, 2, 3], (r) => 0 - r * __loop_iterations__])
+    print of [f3 of 1, g3 of 0, (() => __loop_exit__) of []]
+    loop while k3 < 20:
+        k3 is k3 + 1
+    print of [f3 of 1, g3 of 0, __loop_iterations__]
+m3 is 0
+loop while m3 < 7:
+    m3 is m3 + 1
+h3 is () => __loop_iterations__
+print of (h3 of [])
+try:
+    throw of 1
+catch e:
+    j is 0
+    loop while j < 4:
+        j is j + 1
+    p3 is (q) => [q, e, __loop_iterations__]
+    print of (p3 of 2)
+    try:
+        throw of 9
+    catch u:
+        loop while j < 5:
+            j is j + 1
+        w3 is (q) => [q, e, u, __loop_iterations__]
+        print of (w3 of 3)
+    print of [__loop_iterations__, p3 of 0]
+print of (p3 of 1)
+print of (w3 of 1)
+print of __loop_iterations__
+
+define f4(n) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    local g is (q) => q + __loop_iterations__
+    print of (g of 1)
+    for v in [1, 2]:
+        local w is 0
+        loop while w < v + 5:
+            w is w + 1
+        print of [g of 0, (sort_by of [[1, 2], (r) => 0 - r - __loop_iterations__]), __loop_iterations__]
+    return g
+a4 is f4 of 3
+b4 is f4 of 9
+print of [a4 of 0, b4 of 0]
+z4 is 0
+loop while z4 < 2:
+    z4 is z4 + 1
+print of [a4 of 0, b4 of 0, __loop_iterations__]
+
+define f7(n) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+        loop while i < 2:
+            i is i + 1
+    print of (what is __loop_exit__ at 5)
+    print of (prev of __loop_exit__)
+    return prev of __loop_exit__
+print of (f7 of 3)
+j is 0
+loop while j < 2:
+    j is j + 1
+    if j == 1:
+        continue
+print of (prev of __loop_exit__)
+print of (what is __loop_exit__ at 12)
+print of (what is __loop_exit__ at 3)
+print of (what is __loop_exit__ when 1)
+print of (what is __loop_iterations__ at 12)
+for q in range of 2:
+    loop while j < q + 4:
+        j is j + 1
+    print of [prev of __loop_exit__, when is __loop_exit__]
+x is 5
+loop while not converged:
+    x is 5
+print of [__loop_exit__, prev of __loop_exit__, when is __loop_exit__]

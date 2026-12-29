@@ -1,0 +1,6 @@
+# EXPECT: import 'qk' not found (the VM's chain from
+# A package finds the packages beside it only if it is in a folder `eigs_modules`.
+# (The VM looks when it gets there, and `exit` comes first.)
+exit of 0
+load_file of "data/outside/vendor/pk/pk.eigs"
+print of answer

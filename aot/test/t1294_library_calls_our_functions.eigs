@@ -1,0 +1,13 @@
+# A file of the standard library is run by the interpreter. Its functions call
+# what the program has under a name when they run, also a function that the program
+# defines after loading the file. They went on with the library's own (#494).
+load_file of "lib/math.eigs"
+print of (lcm of [4, 6])
+define gcd(a, b) as:
+    return 1
+print of (lcm of [4, 6])
+load_file of "lib/list.eigs"
+print of (flatten of ([[1, 2], [3, 4]]))
+define len(x) as:
+    return 1
+print of (flatten of ([[1, 2], [3, 4]]))

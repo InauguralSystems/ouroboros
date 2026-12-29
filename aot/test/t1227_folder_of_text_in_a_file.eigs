@@ -1,0 +1,11 @@
+# Before it compiles anything, the compiler looks into the files that text loads:
+# do they ask the observer something? The paths in a loaded file's text start in
+# that file's folder, also in the default of a parameter. A file of the same name
+# beside the main program asks nothing.
+level is 5
+level is 6
+for i in range of 20:
+    level is 7
+load_file of "data/t1227/lib.eigs"
+print of (moves of 5)
+print of (moves_by_default of [])

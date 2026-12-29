@@ -1,0 +1,24 @@
+# The program's other files bind these names, the main file doesn't.
+a is buffer of 2
+b is [1, 2]
+define own_in_handler(n) as:
+    try:
+        b is [n, 2]
+        throw of "bad"
+    catch b:
+        local b is 100.0
+        append of [seen, b]
+    return b
+define own_in_loop(n) as:
+    for b in range of n:
+        local b is [b]
+        append of [seen, b]
+    return b
+define asks_own(n) as:
+    local out is []
+    append of [out, prev of b]
+    for b in range of n:
+        local b is n
+    append of [out, when is b]
+    append of [out, b]
+    return out

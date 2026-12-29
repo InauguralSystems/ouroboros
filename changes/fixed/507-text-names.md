@@ -1,0 +1,4 @@
+- A name that `eval` text makes in a function of a compiled program belongs to that call, as in the interpreter (#507): the function and the closures made there find it, and nobody else does. It became a variable of the program or of the imported module, where it could also hide a builtin.
+- A nested function of a compiled program that assigns a name which `eval` text made in the function around it changes that variable, as in the interpreter, and can ask about its past. It made one of its own. It doesn't matter whether the text assigns the name, imports it or loads a file that does.
+- After a loop over a name that `eval` text also made, a compiled function finds the text's variable again. It stopped with `undefined variable`.
+- An assignment in `eval` text to a caught variable counts for `when is e` in compiled programs.

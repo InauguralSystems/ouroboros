@@ -1,0 +1,22 @@
+# Functions that ask nothing and assign their parameter, in a program that asks about
+# the past of other variables with the same names: one of the module, one of a function.
+xs is [1]
+big is [1, 2, 3]
+define pick(xs) as:
+    for i in range of 100:
+        xs is big
+    return len of xs
+define pick_other(ys) as:
+    for i in range of 100:
+        ys is big
+    return len of ys
+define asks(a) as:
+    local ys is [a]
+    return where is ys at 16
+r is (pick of [2]) + (pick_other of [2])
+file_exists of "/call-cost/begin"
+r is (pick of [2]) + (pick_other of [2])
+file_exists of "/call-cost/end"
+print of r
+print of (where is xs at 3)
+print of (asks of 1)

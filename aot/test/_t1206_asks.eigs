@@ -1,0 +1,11 @@
+# Asks a bare predicate after its own `define`.
+seen is 1
+for i in range of 20:
+    seen is 1
+define twice(k) as:
+    return k * 2
+define about(k) as:
+    return [when is twice, where is twice, how is twice, report of twice]
+settled is converged
+import _t1206_plain
+settled_too is converged

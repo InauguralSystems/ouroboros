@@ -1,0 +1,49 @@
+# `first` indexes `xs` in arithmetic, so the parameter is a C pointer. A number in a
+# C variable is not in the environment, where such an argument was looked up.
+v is "of the module"
+define first(xs, k) as:
+    if k == 1:
+        return xs[0] * 2
+    return [xs, k]
+define of_a_loop(y) as:
+    for v in [y, 1.5]:
+        print of (first of [v, 0])
+of_a_loop of 0.5
+define of_a_local(y) as:
+    local half is y / 2
+    half is half + 1
+    return first of [half, 0]
+print of (of_a_local of 3)
+define of_a_parameter(y) as:
+    return first of [y, 0]
+print of (of_a_parameter of 2.25)
+define of_an_integer(n) as:
+    local count is 0
+    for i in range of n:
+        count is count + i
+        print of (first of [i, 0])
+    return first of [count, 0]
+print of (of_an_integer of 3)
+ratio is 2.5
+print of (first of [ratio, 0])
+ratio is ratio * 2
+print of (first of [ratio, 0])
+define of_a_dict(n) as:
+    local d is {"a": n}
+    d.b is n + 1
+    return first of [d, 0]
+print of (of_a_dict of 4)
+define of_a_matrix(n) as:
+    local m is zeros of [2, 2]
+    m[1][0] is 4.5
+    return first of [m, n]
+print of (of_a_matrix of 0)
+print of (first of [[4, 5], 1])
+print of (first of [(buffer of 2), 1])
+define wrong(y) as:
+    local part is y / 4
+    try:
+        return first of [part, 1]
+    catch e:
+        return e.message
+print of (wrong of 2)

@@ -1,5 +1,11 @@
 # Design: no-NaN/Inf and SIMD (how to stay niche *and* general)
 
+**History.** This was written when every operation clamped its result. Today the
+VM keeps infinite and NaN results, notes them for `math_flags`, and raises with
+`EIGS_STRICT=1`. The compiler has no packed guard any more: a packed loop leaves a
+group of passes whose floats aren't all finite to the ordinary loop. See *Packed
+loops* in `README.md` and F-OURO-55.
+
 ## The tension
 
 EigenScript guarantees programs never observe NaN or Infinity — `num_guard`

@@ -1,0 +1,9 @@
+# EXPECT: eval code in 'fill_in' names 'total', a variable of that function
+# The text would give the program's variable the value, and the function would go on
+# with its own.
+total is 1
+define fill_in(total, code) as:
+    eval of (code + " is 5")
+    return total
+print of (fill_in of [2, "total"])
+print of total

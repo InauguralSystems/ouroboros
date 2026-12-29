@@ -1,0 +1,6 @@
+# Imported by t1100.
+for floor in [2.5, 0.25]:
+    print of floor
+print of (floor of 2.5)
+define half(n) as:
+    return floor of (n / 2)

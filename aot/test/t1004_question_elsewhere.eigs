@@ -1,0 +1,37 @@
+# The only question in this program is at its end, about a module variable. It
+# made every call of every function share its variables with the others (#454).
+define fib(n) as:
+    if n < 2:
+        return n
+    local a is fib of (n - 1)
+    local b is fib of (n - 2)
+    return a + b
+print of (fib of 10)
+
+# a nested function with the names of the one around it
+define outside(n) as:
+    local out is ["outer", n]
+    define inside(k) as:
+        local out is k
+        out is out + 1
+        if k > 0:
+            return [out, inside of (k - 1), out]
+        return out
+    local got is inside of n
+    return [out, got]
+print of (outside of 2)
+
+# a value that the callee's variable replaced was freed twice
+define free_twice(j) as:
+    local a is j + 1
+    define take(y) as:
+        local a is "s"
+        return y
+    take of [a]
+    return a
+print of (free_twice of 1)
+print of (free_twice of 1)
+
+y is 1
+y is 2
+print of (prev of y)

@@ -1,0 +1,14 @@
+# The loop of asks_named, in a function that asks about whichever variable was
+# assigned last. So every assignment has to be observed.
+define settle(n) as:
+    x is 1.0
+    steps is 0
+    loop while steps < n:
+        x is x * 0.9999
+        steps is steps + 1
+    return [converged, x]
+settle of 3
+file_exists of "/call-cost/begin"
+r is settle of 100
+file_exists of "/call-cost/end"
+print of r

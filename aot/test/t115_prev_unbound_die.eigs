@@ -1,3 +1,5 @@
+# (Since F-OURO-48 every call keeps the variables that it observes to itself.
+# What follows describes the compiler before that, and the bug.)
 # `prev of` a name that exists ONLY as a function's local — both sides must DIE.
 #
 # THE POINT OF THIS FIXTURE is a leak the runtime cannot see. Part 2a routes a

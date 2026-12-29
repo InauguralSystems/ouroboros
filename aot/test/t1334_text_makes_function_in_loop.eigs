@@ -1,0 +1,42 @@
+# A function that `eval` text makes in a loop keeps the scope of the body. If the body
+# defines no function itself, the interpreter has one scope for the whole loop and
+# empties it before each pass. So such a function finds what the current pass has.
+keep is (x) => x
+for i in [1, 2, 3]:
+    print of (keep of 0)
+    if i == 2:
+        continue
+    eval of "keep is (x) => [x, i]"
+print of (keep of 0)
+made is []
+for i in [1, 2]:
+    eval of "local own is i * 10"
+    eval of "append of [made, (x) => [x, i, own]]"
+print of [(f of 0) for f in made]
+for i in [3]:
+    print of ((made[0]) of 0)
+# If it defines one, every pass has a new scope.
+made is []
+for i in [1, 2]:
+    eval of "local own is i * 10"
+    eval of "append of [made, (x) => [x, i, own]]"
+    append of [made, (x) => [i, x]]
+print of [(f of 0) for f in made]
+define count(n) as:
+    local fs is []
+    for keep in [n, n + 1]:
+        eval of ("append of [made" + ", (x) => keep]")
+    return (made[(len of made) - 2]) of 0
+print of (count of 5)
+print of (keep of 1)
+# The name is gone in the next pass, also for the function.
+late is []
+for i in [1, 2]:
+    if i == 1:
+        eval of "local own is 7\nappend of [late, (x) => own]"
+        print of ((late[0]) of 0)
+    else:
+        try:
+            print of ((late[0]) of 0)
+        catch e:
+            print of e.message

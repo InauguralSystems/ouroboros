@@ -1,0 +1,19 @@
+# A text that is put together at run time can ask about the past of any name. It finds what
+# a `define` has bound since the history of the name started: the comment at
+# records_definition in compile.eigs says when that is. A function that is defined before
+# can take its arguments as numbers.
+define half(x) as:
+    return x / 2
+define ask(kind, name, line) as:
+    local text is f"{kind} is {name} at {line}"
+    return type of (eval of text)
+print of [ask of ["what", "half", 5], ask of ["what", "double", 14]]
+xs is buffer of 4
+xs[2] is half of 5
+define double(x) as:
+    return x * 2
+print of [ask of ["what", "double", 14], ask of ["what", "half", 5], xs[2]]
+define last(x) as:
+    return double of x
+print of [ask of ["what", "last", 17], last of 4]
+print of [ask of ["what", "last", 17], ask of ["what", "double", 14]]

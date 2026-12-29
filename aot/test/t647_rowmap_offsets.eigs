@@ -1,5 +1,8 @@
-# Test read and write offsets separately. A boxed argument must follow the
-# normal index path even if the other offset is a native integer.
+# Test read and write offsets separately. A boxed argument (`given` is a list, so
+# nobody knows what its elements are) must follow the normal index path even if
+# the other offset is a native integer. The other five loops are packed.
+# packed loops: 5
+given is [2, 1, 9]
 define read_offset(out, src, start) as:
     d is 0
     loop while d < 9:
@@ -12,8 +15,7 @@ define write_offset(out, src, start) as:
         out[d + start] is src[2 + d] * 3
         d is d + 1
 
-# gen_buffer_elementwise, seed 1758. The index is native, but even an
-# integer argument reaches this function in a boxed scalar parameter.
+# gen_buffer_elementwise, seed 1758. The index is native, the factor boxed.
 define scale(out, src, factor) as:
     j is 0
     loop while j < (len of out):
@@ -21,7 +23,7 @@ define scale(out, src, factor) as:
         j is j + 1
     return 0
 
-# Known offsets still select the packed loop and leave one scalar element.
+# Known offsets. Nine passes are no whole number of groups.
 define fixed_offsets(out, src) as:
     gain is 4.0
     d is 0
@@ -29,12 +31,29 @@ define fixed_offsets(out, src) as:
         out[1 + d] is src[d + 2] * gain
         d is d + 1
 
-# Sum adjacent columns. The parity run uses inferred types. The emitter
-# test also lowers this body with native counters and a double accumulator.
+# Sum adjacent columns: a boxed sum (an integer first) and a boxed factor.
 define fixed_columns(out, src, factor) as:
     o is 0
     loop while o < 9:
         acc is 0
+        d is 0
+        loop while d < 2:
+            acc is acc + src[d + o] * factor
+            d is d + 1
+        out[1 + o] is acc
+        o is o + 1
+
+# The same with C numbers.
+define native_offsets(out, src, start, factor) as:
+    d is 0
+    loop while d < 9:
+        out[start + d] is src[d + start] * factor
+        d is d + 1
+
+define native_columns(out, src, factor) as:
+    o is 0
+    loop while o < 9:
+        acc is 0.0
         d is 0
         loop while d < 2:
             acc is acc + src[d + o] * factor
@@ -48,13 +67,17 @@ x[0] is 5
 x[2] is 11
 x[9] is 13
 x[10] is 7
-read_offset of [y, x, 2]
+read_offset of [y, x, given[0]]
 print of [y[1], y[9]]
-write_offset of [y, x, 1]
+write_offset of [y, x, given[1]]
 print of [y[1], y[9]]
-scale of [y, x, 9]
+scale of [y, x, given[2]]
 print of [y[0], y[2], y[9]]
 fixed_offsets of [y, x]
 print of [y[1], y[9]]
-fixed_columns of [y, x, 1]
+fixed_columns of [y, x, given[1]]
 print of [y[1], y[9]]
+native_offsets of [y, x, 1, 1.5]
+print of [y[1], y[2], y[9]]
+native_columns of [y, x, 0.25]
+print of [y[1], y[2], y[9]]

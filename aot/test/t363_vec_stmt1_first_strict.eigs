@@ -1,10 +1,11 @@
 # (#1361) NaNs at lane 4 in statement one and lane 5 in statement two select
 # the first failing statement and leave earlier output lanes intact.
+# packed loops: 2
 load_file of "data/strict_nan_seed.eigs"
 define h(a, z, c, o1, o2, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
+        o1[i] is a[i] * z[i]  # strict-site: aot_buf_get_i_at aot_mul_uf
         o2[i] is c[i] - c[i] + z[i]
         i is i + 1
     return 0

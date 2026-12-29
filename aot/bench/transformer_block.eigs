@@ -10,6 +10,7 @@
 # d_ff=64, seq_len=8.  x + attn(LN(x)) ; then + ffn(LN(.)).  Exercises matmul
 # (int-indexed), layernorm (ranged `sum` for the mean), attention (slice
 # score-dot + softmax `sum`), GELU (tanh via exp), and residual adds.
+# packed loops: 7
 
 define matmul(out, X, W, S, Din, Dout) as:
     i is 0

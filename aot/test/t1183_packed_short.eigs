@@ -1,0 +1,69 @@
+# Buffers shorter than a group of passes, and variables that keep their value
+# because a loop in the body made no pass.
+# packed loops: 4
+define list_of(b) as:
+    return [x for x in b]
+define fresh(n) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * 0.5 - 1
+    return b
+define copy(out, xs, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is xs[i] + 0.25
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define add_one(out, xs, w, n) as:
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is w[1] * w[2] + i
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define kept(out, w, m, n) as:
+    last is 7.5
+    count is 100
+    o is 0
+    loop while o < n:
+        d is 0
+        acc is 0.0
+        loop while d < m:
+            last is w[d + o] * 2.0
+            acc is acc + w[d + o]
+            count is d + 40
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return [last, count, acc, d, list_of of out]
+define unset(out, w, m, n) as:
+    try:
+        o is 0
+        loop while o < n:
+            d is 0
+            acc is 0.0
+            loop while d < m:
+                only is w[d + o] * 2.0
+                acc is acc + w[d + o]
+                d is d + 1
+            out[o] is acc
+            o is o + 1
+        return [only, acc, d, list_of of out]
+    catch e:
+        return [e.message, e.line]
+define both(out, n) as:
+    for size in range of 6:
+        if size > 0:
+            print of (copy of [fresh of 9, fresh of size, n])
+            print of (copy of [fresh of size, fresh of 9, n])
+            print of (add_one of [fresh of 9, fresh of 9, fresh of size, n])
+both of [0, 9]
+both of [0, 2]
+for m in range of 3:
+    print of (kept of [fresh of 6, fresh of 9, m, 6])
+    print of (unset of [fresh of 6, fresh of 9, m, 6])

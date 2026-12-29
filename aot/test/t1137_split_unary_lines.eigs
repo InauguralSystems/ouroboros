@@ -1,0 +1,268 @@
+# `-` or `~` over an operator on another line, with a part after it; and a split
+# comparison of two numbers that are C numbers in compiled code. An error in what
+# comes next names the line that the VM noted last (#481).
+define u1(a, b, s) as:
+    return (-(s + s)
+        + a)
+define u2(a, b, s) as:
+    return (-(a + b)
+        + s)
+define u3(a, b, s) as:
+    return (~(a * 1.5)
+        + a)
+define u4(a, b, s) as:
+    return [-(s + s),
+        a]
+define u5(a, b, s) as:
+    return {"k": -(s + s),
+        "l": a}
+define u6(a, b, s) as:
+    return (-(s and s)
+        + a)
+define u7(a, b, s) as:
+    return (-(s
+        and s)
+        + a)
+define u8(a, b, s) as:
+    return (-(s + s) >
+        a)
+define u9(a, b, s) as:
+    return (-(s + s) and
+        a)
+define v1(a, b, s) as:
+    return [1, 2, 3][-(s + s):
+        a]
+define v2(a, b, s) as:
+    return (a - -(s + s)
+        + a)
+define v3(a, b, s) as:
+    return (a > b or a < -(s + s) or
+        a)
+define v4(a, b, s) as:
+    if (-(s + s) > 1 or
+        a > 1):
+        return 1
+    return 2
+define v5(a, b, s) as:
+    return (~(9223372036854775807.0 + a)
+        | a)
+define v6(a, b, s) as:
+    return (-(a - 9223372036854775807 - 2)
+        + a)
+define run(f, name) as:
+    try:
+        r is f of [1, 2, "s"]
+        print of f"{name} none"
+    catch e:
+        print of f"{name} {e.line} {e.message}"
+run of [u1, "u1"]
+run of [u2, "u2"]
+run of [u3, "u3"]
+run of [u4, "u4"]
+run of [u5, "u5"]
+run of [u6, "u6"]
+run of [u7, "u7"]
+run of [u8, "u8"]
+run of [u9, "u9"]
+run of [v1, "v1"]
+run of [v2, "v2"]
+run of [v3, "v3"]
+run of [v4, "v4"]
+run of [v5, "v5"]
+run of [v6, "v6"]
+# Comparisons of a function's own numbers (`local`, as the module has an `a` too).
+xs is [7]
+define c_neg_list(p, q, s) as:
+    local a is 1
+    local b is 2
+    return -[a
+        < b]
+define c_len_of(p, q, s) as:
+    local a is 1
+    local b is 2
+    return len of (a
+        < b)
+define c_abs_of(p, q, s) as:
+    local a is 1
+    local b is 2
+    return abs of (a
+        < b)
+define c_min_first(p, q, s) as:
+    local a is 1
+    local b is 2
+    return min of [(a
+        < b), s]
+define c_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return -(a
+        < b)
+define c_index(p, q, s) as:
+    local a is 1
+    local b is 2
+    return s[(a
+        < b)]
+define c_field(p, q, s) as:
+    local a is 1
+    local b is 2
+    return (a
+        < b).k
+define c_char_first(p, q, s) as:
+    local a is 1
+    local b is 2
+    return char_at of [(a
+        < b), 0]
+define c_plus_text(p, q, s) as:
+    local a is 1
+    local b is 2
+    return (a
+        < b) + s
+define c_text_plus(p, q, s) as:
+    local a is 1
+    local b is 2
+    return s + (a
+        < b)
+define c_text_times(p, q, s) as:
+    local a is 1
+    local b is 2
+    return s * (a
+        < b)
+define c_list_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return [(a
+        < b), -s]
+define c_list_field(p, q, s) as:
+    local a is 1
+    local b is 2
+    return [(a
+        < b), s.k]
+define c_list_index(p, q, s) as:
+    local a is 1
+    local b is 2
+    return [(a
+        < b), xs[a]]
+define c_dict_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return {"k": (a
+        < b), "l": -s}
+define c_len_list_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return len of [(a
+        < b), -s]
+define c_text_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return f"{(a
+        < b)}{-s}"
+define c_and_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return (a
+        < b) and (-s)
+define c_not_or_neg(p, q, s) as:
+    local a is 1
+    local b is 2
+    return (not (a
+        < b)) or (-s)
+define c_throw(p, q, s) as:
+    local a is 1
+    local b is 2
+    throw of (a
+        < b)
+define c_for(p, q, s) as:
+    local a is 1
+    local b is 2
+    for v in (a
+        < b):
+        return v
+define c_assert(p, q, s) as:
+    local a is 1
+    local b is 2
+    assert of [(a
+        > b), "no"]
+    return a
+define c_if(p, q, s) as:
+    local a is 1
+    local b is 2
+    if -[a
+        < b]:
+        return 1
+    return 2
+define c_floats(p, q, s) as:
+    local a is 1.5
+    local b is 2.5
+    return [(a
+        < b), -s]
+define c_int_float(p, q, s) as:
+    local a is 1
+    local b is 2.5
+    return [(a
+        < b), -s]
+define c_float_int(p, q, s) as:
+    local a is 1.5
+    local b is 2
+    return [(a
+        < b), -s]
+run of [c_neg_list, "neg_list"]
+run of [c_len_of, "len_of"]
+run of [c_abs_of, "abs_of"]
+run of [c_min_first, "min_first"]
+run of [c_neg, "neg"]
+run of [c_index, "index"]
+run of [c_field, "field"]
+run of [c_char_first, "char_first"]
+run of [c_plus_text, "plus_text"]
+run of [c_text_plus, "text_plus"]
+run of [c_text_times, "text_times"]
+run of [c_list_neg, "list_neg"]
+run of [c_list_field, "list_field"]
+run of [c_list_index, "list_index"]
+run of [c_dict_neg, "dict_neg"]
+run of [c_len_list_neg, "len_list_neg"]
+run of [c_text_neg, "text_neg"]
+run of [c_and_neg, "and_neg"]
+run of [c_not_or_neg, "not_or_neg"]
+run of [c_throw, "throw"]
+run of [c_for, "for"]
+run of [c_assert, "assert"]
+run of [c_if, "if"]
+run of [c_floats, "floats"]
+run of [c_int_float, "int_float"]
+run of [c_float_int, "float_int"]
+# And of the module's.
+a is 1
+b is 2
+s is "s"
+try:
+    x is -[a
+        < b]
+catch e:
+    print of ["neg_list", e.line, e.message]
+try:
+    x is (a
+        < b).k
+catch e:
+    print of ["field", e.line, e.message]
+try:
+    x is s[(a
+        < b)]
+catch e:
+    print of ["index", e.line, e.message]
+try:
+    x is (a
+        < b) + s
+catch e:
+    print of ["plus_text", e.line, e.message]
+try:
+    x is [(a
+        < b), -s]
+catch e:
+    print of ["list_neg", e.line, e.message]
+try:
+    x is {"k": (a
+        < b), "l": -s}
+catch e:
+    print of ["dict_neg", e.line, e.message]

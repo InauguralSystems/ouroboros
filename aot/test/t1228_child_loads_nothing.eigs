@@ -1,0 +1,8 @@
+# A loaded file that loads one which doesn't exist: the error is raised when that
+# call runs, and it names the folder of the file that makes it. Compiled code was
+# refused, because the runtime would have started in the main program's folder.
+define start_of(e) as:
+    return [e.message[0:46], contains of [e.message, "containing directory"], contains of [e.message, "data'"], e.line]
+load_file of "data/t1228_child.eigs"
+print of "after"
+print of (in_function of 0)

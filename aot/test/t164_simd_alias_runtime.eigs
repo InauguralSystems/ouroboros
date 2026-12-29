@@ -7,6 +7,8 @@
 # (aot_buf_data(A) != aot_buf_data(B)) for every written x touched
 # distinct-name pair, all recognizers; aliased calls demote to the
 # byte-exact scalar path.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 4
 define f(x, y) as:
     i is 0
     loop while i < 8:

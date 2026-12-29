@@ -1,0 +1,48 @@
+# A parameter is a variable of its own, also when the module has one of that name.
+# A question about it doesn't answer for the module's, whatever the parameter holds
+# and whether the function assigns it or not.
+define ask_passed(c) as:
+    print of [where is c, why is c, how is c, when is c]
+    print of [improving of c, converged of c, equilibrium of c, report of c]
+    return 0
+define dict_read(c) as:
+    local before is c.pc
+    ask_passed of c
+    print of [before, where is c, why is c, how is c, when is c]
+    print of [improving of c, stable of c, report of c]
+    return 0
+define dict_set(c) as:
+    c.pc is c.pc + 1
+    print of [where is c, why is c, how is c, when is c]
+    print of [improving of c, stable of c, report of c]
+    return 0
+define dict_new(c) as:
+    c is {"pc": c.pc + 1}
+    print of [where is c, why is c, how is c, when is c]
+    return c.pc
+define buffer_set(c) as:
+    c[1] is c[0] + 1
+    print of [where is c, why is c, how is c, when is c]
+    print of [improving of c, stable of c, report of c]
+    return 0
+define matrix_read(c, other) as:
+    local product is matmul of [c, other]
+    print of [product[0][1], where is c, why is c, how is c, when is c]
+    print of [improving of c, stable of c, report of c]
+    return 0
+c is {"pc": 1}
+c is {"pc": 40000}
+c is {"pc": 7}
+c is {"pc": 900000}
+dict_read of c
+dict_set of c
+dict_set of {"pc": 5}
+print of (dict_new of c)
+print of [where is c, why is c, how is c, when is c, improving of c]
+m is matmul of [[[1.0, 2.0], [3.0, 4.0]], [[1.0, 0.0], [0.0, 1.0]]]
+buffer_set of (buffer of 4)
+matrix_read of [m, m]
+c is buffer of 4
+c is buffer of 6
+buffer_set of c
+print of [where is c, why is c, how is c, when is c]

@@ -1,0 +1,3 @@
+- `when is x` counts for each variable called `x` separately in every place, and `prev of x`, `when is x`, `who is x` and the observer questions mean the module's own variable in an imported module (#458).
+- `prev of f` for a function `f` answers instead of stopping the program (#458).
+- In a function of an imported module, a question about a name is about the function's own `local` once that has run. The answer was about the module's variable.

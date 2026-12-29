@@ -1,0 +1,4 @@
+inner is 9
+define all_of(l) as:
+    local out is state_at of l
+    return [out.first, out.second, out.inner]

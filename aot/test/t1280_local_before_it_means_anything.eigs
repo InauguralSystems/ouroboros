@@ -1,0 +1,51 @@
+# A `local` that may not have run yet when the name is read: until then the name
+# means what it means outside the function. That can be a function which a loaded
+# file defines first, one that is defined further down, or nothing at all, and a
+# call that doesn't read the name then mustn't fail.
+define in_branch(x) as:
+    if x > 1:
+        local first is len
+    return first of "abc"
+define in_loop(x) as:
+    i is 0
+    loop while i < x:
+        local second is len
+        i is i + 1
+    return second of "abc"
+define in_handler(x) as:
+    try:
+        if x > 1:
+            throw of "a"
+        local third is len
+    catch e:
+        print of e
+    return third of "abc"
+define only_ours(x) as:
+    if x > 1:
+        local fourth is len
+    return fourth of "abc"
+define variable(x) as:
+    if x > 1:
+        local fifth is [x]
+    return fifth
+define attempt(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.message, e.line]
+print of [in_branch of 2, in_loop of 2, in_handler of 1, only_ours of 2, variable of 2]
+print of [attempt of [only_ours, 1], attempt of [variable, 1]]
+if 1 == 1:
+    load_file of "data/t1280/three.eigs"
+print of [in_branch of 1, in_loop of 0, in_handler of 2]
+define first(x) as:
+    return ["own", x]
+define second(x) as:
+    return ["own", x]
+define third(x) as:
+    return ["own", x]
+define fourth(x) as:
+    return ["own", x]
+fifth is {"own": 5}
+print of [in_branch of 1, in_loop of 0, in_handler of 2, only_ours of 1, variable of 1]
+print of [in_branch of 2, in_loop of 1, in_handler of 1, only_ours of 2, variable of 2]

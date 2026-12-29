@@ -1,0 +1,44 @@
+# `load_file` as the name of a parameter, a loop variable, a caught error, a
+# nested function or a field, in a program that also loads files.
+load_file of "data/t1239/imports.eigs"
+define helper(x) as:
+    return x
+own is (p) => "own " + p
+define given(load_file) as:
+    return load_file of "data/t1239/part.eigs"
+print of (given of own)
+define given_computed(load_file, name) as:
+    return load_file of (name + ".eigs")
+print of (given_computed of [own, "part"])
+define later(x) as:
+    return x + 1
+print of [helper of 1, later of 1]
+define nested(x) as:
+    define load_file(t) as:
+        return "nested " + t
+    return load_file of "data/t1239/part.eigs"
+print of (nested of 1)
+define kept(x) as:
+    local load_file is (t) => "local " + t
+    return load_file of "data/t1239/broken.eigs"
+print of (kept of 1)
+define looped(x) as:
+    local out is []
+    for load_file in [own]:
+        append of [out, load_file of "data/t1239/part.eigs"]
+    return out
+print of (looped of 1)
+for load_file in [own]:
+    if 1 == 1:
+        print of (load_file of "data/t1239/part.eigs")
+print of [load_file of "data/t1239/part.eigs" for load_file in [own]]
+of_lambda is (load_file) => load_file of "data/t1239/part.eigs"
+print of (of_lambda of own)
+fields is {"load_file": own}
+print of (fields.load_file of "data/t1239/part.eigs")
+print of (fields.load_file of ("part" + ".eigs"))
+print of (t1239_own.go of 1)
+print of (t1239_own.computed of "part")
+print of (t1239_given.go of own)
+print of [helper of 1, later of 1]
+load_file of "data/t1239/last.eigs"

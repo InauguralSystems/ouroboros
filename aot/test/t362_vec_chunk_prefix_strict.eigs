@@ -1,17 +1,18 @@
 # (#1361) A NaN read at lane 1 must preserve lane zero's stores. Check both
 # the one-store and two-store loops, including the suffix after a strict trap.
+# packed loops: 3
 load_file of "data/strict_nan_seed.eigs"
 define h(a, z, o1, o2, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul
+        o1[i] is a[i] * z[i]  # strict-site: aot_buf_get_i_at aot_mul_uf
         o2[i] is a[i] / z[i]
         i is i + 1
     return 0
 define k1(a, z, o1, n) as:
     i is 0
     loop while i < n:
-        o1[i] is a[i] * z[i]  # strict-site: aot_index_get aot_mul aot_vprobe aot_vstore
+        o1[i] is a[i] * z[i]  # strict-site: aot_buf_get_i_at aot_mul_uf
         i is i + 1
     return 0
 a is buffer of 8

@@ -48,8 +48,8 @@ comprehensions**; and the **observer opcodes** — `OBSERVE_ASSIGN` on every `is
 the six `PREDICATE`s, and the `LOOP_STALL_CHECK`/`LOOP_CAP_CHECK` classifier;
 **interrogatives + temporal** (`what`/`who`/`when`/… `is x [at line]`, `prev of
 x`), **bitwise + compound assignment**, **destructuring**, **parameter
-defaults**, and **hex literals**. All 43 programs in `test/programs/` are at
-byte-identical parity with the C evaluator (plus 14 `reject_one` cases and the
+defaults**, and **hex literals**. Every program in `test/programs/` is at
+byte-identical parity with the C evaluator (plus the `reject_one` cases and the
 byte-exact bootstrap fixed point; incl. factorial, fibonacci, and firing
 observer predicates over full windows).
 
@@ -75,8 +75,8 @@ observer predicates over full windows).
       (front-end). The language reproduces its entire toolchain.
 - [x] interrogatives + temporal (slice 6): `<kw> is x [at <line>]`, `prev of x` —
       C-matching grammar + `INTERROGATE`/`INTERROGATE_NAMED`/`_AT` codegen,
-      `OP_LINE` emission, and the `record_history` primitive for runtime history.
-      All forms byte-for-byte with the C evaluator.
+      `OP_LINE` emission. The runtime sees the questions in the bytecode and keeps
+      the history by itself. All forms byte-for-byte with the C evaluator.
 
 ## Native (AOT) compiler
 
@@ -91,6 +91,7 @@ performance arc.
 
     src/frontend.eigs   tokenizer + parser (vendored from lib/eigen.eigs)
     src/codegen.eigs    AST -> bytecode (the self-hosted back-end)
+    src/evaluator.eigs  the interpreter from lib/eigen.eigs; no compiler loads it
     aot/                native AOT compiler (AST -> C); see aot/README.md
     ouroboros.eigs      CLI: compile + run a source file
     test/programs/      sample programs

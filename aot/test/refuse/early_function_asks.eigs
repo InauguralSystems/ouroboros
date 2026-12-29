@@ -1,0 +1,12 @@
+# EXPECT: assigns 'x' and can run before the module does. In the VM the assignment then makes a variable of the call. Compiled code cannot decide that here (the function asks about it)
+# VM: [2, 1]
+# VM: [2, 1]
+# The first call makes a variable of its own, the second assigns the module's.
+# t1018 has functions that don't ask about the name.
+define f(n) as:
+    x is n
+    x is x + 1
+    return [x, prev of x]
+print of (f of 1)
+x is 0
+print of (f of 1)

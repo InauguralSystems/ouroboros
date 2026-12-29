@@ -9,10 +9,13 @@
 load_file of "src/frontend.eigs"
 load_file of "src/codegen.eigs"
 
-argv is args of null
-if (len of argv) < 1:
-    print of "usage: eigenscript ouroboros.eigs <source.eigs>"
-else:
+# The compiled program, or null if there is no argument. The program can see
+# this file's own names (vm_run_bytecode runs it in a scope inside the caller's),
+# so the ones it might use itself are those of a function.
+define ouro_unit_for(argv) as:
+    if (len of argv) < 1:
+        print of "usage: eigenscript ouroboros.eigs <source.eigs>"
+        return null
     if (is_dir of argv[0]):
         # a DIRECTORY passes file_exists (it is fopen("r"), which opens dirs
         # on Linux) and read_text returns "" -- the oracle dies "cannot read
@@ -38,5 +41,8 @@ else:
         # [ -f ] is the precise test and covers the build path; direct driver
         # callers keep the best-effort guard.
         throw of ("ouroboros: cannot read source file '" + (argv[0]) + "'")
-    source is read_text of argv[0]
-    ouro_run of source
+    return ouro_compile of (read_text of argv[0])
+
+ouro_unit is ouro_unit_for of (args of null)
+if ouro_unit != null:
+    vm_run_bytecode of ouro_unit

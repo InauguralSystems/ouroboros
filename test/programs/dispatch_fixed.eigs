@@ -1,0 +1,28 @@
+# In a program that doesn't bind `dispatch` itself, a call of it with a list of
+# three is one instruction: what other code makes of the name (here a descriptor,
+# with SET_NAME) changes nothing there. A call with another argument asks for the
+# name.
+define double(x) as:
+    return x * 2
+define fails(x) as:
+    return x + nowhere
+table is [double, fails]
+define run(k) as:
+    return dispatch of [table, k, 5]
+print of [(run of 0), (run of 7), dispatch of [table, 0, 8]]
+for k in ["x", 1.5, null, 1]:
+    try:
+        print of (dispatch of [table, k, 1])
+    catch e:
+        print of [e.kind, e.message, e.line]
+try:
+    print of (dispatch of [double, 0, 1])
+catch e:
+    print of [e.kind, e.message, e.line]
+print of (dispatch of ([table, 0, 4]))
+vm_run_bytecode of [1, [0, 0, 0, 26, 1, 0, 40], [7, "dispatch"]]
+print of [(run of 0), dispatch]
+try:
+    print of (dispatch of ([table, 0, 4]))
+catch e:
+    print of [e.kind, e.message, e.line]

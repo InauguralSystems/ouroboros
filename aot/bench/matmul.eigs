@@ -1,15 +1,8 @@
-# Matmul X[S,Din] @ W[Din,Dout] — the transformer-scale kernel. Index dimensions
-# (Din/Dout) and loop counters are inferred INTEGER and emitted as native C
-# `long`, so the index `i*Din+d` runs in integer math (no float index, no
-# double->long conversion per access, no num_guard on the index). Accumulator
-# `s` stays `double` (it sums buffer values; as a long it would wrap where the
-# VM clamps). The output column `o` is also OUTPUT-AXIS SIMD vectorized (each
-# lane = one output, summed in the VM's d-order -> byte-exact). Measured
-# d_model=512, 100 passes (dev box): all-double 34.6s -> int-index 16.9s ->
-# +output-axis SIMD 8.4s -> +num_guard elision 3.2s = ~10.8x total, byte-identical
-# (SSE2 2-wide; AVX2 ~2x more on the SIMD step). The guard elision is gated on a
-# once-per-call overflow precheck (Din*max|X|*max|W| <= 1e308); above that it
-# falls back to the guarded path (clamps exactly like the VM).
+# The matrix product out = X[S, Din] @ W[Din, Dout], as in a transformer: 8 x 512 by
+# 512 x 512, a hundred times. Each sum adds up a column of W, so it can't be computed
+# in lanes itself; several columns side by side can (*Packed loops* in ../README.md).
+# bench/avx2_validate.sh compares four lanes with two.
+# packed loops: 1
 define matmul(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

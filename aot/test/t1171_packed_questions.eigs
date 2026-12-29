@@ -1,0 +1,75 @@
+# A loop over buffers in which a variable is asked about stores it on every
+# pass, and so does every loop at the top level of a program that asks; the same
+# loop in a function, with names that nobody asks about, is packed.
+# packed loops: 2
+define plain(out, a, n) as:
+    local x is 0
+    local seen is 0
+    loop while x < n:
+        seen is a[x] * 2.0
+        out[x] is seen
+        x is x + 1
+    return [x, seen]
+define reported(out, a, n) as:
+    local x is 0
+    local level is 0
+    loop while x < n:
+        level is a[x] * 2.0
+        out[x] is level
+        x is x + 1
+    return [x, level, report of level, observe of level, len of (trajectory of level)]
+define before(out, a, n) as:
+    local x is 0
+    local last is 0
+    loop while x < n:
+        last is a[x] * 2.0
+        out[x] is last
+        x is x + 1
+    return [x, last, prev of last, when is last]
+define counted(out, a, n) as:
+    local pass is 0
+    loop while pass < n:
+        out[pass] is a[pass] * 2.0
+        pass is pass + 1
+    return [pass, when is pass]
+define module_total(out, a, n) as:
+    local x is 0
+    loop while x < n:
+        total is a[x] * 2.0
+        out[x] is total
+        x is x + 1
+    return [x, total]
+define module_other(out, a, n) as:
+    local x is 0
+    loop while x < n:
+        other is a[x] * 2.0
+        out[x] is other
+        x is x + 1
+    return [x, other]
+total is 0
+other is 0
+a is buffer of 12
+for k in range of 12:
+    a[k] is k * k * 0.25
+print of (plain of [(buffer of 12), a, 9])
+print of (reported of [(buffer of 12), a, 9])
+print of (before of [(buffer of 12), a, 9])
+print of (counted of [(buffer of 12), a, 9])
+print of [module_total of [(buffer of 12), a, 9], when is total, report of total]
+print of (module_other of [(buffer of 12), a, 9])
+# The same at the top level.
+out is buffer of 12
+row is 0
+sum is 0
+loop while row < 9:
+    sum is a[row] + 1.0
+    out[row] is sum
+    row is row + 1
+print of [row, sum, when is row]
+i is 0
+shown is 0
+loop while i < 9:
+    shown is a[i] + 1.0
+    out[i] is shown
+    i is i + 1
+print of [i, shown, out[3]]

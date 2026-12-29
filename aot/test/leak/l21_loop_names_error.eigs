@@ -1,0 +1,50 @@
+# An error leaves a function, a handler or a loop pass whose variables are in
+# an environment of their own. (What the function's other variables hold, and a
+# list that only its `for` walks, is leaked, #444.)
+pair is [1, 2]
+define reads_name(n) as:
+    local k is 0
+    loop while k < 5:
+        k is k + 1
+        if k == 3:
+            throw of [n]
+    return __loop_iterations__
+define in_handler(n) as:
+    try:
+        throw of n
+    catch e:
+        local k is 0
+        loop while k < 3:
+            k is k + 1
+            if k == 2:
+                throw of [e]
+        return __loop_iterations__
+define observed(n) as:
+    for i in pair:
+        if (report of i) == "none":
+            return 1
+        if i == 2:
+            throw of [i, n]
+    return 0
+define waits(n) as:
+    local k is 0
+    loop while k < 5 and not converged:
+        k is k + 1
+        if k == 3:
+            throw of [k]
+    return k
+define kept(n) as:
+    for i in pair:
+        define inner(q) as:
+            return [q, i, n]
+        if i == 2:
+            throw of inner
+    return 0
+hits is 0
+for i in range of 300:
+    for f in [reads_name, in_handler, observed, waits, kept]:
+        try:
+            f of i
+        catch e:
+            hits is hits + 1
+print of hits

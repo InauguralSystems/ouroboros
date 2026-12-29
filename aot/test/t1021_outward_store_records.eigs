@@ -1,0 +1,97 @@
+# A function that asks nothing itself assigns a variable of the module. The
+# assignment counts for the module's questions about it: its history, how often
+# it was assigned and what the observer says. An assignment that makes a
+# variable of the function instead doesn't.
+define set_it(v) as:
+    if v > 5:
+        level is v
+    return 0
+early is set_it of 1
+level is 1
+define show() as:
+    return [prev of level, when is level]
+set_it of 6
+set_it of 7
+print of level
+print of (prev of level)
+print of (when is level)
+print of (what is level at 4)
+print of (show of [])
+print of (report of level)
+loop while not (converged of level):
+    set_it of 8
+print of (trajectory of level)
+print of (why is level)
+
+define set_more(v) as:
+    if v > 5:
+        name is "v" + (str of v)
+        amount is v * 1.5
+        data is [v]
+    return 0
+early2 is set_more of 1
+name is 1
+amount is 2
+data is buffer of 3
+set_more of 6
+set_more of 7
+print of [name, amount, data]
+print of [prev of name, prev of amount, prev of data]
+print of [report of amount, how is amount, why is amount]
+k is 0
+loop while not stable:
+    set_more of 9
+    k is k + 1
+    if k > 400:
+        break
+print of k
+print of [who is name, where is amount, when is data]
+
+# Bare predicates ask about the variable assigned last.
+define set_last(v) as:
+    if v > 5:
+        depth is v
+        depth is v + 100
+    return 0
+early3 is set_last of 1
+other is 5
+other is 500
+set_last of 7
+print of [stable, equilibrium, converged, diverging]
+depth is 1
+set_last of 7
+set_last of 7
+print of [stable, equilibrium, converged, diverging]
+define local_it(v) as:
+    if v == 1:
+        local depth is 4
+    depth is 9
+    depth is 900
+    return depth
+other is 6
+other is 600
+print of (local_it of 1)
+print of [stable, equilibrium, converged, diverging, depth]
+print of (local_it of 2)
+print of [stable, equilibrium, converged, diverging, depth]
+
+import _t1021_outward_store_mod
+print of (_t1021_outward_store_mod.start of [])
+print of (_t1021_outward_store_mod.go of 6)
+print of (_t1021_outward_store_mod.go of 7)
+print of (_t1021_outward_store_mod.ask of [])
+define own(v) as:
+    if v > 5:
+        fresh is v
+        fresh is v + 1
+        return fresh
+    return 0
+a is own of 7
+b is own of 8
+fresh is 1
+c is own of 9
+print of [a, b, c, fresh, prev of fresh, when is fresh]
+print of (report of fresh)
+print of (_t1021_outward_store_mod.change of 6)
+print of (_t1021_outward_store_mod.change of 7)
+print of (_t1021_outward_store_mod.ask_level of [])

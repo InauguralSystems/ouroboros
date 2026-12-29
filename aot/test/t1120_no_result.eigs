@@ -1,0 +1,35 @@
+# A function that ends without `return` gives null, wherever that goes.
+define maybe(n) as:
+    if n > 2:
+        return [n]
+define nothing(n) as:
+    n is n + 1
+define into_parameter(xs) as:
+    xs is maybe of (len of xs)
+    return xs
+print of [into_parameter of ([7, 8, 9]), into_parameter of ([1, 2])]
+define indexed(xs) as:
+    xs is maybe of (len of xs)
+    return xs[0]
+for xs in [[7, 8, 9], [1, 2]]:
+    try:
+        print of (indexed of xs)
+    catch e:
+        print of [e.kind, e.message, e.line]
+kept is nothing of 1
+other is maybe of 2
+other is other
+print of [kept, other, kept == other, [nothing of 2], type of (maybe of 1)]
+define passed(a, b) as:
+    return [a, b, a == null]
+print of (passed of [nothing of 1, maybe of 9])
+define given(a, b is nothing of a) as:
+    return [a, b]
+print of (given of 1)
+d is {}
+d.field is nothing of 1
+print of [d, str of (nothing of 1), [nothing of x for x in range of 2]]
+try:
+    print of ((nothing of 1) + 1)
+catch e:
+    print of e.message

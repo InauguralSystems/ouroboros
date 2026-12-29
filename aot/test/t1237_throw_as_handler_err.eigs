@@ -1,0 +1,6 @@
+# Uncaught, too, the error is reported at the place of the `dispatch`.
+define direct(x) as:
+    local table is [len, throw]
+    return dispatch of [table, 1, x]
+eval of "define calls(f, x) as:\n\n    return f of x"
+calls of [direct, "stop"]

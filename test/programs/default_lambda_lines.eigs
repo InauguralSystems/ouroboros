@@ -1,0 +1,100 @@
+# Two defaults that start on one line; the caller gives the first. The second one is
+# a lambda or goes on over several lines: its value is filed where the VM files it.
+# Each function uses names of its own, because the history of a name goes on.
+define same(x) as:
+    return x
+define f_lam_given(a, b is 1, lam_given is (q) =>
+        q + 1) as:
+    return [what is lam_given at 6, what is lam_given at 7, what is lam_given at 9, what is lam_given at 900]
+define f_lst_given(a, b is 1, lst_given is [a,
+        2]) as:
+    return [what is lst_given at 9, what is lst_given at 10, what is lst_given at 12, what is lst_given at 900]
+define f_dct_given(a, b is 1, dct_given is {"k":
+        a}) as:
+    return [what is dct_given at 12, what is dct_given at 13, what is dct_given at 15, what is dct_given at 900]
+define f_idx_given(a, b is 1, idx_given is [4, 5][
+        0]) as:
+    return [what is idx_given at 15, what is idx_given at 16, what is idx_given at 18, what is idx_given at 900]
+define f_neg_given(a, b is 1, neg_given is -
+        a) as:
+    return [what is neg_given at 18, what is neg_given at 19, what is neg_given at 21, what is neg_given at 900]
+define f_par_given(a, b is 1, par_given is (a
+        + 1)) as:
+    return [what is par_given at 21, what is par_given at 22, what is par_given at 24, what is par_given at 900]
+define f_bin_given(a, b is 1, bin_given is a +
+        1) as:
+    return [what is bin_given at 24, what is bin_given at 25, what is bin_given at 27, what is bin_given at 900]
+define f_cal_given(a, b is 1, cal_given is (same of
+        a)) as:
+    return [what is cal_given at 27, what is cal_given at 28, what is cal_given at 30, what is cal_given at 900]
+define f_fld_given(a, b is 1, fld_given is {"k": 7}
+        .k) as:
+    return [what is fld_given at 30, what is fld_given at 31, what is fld_given at 33, what is fld_given at 900]
+define f_lam_missing(a, b is 1, lam_missing is (q) =>
+        q + 1) as:
+    return [what is lam_missing at 33, what is lam_missing at 34, what is lam_missing at 36, what is lam_missing at 900]
+define f_lst_missing(a, b is 1, lst_missing is [a,
+        2]) as:
+    return [what is lst_missing at 36, what is lst_missing at 37, what is lst_missing at 39, what is lst_missing at 900]
+define f_dct_missing(a, b is 1, dct_missing is {"k":
+        a}) as:
+    return [what is dct_missing at 39, what is dct_missing at 40, what is dct_missing at 42, what is dct_missing at 900]
+define f_idx_missing(a, b is 1, idx_missing is [4, 5][
+        0]) as:
+    return [what is idx_missing at 42, what is idx_missing at 43, what is idx_missing at 45, what is idx_missing at 900]
+define f_neg_missing(a, b is 1, neg_missing is -
+        a) as:
+    return [what is neg_missing at 45, what is neg_missing at 46, what is neg_missing at 48, what is neg_missing at 900]
+define f_par_missing(a, b is 1, par_missing is (a
+        + 1)) as:
+    return [what is par_missing at 48, what is par_missing at 49, what is par_missing at 51, what is par_missing at 900]
+define f_bin_missing(a, b is 1, bin_missing is a +
+        1) as:
+    return [what is bin_missing at 51, what is bin_missing at 52, what is bin_missing at 54, what is bin_missing at 900]
+define f_cal_missing(a, b is 1, cal_missing is (same of
+        a)) as:
+    return [what is cal_missing at 54, what is cal_missing at 55, what is cal_missing at 57, what is cal_missing at 900]
+define f_fld_missing(a, b is 1, fld_missing is {"k": 7}
+        .k) as:
+    return [what is fld_missing at 57, what is fld_missing at 58, what is fld_missing at 60, what is fld_missing at 900]
+print of ["lam_given", [type of x for x in (f_lam_given of [1, 2])]]
+print of ["lam_given", [type of x for x in (f_lam_given of 1)]]
+print of ["lst_given", [type of x for x in (f_lst_given of [1, 2])]]
+print of ["lst_given", [type of x for x in (f_lst_given of 1)]]
+print of ["dct_given", [type of x for x in (f_dct_given of [1, 2])]]
+print of ["dct_given", [type of x for x in (f_dct_given of 1)]]
+print of ["idx_given", [type of x for x in (f_idx_given of [1, 2])]]
+print of ["idx_given", [type of x for x in (f_idx_given of 1)]]
+print of ["neg_given", [type of x for x in (f_neg_given of [1, 2])]]
+print of ["neg_given", [type of x for x in (f_neg_given of 1)]]
+print of ["par_given", [type of x for x in (f_par_given of [1, 2])]]
+print of ["par_given", [type of x for x in (f_par_given of 1)]]
+print of ["bin_given", [type of x for x in (f_bin_given of [1, 2])]]
+print of ["bin_given", [type of x for x in (f_bin_given of 1)]]
+print of ["cal_given", [type of x for x in (f_cal_given of [1, 2])]]
+print of ["cal_given", [type of x for x in (f_cal_given of 1)]]
+print of ["fld_given", [type of x for x in (f_fld_given of [1, 2])]]
+print of ["fld_given", [type of x for x in (f_fld_given of 1)]]
+print of ["lam_missing", [type of x for x in (f_lam_missing of 1)]]
+print of ["lam_missing", [type of x for x in (f_lam_missing of [1, 2])]]
+print of ["lst_missing", [type of x for x in (f_lst_missing of 1)]]
+print of ["lst_missing", [type of x for x in (f_lst_missing of [1, 2])]]
+print of ["dct_missing", [type of x for x in (f_dct_missing of 1)]]
+print of ["dct_missing", [type of x for x in (f_dct_missing of [1, 2])]]
+print of ["idx_missing", [type of x for x in (f_idx_missing of 1)]]
+print of ["idx_missing", [type of x for x in (f_idx_missing of [1, 2])]]
+print of ["neg_missing", [type of x for x in (f_neg_missing of 1)]]
+print of ["neg_missing", [type of x for x in (f_neg_missing of [1, 2])]]
+print of ["par_missing", [type of x for x in (f_par_missing of 1)]]
+print of ["par_missing", [type of x for x in (f_par_missing of [1, 2])]]
+print of ["bin_missing", [type of x for x in (f_bin_missing of 1)]]
+print of ["bin_missing", [type of x for x in (f_bin_missing of [1, 2])]]
+print of ["cal_missing", [type of x for x in (f_cal_missing of 1)]]
+print of ["cal_missing", [type of x for x in (f_cal_missing of [1, 2])]]
+print of ["fld_missing", [type of x for x in (f_fld_missing of 1)]]
+print of ["fld_missing", [type of x for x in (f_fld_missing of [1, 2])]]
+# The bracket that ends a default is on a line of its own.
+define f_brk(a, b is 1, brk is (a
+        )) as:
+    return [what is brk at 97, what is brk at 98, what is brk at 100, what is brk at 900]
+print of ["brk", f_brk of [7, 2], f_brk of 7]

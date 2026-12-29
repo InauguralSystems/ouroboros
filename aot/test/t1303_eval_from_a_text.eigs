@@ -1,0 +1,19 @@
+# A text can give the program `eval`, without any file.
+define early(n) as:
+    total is n
+    total is total + 1
+    return total
+define needs_late(n) as:
+    return late of n
+calls is eval of "eval"
+for word in ["early", "needs_late"]:
+    try:
+        print of (calls of (word + " of 1"))
+        print of total
+    catch problem:
+        print of problem.message
+total is 10
+define late(n) as:
+    return [n, "late"]
+ask is "needs_late of "
+print of [(calls of (ask + "1")), (early of 4), total]

@@ -1,0 +1,2 @@
+- A loop over numbers whose variable has a builtin's name (`for abs in [2.5, 1.5]:`) leaves the builtin alone at the top level of a compiled program. After the loop, `abs of x` raised `cannot call num`.
+- When an error leaves a loop inside another loop over the same name, the handler finds the inner loop's value, also when another file of the program has a variable of that name.

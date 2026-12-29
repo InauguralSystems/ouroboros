@@ -1,0 +1,5 @@
+# The search for a file ends at the first thing that has its name, also at a
+# folder. That can't be read; the file of that name in the project's folder isn't
+# looked for. (`_die`: the message lists the folders of the installation.)
+print of "before"
+load_file of "data/t1258/part/part.eigs"

@@ -1,0 +1,32 @@
+# A program with `eval` can bind `dispatch` anew: then a call of it means what the
+# name means by then. A parameter called `dispatch` in one file says nothing about
+# the others. As a value, `dispatch` gives its function one argument too.
+load_file of "_dispatch_table.eigs"
+load_file of "_dispatch_named.eigs"
+define two(a, b is 9) as:
+    return [a, b]
+define need(a, b) as:
+    return [a, b]
+define message(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+print of [table_go of 1, named_go of [len, 4]]
+table is [two, need, len, null, "text", (x) => [x]]
+d is dispatch
+for k in range of 7:
+    print of [message of [d, [table, k, [1, 2]]], message of [d, [table, k, 5]], message of [d, [table, k, [[1], [2]]]]]
+print of [message of [d, [table, 0.5, 1]], message of [d, [table, "a", 1]], message of [d, [table, 0]], message of [d, 5]]
+m is {"d": dispatch}
+print of (m.d of [table, 0, [1, 2]])
+define go(n) as:
+    return dispatch of [[(x) => x + 1], 0, n]
+define rebind(text) as:
+    eval of text
+    return 0
+print of [go of 1, dispatch of [[(x) => x + 1], 0, 5]]
+rebind of "dispatch is (x) => 77"
+print of [go of 1, dispatch of [[(x) => x + 1], 0, 5], table_go of 1]
+eval of "define dispatch(a, b, c) as:\n    return [\"defined\", b, c]"
+print of [go of 1, dispatch of [table, 0, 5], d of [table, 0, 5]]

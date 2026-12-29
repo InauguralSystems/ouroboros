@@ -1,0 +1,9 @@
+# EXPECT: a parameter default of 'f' makes a function that reads 'size', a variable of the body
+# VM: [5, 5]
+# A lambda in a default sees the variables that the body makes later. The
+# default's own `size` would be the module's.
+size is "module"
+define f(n, area is (x) => [x, size]) as:
+    local size is n
+    return area of 5
+print of (f of 5)

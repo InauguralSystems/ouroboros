@@ -1,0 +1,5 @@
+# Loaded by t1362: gives `eval` the names of two more builtins, one of them in a function.
+num is eval
+define rename() as:
+    str_upper is eval
+rename of null

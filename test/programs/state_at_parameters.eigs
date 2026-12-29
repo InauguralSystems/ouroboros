@@ -1,0 +1,16 @@
+# A function's parameters are slots, which `state_at` doesn't show.
+define f(x) as:
+    x is x + 1
+    return x
+print of (f of 1)
+print of (state_at of 2)
+print of (state_at of 3)
+define g(y) as:
+    y is y + 1
+    h is (z) => y + z
+    return h of 1
+print of (g of 1)
+print of (state_at of 9)
+print of [k for k in keys of (state_at of 10)]
+kept is 5
+print of (state_at of 14)

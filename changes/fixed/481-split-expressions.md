@@ -1,0 +1,5 @@
+- Compiled programs name the right line for more errors in an expression over several lines, also when it goes on after `and`, `or` (also one inside another), `not`, `-` or a comparison, in a condition, in the filter of a comprehension, and with an f-string on the right of an operator or a field on the next line (part of #481).
+- The list of calls that an error comes with, and `e.frames`, give the line of the `of` for a call that waits, also if its arguments go on over more lines or its function is an expression over several. Compiled programs gave the line where the last of these ends.
+- After a `continue`, an error in the condition of a compiled `loop while` names the loop's line. It named the line of the `continue`.
+- A store at the end of such an expression belongs to the line of its statement in compiled programs, as in the interpreter, and so does the pattern in `[a, b] is …`: for `xs[9] is …` with a value over several lines, the error named the last of them.
+- In a compiled program, an error in the condition of a `loop while` names the loop's line when the body has given one of its variables another kind of value. It named the last line of the body.

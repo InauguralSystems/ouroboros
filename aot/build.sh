@@ -34,12 +34,14 @@ if [ ! -f "$PROG" ]; then
 fi
 # Keep every define as one compiler argument. In particular,
 # EIGENSCRIPT_VERSION must remain a C string rather than a bare identifier
-# (trace.c #411).
+# (trace.c #411). A package can ask for a version when a file that the program
+# loads imports it.
+EIGS_VERSION=$(cat "$EIGS_DIR/VERSION" 2>/dev/null || echo aot)
 DEFS=(
     -DEIGENSCRIPT_EXT_HTTP=0
     -DEIGENSCRIPT_EXT_MODEL=0
     -DEIGENSCRIPT_EXT_DB=0
-    '-DEIGENSCRIPT_VERSION="aot"'
+    "-DEIGENSCRIPT_VERSION=\"$EIGS_VERSION\""
 )
 # -ffp-contract=off: the VM never fuses multiply-add, so neither may we. Without
 # it, the num_guard-elided matmul (`vadd(acc, vmul(x,w))`, no guard barrier
@@ -192,8 +194,16 @@ fi
 # GEN, so the define reaches the one TU that reads it.
 GEN="$(mktemp /tmp/aot_gen.XXXXXX.c)"
 trap 'rm -f "$GEN"' EXIT
-PROG_DIR="$(cd "$(dirname "$PROG")" && pwd -P)"
-SRC_ABS="$(cd "$SRC" && pwd -P)"
+# The program's dir is that of the real file, also where $PROG is a link to it
+# (the VM's eigs_file_directory). `readlink -f` isn't everywhere.
+PROG_FILE="$PROG"
+for _ in {1..40}; do
+    [ -L "$PROG_FILE" ] || break
+    LINK="$(readlink "$PROG_FILE")"
+    case "$LINK" in /*) PROG_FILE="$LINK";; *) PROG_FILE="$(dirname "$PROG_FILE")/$LINK";; esac
+done
+PROG_DIR="$(cd -P "$(dirname "$PROG_FILE")" && pwd -P)"
+SRC_ABS="$(cd -P "$SRC" && pwd -P)"
 # Encode every pathname byte as a fixed-width octal escape. The result is one
 # C string token regardless of quotes, backslashes, newlines, commas or other
 # C punctuation in the path, and each complete macro remains one argv item.
@@ -217,9 +227,9 @@ PDEFS=(
 # with every path absolutized, so test/load_file_shadow.sh can drive it from
 # the SHADOWING cwd of the #147 layout and prove the output does not move.
 if [ -n "${AOT_TRANSPILE_CWD:-}" ]; then
-  case "$EIG" in */*) EIG_ABS="$(cd "$(dirname "$EIG")" && pwd -P)/$(basename "$EIG")";; *) EIG_ABS="$EIG";; esac
-  PROG_ABS="$PROG_DIR/$(basename "$PROG")"
-  EIGS_DIR_ABS="$(cd "$EIGS_DIR" && pwd -P)"
+  case "$EIG" in */*) EIG_ABS="$(cd -P "$(dirname "$EIG")" && pwd -P)/$(basename "$EIG")";; *) EIG_ABS="$EIG";; esac
+  PROG_ABS="$(cd -P "$(dirname "$PROG")" && pwd -P)/$(basename "$PROG")"
+  EIGS_DIR_ABS="$(cd -P "$EIGS_DIR" && pwd -P)"
   COMPILE_ABS="$(pwd -P)/compile.eigs"
   ( cd "$AOT_TRANSPILE_CWD" && "$EIG_ABS" "$COMPILE_ABS" "$PROG_ABS" "$EIGS_DIR_ABS" ) > "$GEN"
 else

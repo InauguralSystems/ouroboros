@@ -1,0 +1,32 @@
+# Loaded by t1264: every one of these functions gets another definition.
+define direct(x) as:
+    return x * 100
+define in_function(x) as:
+    return x * 100
+define down(n) as:
+    return ["file", n]
+define step(n) as:
+    return n + 10
+define key(a) as:
+    return 0 - a
+define asked(x) as:
+    return x * 100
+define early(x) as:
+    return ["file", x]
+define hidden(x) as:
+    return x * 100
+define trim(x) as:
+    return ["file", x]
+define base(x) as:
+    return x * 100
+define job(x) as:
+    return x * 100
+define reassigned(x) as:
+    return x * 100
+define swapped(x) as:
+    return x * 100
+define params(x, y) as:
+    return [x, y]
+define buffers(b, k) as:
+    return b[k]
+number is 7

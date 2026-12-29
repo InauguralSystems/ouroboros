@@ -1,0 +1,18 @@
+# 20 times `dispatch of [table, key, x]` in a program that also runs text, which
+# could bind the name anew: checked, but without a list for the three.
+define add(x) as:
+    return x + 1
+define double(x) as:
+    return x * 2
+table is [add, double]
+define work(n) as:
+    local x is 1
+    for i in range of n:
+        x is dispatch of [table, 0, x]
+    return x
+total is work of 5
+file_exists of "/call-cost/begin"
+total is work of 20
+file_exists of "/call-cost/end"
+print of total
+print of (eval of "1 + 1")

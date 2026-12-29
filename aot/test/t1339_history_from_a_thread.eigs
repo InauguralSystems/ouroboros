@@ -1,0 +1,14 @@
+# As t1337: with a question about the past in the program, the first `spawn` starts
+# the history of all names.
+count is 1
+count is prev of count
+define work(n) as:
+    return n + 1
+thread is spawn of [work, 1]
+define later(x) as:
+    return x + 1
+print of (thread_join of thread)
+define ask(name, line) as:
+    return type of (eval of f"what is {name} at {line}")
+print of [ask of ["work", 30], ask of ["later", 8], ask of ["later", 7]]
+print of (later of 1)

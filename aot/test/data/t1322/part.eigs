@@ -1,0 +1,8 @@
+name is "part"
+count is 0
+_hidden is 0.5
+define bump(n) as:
+    count is count + n
+    return count
+define helper(n) as:
+    return n

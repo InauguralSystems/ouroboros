@@ -1,0 +1,25 @@
+# A function's variable has the name of a variable of another file, which holds
+# null, a fraction or a buffer. The function's own is what it reads, also when
+# its assignment didn't run.
+load_file of "_t1047_lib.eigs"
+define last(xs) as:
+    for x in xs:
+        cache is x
+    return cache
+print of (last of ([]))
+print of (last of ([1, 2]))
+define find(xs) as:
+    for x in xs:
+        if x > 3:
+            best is x
+    return best
+print of (find of ([1, 5, 2]))
+print of (find of ([1, 2]))
+define note_it(n) as:
+    if n > 1:
+        seen is n
+    return seen
+print of (note_it of 5)
+print of (note_it of 0)
+print of (count of ([1, 2]))
+print of [cache, best, seen]

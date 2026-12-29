@@ -1,0 +1,88 @@
+# A closure that `eval` text makes holds the scope of the call, and with it the
+# parameters. If one of them holds the closure, that is a cycle: the scope stays
+# until the collector finds it, and a bare predicate finds the variable that was
+# observed last. Other lists that are let go in between must not end it.
+define ask(at) as:
+    return [at, converged, stable, improving, diverging]
+define idle(a, b) as:
+    return a
+keep is []
+define after(at) as:
+    print of (ask of at)
+    idle of [[3], "text"]
+    idle of [[4], [5]]
+    print of (ask of at)
+
+define in_a_list(n, items) as:
+    local v is n
+    append of [items, eval of "(x) => x + 1"]
+    v is v / 2
+    return v
+in_a_list of [8, []]
+after of "list"
+define make(n) as:
+    local v is n
+    v is v / 2
+    return (x) => x + 1
+define by_the_text(f) as:
+    eval of "append of [keep, (x) => x]"
+    return 1
+by_the_text of (make of 8)
+after of "by the text"
+define in_a_dict(n, d) as:
+    local v is n
+    d.f is eval of "(x) => [x]"
+    v is v / 2
+    return v
+in_a_dict of [8, {"f": null}]
+after of "dict"
+define from_a_loop(n, items) as:
+    local v is n
+    for i in range of 2:
+        append of [items, eval of "(x) => x"]
+        v is v / 2
+    return v
+from_a_loop of [8, []]
+after of "loop"
+define from_a_handler(n, items) as:
+    local v is n
+    try:
+        throw of ([1])
+    catch e:
+        append of [items, eval of "(x) => x + 1"]
+        append of [e, eval of "(x) => x + 1"]
+    v is v / 2
+    return v
+from_a_handler of [8, []]
+after of "handler"
+define a_definition(n, items) as:
+    local v is n
+    append of [items, eval of "define made(x) as:\n    return x\nmade"]
+    v is v / 2
+    return v
+a_definition of [8, []]
+after of "definition"
+
+# Without a closure, or with one that nothing holds, the scope is gone.
+define no_closure(n, items) as:
+    local v is n
+    append of [items, eval of "[1, 2]"]
+    v is v / 2
+    return v
+no_closure of [8, []]
+after of "no closure"
+define not_kept(n, items) as:
+    local v is n
+    eval of "(x) => x + 1"
+    v is v / 2
+    return v
+not_kept of [8, []]
+after of "not kept"
+define taken_out(n, items) as:
+    local v is n
+    append of [items, eval of "(x) => x + 1"]
+    list_truncate of [items, 0]
+    v is v / 2
+    return v
+taken_out of [8, []]
+after of "taken out"

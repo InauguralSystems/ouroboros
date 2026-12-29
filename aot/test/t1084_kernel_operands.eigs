@@ -1,0 +1,142 @@
+# A loop over buffers becomes a vector kernel only if everything it reads is
+# there: a number or buffer of the module may not have a value yet, the operand
+# may be a list, and a call in the bound runs on every pass.
+# packed loops: 9
+define scaled(x) as:
+    local out is buffer of 8
+    local i is 0
+    loop while i < 8:
+        out[i] is x[i] * factor
+        i is i + 1
+    return out[3]
+define upto(x) as:
+    local out is buffer of 8
+    local i is 0
+    loop while i < count:
+        out[i] is x[i] * 2.0
+        i is i + 1
+    return out[3]
+define shifted(x) as:
+    local out is buffer of 12
+    local d is 0
+    loop while d < 8:
+        out[start + d] is x[d] * factor
+        d is d + 1
+    return [out[3], out[8]]
+define from_module(q) as:
+    local out is buffer of 8
+    local i is 0
+    loop while i < 8:
+        out[i] is late[i] * 2.0
+        i is i + 1
+    return out[3]
+define from_module_row(q) as:
+    local out is buffer of 12
+    local i is 0
+    loop while i < 8:
+        out[4 + i] is late[i] * 2.0
+        i is i + 1
+    return out[7]
+define into_module(q) as:
+    local i is 0
+    loop while i < 8:
+        late[i] is i * 0.5
+        i is i + 1
+    return late[3]
+define product(w, x) as:
+    local out is buffer of 16
+    local i is 0
+    loop while i < 2:
+        local o is 0
+        loop while o < 8:
+            local acc is 0
+            local d is 0
+            loop while d < inner:
+                acc is acc + x[i * 2 + d] * late[d * 4 + o]
+                d is d + 1
+            out[i * 8 + o] is acc
+            o is o + 1
+        i is i + 1
+    return [out[3], out[11]]
+define shown(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.message, e.line]
+define all(x) as:
+    print of [shown of [scaled, x], shown of [upto, x], shown of [shifted, x]]
+    print of [shown of [from_module, x], shown of [from_module_row, x], shown of [into_module, x]]
+    print of (shown of [(v) => product of [v, v], x])
+xs is buffer of 8
+for i in range of 8:
+    xs[i] is i * 0.5
+all of xs
+factor is 3.0
+all of xs
+start is 4
+count is 6
+all of xs
+inner is 2
+all of xs
+late is [1, 2, 3, 4.5, 5, 6, 7, 8, 9, 10, 11, 12]
+all of xs
+late is byte_buffer of 12
+late[3] is 200
+all of xs
+late is buffer of 12
+late[3] is 0.25
+all of xs
+define field(q) as:
+    return later.x
+print of (shown of [field, 0])
+later is buffer of 1
+calls is 0
+define size(m) as:
+    calls is calls + 1
+    return m + 0.0
+define whole(x, m) as:
+    local out is buffer of 8
+    local i is 0
+    loop while i < (size of m):
+        out[i] is x[i] * 2.0
+        i is i + 1
+    return out[3]
+define row(x, m) as:
+    local out is buffer of 16
+    local d is 0
+    loop while d < (size of m):
+        out[8 + d] is x[d] * 2.0
+        d is d + 1
+    return out[11]
+define columns(x, w, m) as:
+    local out is buffer of 8
+    local o is 0
+    loop while o < 8:
+        local acc is 0
+        local d is 0
+        loop while d < (size of m):
+            acc is acc + x[d] * w[d * 8 + o]
+            d is d + 1
+        out[o] is acc
+        o is o + 1
+    return out[3]
+ws is buffer of 64
+for i in range of 64:
+    ws[i] is i * 0.25
+print of [whole of [xs, 6], calls]
+print of [row of [xs, 6], calls]
+print of [columns of [xs, ws, 6], calls]
+# At module level, with a counter that nothing has set
+if (len of xs) == 0:
+    k is 0
+try:
+    loop while k < 8:
+        xs[k] is xs[k] + 1.0
+        k is k + 1
+catch e:
+    print of [e.message, e.line]
+k is 0
+loop while k < 8:
+    xs[k] is xs[k] + 1.0
+    k is k + 1
+print of [k, xs[7]]

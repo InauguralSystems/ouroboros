@@ -1,0 +1,10 @@
+# A file that is loaded in a branch can define `load_file`, and a text in a
+# function can give it a value for the whole program.
+define helper(x) as:
+    return x
+if 1 == 1:
+    load_file of "data/t1244/own.eigs"
+r is load_file of "data/t1244/part.eigs"
+print of r
+load_file of "data/t1244/part.eigs"
+print of (helper of 3)

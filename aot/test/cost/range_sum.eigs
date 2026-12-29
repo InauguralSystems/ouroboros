@@ -1,0 +1,9 @@
+define total(n) as:
+    local sum is 0
+    for i in range of n:
+        sum is sum + i % 7
+    return sum
+file_exists of "/call-cost/begin"
+x is total of 200
+file_exists of "/call-cost/end"
+print of x

@@ -1,0 +1,35 @@
+# `min of []` is an error when it runs, not one for the compiler. It gives no kind of
+# value either, so a loop over it says nothing about its variable.
+define smallest(n) as:
+    for x in range of 2:
+        for x in [min of []]:
+            print of x
+    return n
+define direct(n) as:
+    for x in range of 2:
+        for x in (max of []):
+            print of x
+    return n
+define first_one(n) as:
+    for x in [abs of []]:
+        print of x
+    for x in range of 2:
+        print of x
+    return n
+define never(n) as:
+    if n < 0:
+        for x in [min of [], 1]:
+            print of x
+    for x in [1, 2]:
+        n is n + x
+    return n
+for call in [smallest, direct, first_one, never]:
+    try:
+        print of (call of 1)
+    catch e:
+        print of e.message
+if 1 > 2:
+    for x in [abs of []]:
+        print of x
+for x in [1]:
+    print of x

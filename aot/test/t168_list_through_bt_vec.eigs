@@ -6,6 +6,8 @@
 # license every aot_buf_data via && short-circuit, the hoists moved
 # inside the guarded branch, and the outvec/rowmap alias compares
 # are type-gated the same way.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 1
 define scale(b, n) as:
     i is 0
     loop while i < n:

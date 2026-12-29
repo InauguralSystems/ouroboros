@@ -1,0 +1,5 @@
+load_file is (t) => ["the module's", t]
+define run(x) as:
+    return load_file of x
+define text(x) as:
+    return eval of "3 + 4"

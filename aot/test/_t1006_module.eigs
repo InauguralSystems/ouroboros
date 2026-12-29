@@ -1,0 +1,13 @@
+# Imported by t1006.
+x is 1
+x is 2
+define keeps(n) as:
+    local x is n
+    x is x + 1
+    return x
+define asks(n) as:
+    return prev of x
+define asks_own(n) as:
+    local x is n
+    x is n + 5
+    return [prev of x, when is x]

@@ -1,0 +1,70 @@
+# Bounds of all kinds: whole and other floats, `<` and `<=`, beyond every buffer.
+# packed loops: 5
+define list_of(b) as:
+    return [x for x in b]
+define below(size, n) as:
+    local out is buffer of size
+    try:
+        i is 0
+        loop while i < n:
+            out[i] is i + 1
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define up_to(size, n) as:
+    local out is buffer of size
+    try:
+        i is 0
+        loop while i <= n:
+            out[i] is i + 1
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+# The bound is known to be a float, or an integer.
+define below_float(size, n) as:
+    local out is buffer of size
+    end is n * 1.0
+    try:
+        i is 0
+        loop while i < end:
+            out[i] is i + 1
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define up_to_float(size, n) as:
+    local out is buffer of size
+    end is n * 1.0
+    try:
+        i is 0
+        loop while i <= end:
+            out[i] is i + 1
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define up_to_length(xs, less) as:
+    local out is buffer of 9
+    try:
+        i is 0
+        loop while i <= (len of xs) - less:
+            out[i] is xs[i] + 1
+            i is i + 1
+        return [i, list_of of out]
+    catch e:
+        return [e.message, e.line, i, list_of of out]
+define all_of(n) as:
+    print of (below of [9, n])
+    print of (up_to of [9, n])
+    print of (below_float of [9, n])
+    print of (up_to_float of [9, n])
+for n in [-1, 0, 1, 4, 5, 8, 9, 12, 8.0, 7.5, 0.5, 3.999, 4.001, -0.5, 1 << 60, 1.0e300]:
+    all_of of n
+infinite is 1.0e300 * 1.0e300
+all_of of infinite
+all_of of (0 - infinite)
+all_of of (infinite - infinite)
+for less in range of 4:
+    print of (up_to_length of [buffer of 9, less])

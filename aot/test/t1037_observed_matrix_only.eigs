@@ -1,0 +1,12 @@
+# A bare predicate asks about the matrix that was assigned last, in a program
+# that asks nothing else.
+x is 8
+x is 4
+c is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+print of improving
+define f(n) as:
+    local x is n
+    x is n / 2
+    local seen is null
+    return improving
+print of (f of 8)

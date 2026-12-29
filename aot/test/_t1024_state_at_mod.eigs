@@ -1,0 +1,8 @@
+count is 0
+_secret is 3
+define bump(by) as:
+    step is by * 2
+    count is count + step
+    return count
+define peek_at(line) as:
+    return state_at of line

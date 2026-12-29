@@ -1,0 +1,20 @@
+# Names that functions of an imported module assign or read. One that the module
+# doesn't bind is the function's own, and another function of the module, or a
+# line above the assignment, doesn't see it. The program's variables of these
+# names have nothing to do with them.
+import _t1055_own_names
+import _t1055_loop_names
+own is _t1055_own_names
+tmp is "main"
+zzz is 5
+last is 7
+q2 is 1
+r2 is 2
+b is "main"
+for f in [own.a, own.b, own.c, own.f, own.g, own.h, own.outside, own.in_loop, own.pattern, own.itself, _t1055_loop_names.k, _t1055_loop_names.q, _t1055_loop_names.r]:
+    for n in [0, 1, 2, 3]:
+        try:
+            print of (f of n)
+        catch e:
+            print of [e.message, e.line]
+print of [tmp, zzz, last, q2, r2, b]

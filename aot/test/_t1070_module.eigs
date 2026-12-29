@@ -1,0 +1,62 @@
+# Each function has a variable that it may not have assigned yet when it reads
+# the name. Then the name means what it means outside the function.
+top is 1
+define nested_after_own(n) as:
+    local max is 5
+    define inner(k) as:
+        if k > 1:
+            local max is k
+        return max
+    return [inner of 1, inner of 2]
+define nested_after_module(n) as:
+    local top is 5
+    define inner(k) as:
+        if k > 1:
+            local top is k
+        return top
+    return [inner of 1, inner of 2]
+define nested_maybe(n) as:
+    define inner(k) as:
+        if k > 1:
+            local max is k
+        return type of max
+    return [inner of 1, inner of 2]
+define branch(n) as:
+    if n > 1:
+        max is n
+    return type of max
+define loop_passes(n) as:
+    out is []
+    for i in range of 3:
+        append of [out, type of max]
+        if i == n:
+            max is i
+        append of [out, type of max]
+    return out
+define nowhere_else(n) as:
+    if n > 1:
+        nowhere is n
+    return nowhere
+define asks(n) as:
+    if n > 1:
+        max is n
+        max is max + 1
+    return [type of max, report of max, max]
+define handler(n) as:
+    try:
+        if n > 1:
+            max is n
+        throw of "x"
+    catch max:
+        max is [max, 1]
+    return type of max
+define pattern(n) as:
+    if n > 1:
+        [max, min] is [n, n + 1]
+    return [type of max, type of min]
+define removes(n) as:
+    if n > 1:
+        max is n
+    for max in [1, 2]:
+        nowhere is max
+    return [type of max, nowhere]

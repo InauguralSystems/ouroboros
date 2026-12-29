@@ -1,0 +1,92 @@
+# Number variables that a loop, a condition or a function uses before the module
+# has bound them.
+define show() as:
+    return k
+define tryit(f) as:
+    try:
+        return f of []
+    catch e:
+        return [e.message, e.line]
+print of (tryit of show)
+try:
+    print of (k + 1)
+catch e:
+    print of [e.message, e.line]
+try:
+    loop while k < 3:
+        k is k + 1
+catch e:
+    print of [e.message, e.line]
+k is 0
+loop while k < 3:
+    k is k + 1
+print of (tryit of show)
+print of k
+
+define count_up() as:
+    n is n + 1
+    return n
+try:
+    print of (count_up of [])
+catch e:
+    print of [e.message, e.line]
+i2 is 0
+total is 0
+loop while i2 < 4:
+    i2 is i2 + 1
+    if i2 == 2:
+        n is 10
+    try:
+        total is total + (count_up of [])
+    catch e:
+        print of [e.message, e.line, i2]
+print of [i2, n, total]
+
+xs is [3, 1, 2]
+try:
+    loop while j < 3:
+        print of xs[j]
+        j is j + 1
+catch e:
+    print of [e.message, e.line]
+j is 0
+loop while j < 3:
+    if xs[j] > 1:
+        print of xs[j]
+    j is j + 1
+define last_x() as:
+    return xs[j - 1]
+print of (last_x of [])
+match j:
+    case 3:
+        steps is 0
+        loop while steps < 2:
+            steps is steps + 1
+print of [j, steps]
+
+define run(n) as:
+    out is []
+    loop while c < n:
+        append of [out, c]
+        c is c + 1
+    return out
+try:
+    print of (run of 3)
+catch e:
+    print of [e.message, e.line]
+c is 0
+print of (run of 3)
+print of c
+define run2(n) as:
+    loop while c2 < n:
+        c2 is c2 + 1
+    return c2
+if c > 100:
+    c2 is 5
+try:
+    print of (run2 of 3)
+catch e:
+    print of [e.message, e.line]
+c2 is 1
+print of (run2 of 3)
+print of c2

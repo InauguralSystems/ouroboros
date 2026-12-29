@@ -1,0 +1,2 @@
+- A `for` keeps the list or buffer it walks when its body assigns something else to that variable. A compiled loop over a buffer stopped with `'for' requires a list or buffer`.
+- Leaving a `for` with `return` releases what it walks. Each such call used to leak it.

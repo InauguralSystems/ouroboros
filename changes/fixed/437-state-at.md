@@ -1,0 +1,1 @@
+- `state_at of line` lists the program's variables. It was empty in compiled programs (#437).

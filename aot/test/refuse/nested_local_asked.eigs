@@ -1,0 +1,15 @@
+# The nested function's `x` starts out as the one around it, and how often it was
+# assigned would show that.
+# EXPECT: 'x' in function 'inner' can be read before its `local` has run, and this function asks a question about it
+# VM: [22, 1]
+# VM: [5, 1]
+x is 7
+define outer(n) as:
+    local x is n + 20
+    define inner(k) as:
+        if k > 2:
+            local x is 5
+        return [x, when is x]
+    return inner of n
+print of (outer of 2)
+print of (outer of 3)

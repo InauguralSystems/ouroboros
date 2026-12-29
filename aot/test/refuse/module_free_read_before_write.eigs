@@ -1,8 +1,0 @@
-# EXPECT: READS 'gx' on a path that can run before the module's own first write
-
-# The supplied argument initializes gx on the executed path. Static analysis
-# cannot prove that the conditional write precedes every read.
-gx is 42
-import _frbw_mix
-print of (_frbw_mix.f of gx)
-print of gx

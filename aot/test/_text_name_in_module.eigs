@@ -1,0 +1,40 @@
+# Imported by t1172: nested functions that assign a name which text can have made
+# in the function around them, and ask about it.
+level is 1
+define any_text(t) as:
+    eval of t
+    define g(k) as:
+        x is k
+        x is x + 1
+        return [x, when is x]
+    return [g of 3, g of 5]
+define written_out() as:
+    eval of "x is 1"
+    define g(k) as:
+        x is k
+        x is x + 1
+        return [x, when is x]
+    return [g of 3, g of 5]
+define local_there(t) as:
+    eval of t
+    define g(k) as:
+        local x is k
+        x is x + 1
+        return [x, when is x]
+    return [g of 3, g of 5]
+# A variable of the module, and a `local` of that name which may not run.
+define maybe_local(t) as:
+    eval of t
+    define g(k) as:
+        level is 10
+        if k > 0:
+            local level is k
+        level is level + 1
+        return level
+    define changed(k) as:
+        level is 10.5
+        if k > 0:
+            local level is 0.25
+        level is level * 2
+        return level
+    return [g of 7, level, g of (0 - 1), level, changed of 7, level, changed of (0 - 1), level]

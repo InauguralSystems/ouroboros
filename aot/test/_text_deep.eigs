@@ -1,0 +1,15 @@
+# Loaded by t1156, imported by t1157: `down` can run `eval` text and calls itself
+# until the call limit ends it.
+seen is 5
+deepest is 0
+define down(n) as:
+    deepest is n
+    if n < 0:
+        eval of "local seen is 1"
+    return seen + (down of (n + 1))
+define reach(n) as:
+    try:
+        return down of 1
+    catch e:
+        return [deepest, e.message]
+in_file is reach of 0

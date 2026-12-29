@@ -1,0 +1,38 @@
+# A bare predicate asks about the variable observed last. Once a nested function
+# has assigned one, that is gone with the call, but not if the name belongs to
+# the text in the function around it.
+define box(text) as:
+    eval of text
+    define put(v) as:
+        made is v
+        return 0
+    return put
+define settle(text) as:
+    eval of text
+    define put(v) as:
+        for i in range of 20:
+            made is v
+        return 0
+    return put
+own_variable is box of "other is 1"
+texts_variable is box of "made is 1"
+z is 4
+for i in range of 20:
+    z is 4
+print of ["steady", converged, stable, equilibrium]
+own_variable of [1]
+print of ["its own", converged, stable, equilibrium]
+for i in range of 20:
+    z is 4
+own_variable of null
+print of ["its own null", converged, stable, equilibrium]
+texts_variable of [1]
+print of ["the text's", converged, stable, equilibrium]
+for i in range of 20:
+    z is i
+settle_own is settle of "other is 1"
+settle_own of 5
+print of ["settled, its own", converged, stable, equilibrium]
+settle_texts is settle of "made is 1"
+settle_texts of 5
+print of ["settled, the text's", converged, stable, equilibrium]

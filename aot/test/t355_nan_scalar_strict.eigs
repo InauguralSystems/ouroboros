@@ -19,6 +19,10 @@ for i in range of 4:
     buf_set_bits of [nq, i, f64_bits of negative]
 positive_matrix is reshape of [np, 2, 2]
 negative_matrix is reshape of [nq, 2, 2]
+# Without these two lines `s` could be read before it is bound, and the
+# builtin would do the addition.
+zeros is buffer of 4
+s is add of [zeros, zeros]
 try:
     s is add of [positive_matrix, negative_matrix]  # strict-site: aot_tensor_add
     print of s[0]

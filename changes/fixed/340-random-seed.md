@@ -1,0 +1,1 @@
+- `EIGS_SEED_RANDOM` seeds the random numbers of a compiled program too (#340). `aot/corpus_diff.sh` sets it for both sides, so `test_numerics` and `test_optimize` can be compared. They match; before, each run drew other numbers, also in the VM.

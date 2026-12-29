@@ -7,6 +7,7 @@
 # byte-exactly. _err class: both die, equal codes. (These raise
 # sites also gained the 'Error path:N:' frame the VM prints -- the
 # bare fprintf form failed normalization on the prefix alone.)
+# packed loops: 1
 b is buffer of 4
 i is 0
 loop while i < 1e19:

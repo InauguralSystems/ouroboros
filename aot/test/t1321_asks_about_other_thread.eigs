@@ -1,0 +1,43 @@
+# The answer to a question depends on the value that the variable has now. If it
+# belongs to another thread, the question raises. Compiled code printed that error
+# although the program catches it, and `prev of` a module's variable gave null.
+import _t1321_module
+define run(f) as:
+    try:
+        return f of 1
+    catch e:
+        return [e.kind, e.message, e.line]
+define reports(n) as:
+    return report of kept
+define follows(n) as:
+    return (trajectory of kept).kind
+define observes(n) as:
+    return observe of kept
+define settled(n) as:
+    if stable of kept:
+        return "stable"
+    return "not stable"
+define values(n) as:
+    return report_value of kept
+define all(n) as:
+    return [run of f for f in [reports, follows, observes, settled, values, _t1321_module.past, _t1321_module.present]]
+kept is [1, 2]
+for answer in thread_join of (spawn of [all, 1]):
+    print of answer
+for answer in all of 1:
+    print of answer
+# The other way round: a worker gives the variable a value, and the program asks.
+define replace(n) as:
+    kept is {"n": n}
+    return n
+print of (thread_join of (spawn of [replace, 5]))
+for answer in all of 1:
+    print of answer
+try:
+    if stable of kept:
+        print of "stable"
+    print of "not stable"
+catch e:
+    print of [e.message, e.line]
+kept is 3
+print of [report of kept, prev of kept, run of _t1321_module.past]

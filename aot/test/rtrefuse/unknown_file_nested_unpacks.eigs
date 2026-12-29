@@ -1,0 +1,12 @@
+# EXPECT: function 'f' assigns 'x', and a file or text that the compiler didn't know calls it before the program gives 'x' a value
+# The nested function assigns the same variable, by unpacking a list.
+define f(n) as:
+    x is n
+    define inner(k) as:
+        [x, next] is [k, k + 1]
+        return next
+    return [(inner of 7), x]
+run is load_file
+run of "../data/t1299/calls_f.eigs"
+x is 10
+print of [(f of 3), x]

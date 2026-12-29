@@ -6,6 +6,7 @@
 # round-84 guard entry hoist (stale D gave _ibn=3, the re-evaluated
 # inner loop ran past the buffer -- heap-garbage read, rc 0). Both
 # demote to the scalar path now.
+# packed loops: 2
 a is buffer of 12
 b is buffer of 4
 out is buffer of 8

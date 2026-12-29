@@ -1,0 +1,108 @@
+# A `loop while` on a bare predicate stops after 100 quiet passes. The VM counts
+# them per call: the loops of one call share the count, a function that a
+# builtin or `dispatch` calls starts with its caller's count, other functions
+# start at 0, and the caller has its own count back after any of them, also
+# after an error.
+define key(v) as:
+    local k is 0
+    local x is 5
+    loop while k < 90 and not (converged and k > 400):
+        k is k + 1
+        x is x * 1
+    print of k
+    return v
+i is 0
+y is 1
+loop while i < 50 and not (stable and i > 400):
+    i is i + 1
+    y is 1
+print of (sort_by of [[3], key])
+
+define twice_in_one_call(n) as:
+    local k is 0
+    local x is n
+    loop while k < 60 and not diverging:
+        k is k + 1
+        x is n
+    local k2 is 0
+    loop while not diverging:
+        k2 is k2 + 1
+        x is n
+    return [k, k2]
+print of (twice_in_one_call of 5)
+
+define make(m) as:
+    define h(v) as:
+        throw of m
+    return h
+define wait(n) as:
+    local k is 0
+    local x is n
+    loop while k < 90 and not (converged and k > 400):
+        k is k + 1
+        x is x * 1
+    return k
+i2 is 0
+y2 is 1
+loop while i2 < 50 and not (stable and i2 > 400):
+    i2 is i2 + 1
+    y2 is 1
+try:
+    dispatch of [[make of "bad"], 0, 0]
+catch e:
+    print of e
+print of (wait of 5)
+
+define h3(v, w is wait of 5) as:
+    local k is 0
+    local x is v
+    loop while k < 90 and not (converged and k > 400):
+        k is k + 1
+        x is x * 1
+    return [k, w]
+i3 is 0
+y3 is 1
+loop while i3 < 50 and not (stable and i3 > 400):
+    i3 is i3 + 1
+    y3 is 1
+print of (dispatch of [[h3], 0, 5])
+
+define g4(n) as:
+    x is 5
+    x is 5
+    steps is 0
+    x is 5
+    loop while not diverging:
+        steps is steps + 1
+        x is 5
+    return steps
+define mk(k) as:
+    define inner(q) as:
+        return [1][q + k]
+    return inner
+tbl is [mk of 5]
+define outer(m) as:
+    c is 0
+    r is []
+    loop while not diverging:
+        c is c + 1
+        if c == 50:
+            try:
+                append of [r, dispatch of [tbl, 0, 1]]
+            catch e:
+                append of [r, 0]
+            append of [r, g4 of 1]
+        y is 5
+    return [c, r]
+print of (outer of 0)
+
+# `continue` ends a pass like any other.
+c is 5
+n is 0
+loop while not diverging:
+    n is n + 1
+    c is 5
+    if n <= 300:
+        continue
+    break
+print of n

@@ -1,0 +1,5 @@
+define seen(k) as:
+    return [buf[0], len of buf, w, g]
+define fills(k) as:
+    buf[1] is k
+    return buf[1]

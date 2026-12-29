@@ -1,0 +1,18 @@
+# Functions of an imported module use a name that the module doesn't bind. A
+# function that assigns it has a variable of its own; before that, and in a
+# function that only reads it, it is undefined, whatever the program binds.
+gx is 42
+import _t1052_mix
+import _t1052_split
+define tryit(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.message, e.line]
+for f in [_t1052_mix.f, _t1052_mix.in_loop, _t1052_mix.write_first]:
+    print of (tryit of [f, gx])
+    print of (tryit of [f, null])
+print of (_t1052_split.setit of null)
+print of (tryit of [_t1052_split.getit, gx])
+print of (tryit of [_t1052_split.getit, null])
+print of gx

@@ -1,0 +1,11 @@
+# A variable called `load_file` whose value comes from the builtin of that name: it
+# may be the builtin, so a call of it can load a file that needs the program's
+# functions.
+define pick(f) as:
+    return f
+define money(x) as:
+    return x * 2
+load_file is pick of load_file
+if 1 == 1:
+    load_file of "data/t1295/late.eigs"
+print of (money of 1)

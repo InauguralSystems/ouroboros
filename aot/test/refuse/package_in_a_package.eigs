@@ -1,0 +1,5 @@
+# EXPECT: import 'qk' not found (the VM's chain from
+# ... and only those beside it, not those one level further up.
+exit of 0
+load_file of "data/within/uses.eigs"
+print of answer

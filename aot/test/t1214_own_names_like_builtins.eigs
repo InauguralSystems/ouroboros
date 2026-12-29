@@ -1,0 +1,38 @@
+# Variables and functions of the program with the names of builtins for which the
+# compiler looks through the whole program. They are the program's own, so nothing
+# is refused (`task_spawn`), and the loops are packed (`math_flags`). The compiler
+# went by the names alone. For `state_at` and `eval` that only cost time.
+# packed loops: 2
+import _t1214_own
+define adds(n) as:
+    local task_spawn is n + 1
+    return task_spawn
+define nested(n) as:
+    define task_spawn(a) as:
+        return a + n
+    return task_spawn of 3
+define given(task_spawn, state_at) as:
+    return task_spawn * state_at
+define scaled(ys, xs, n) as:
+    local math_flags is 0
+    local i is 0
+    loop while i < n:
+        ys[i] is xs[i] * 1.5
+        i is i + 1
+    return [math_flags, i]
+define kept(ys, xs, n) as:
+    local state_at is 2.5
+    local i is 0
+    loop while i < n:
+        ys[i] is xs[i] * state_at
+        i is i + 1
+    return [state_at, i]
+print of [adds of 3, nested of 3, given of [3, 4]]
+print of [[task_spawn for task_spawn in [1, 2]], [math_flags for math_flags in [3]]]
+print of [((math_flags) => math_flags + 1) of 7, _t1214_own.run of 3, _t1214_own.state_at of 1]
+xs is buffer of 9
+for k in range of 9:
+    xs[k] is k * 0.5 - 1
+for f in [scaled, kept]:
+    ys is buffer of 9
+    print of [f of [ys, xs, 9], [ys[k] for k in range of 9]]

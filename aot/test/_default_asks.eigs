@@ -1,0 +1,5 @@
+# Imported by t1158.
+level is 3
+level is 4
+define ask(a, b is (report of a), c is (report of level), d is (prev of level)) as:
+    return [b, c, d]

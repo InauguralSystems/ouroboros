@@ -1,0 +1,2 @@
+- A variable of a function that no assignment has reached yet is null in compiled programs, as in the interpreter, for instance after a loop over an empty list. The program took the value of a variable that another file or an imported module has under that name, or stopped with `undefined variable` (#503).
+- In a loop, a line above the assignment of such a variable reads the variable outside the function, on every pass. It read the value of the pass before (#503).

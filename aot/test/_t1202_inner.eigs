@@ -1,0 +1,5 @@
+frames is null
+try:
+    frames is [1][5]
+catch e:
+    frames is [[f.function, f.line] for f in e.frames]

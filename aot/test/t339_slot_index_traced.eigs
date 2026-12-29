@@ -1,5 +1,5 @@
-# Temporal reads keep the locals in the existing trace-aware storage regime.
-# This function must have no aot_lv_index_* calls in its emitted body.
+# Only `item` is asked about. `table` is an ordinary local and its elements are
+# read through its slot: slot_index_emission.py expects aot_lv_index_* calls.
 define traced_reads(source) as:
     local table is source
     local item is "before"

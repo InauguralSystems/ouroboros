@@ -1,0 +1,22 @@
+# While a file or module runs, loading it once more is an error. That holds for
+# those that are compiled in too, and only until they have ended.
+define told(message) as:
+    parts is split of [message, "'"]
+    path is split of [parts[1], "/"]
+    return [parts[0], path[(len of path) - 1]]
+fails is 0
+load_file of "data/t1235/part.eigs"
+print of (again of 1)
+load_file of "data/t1235/uses.eigs"
+print of (t1235_mod.itself of 1)
+print of (t1235_mod.back of 1)
+fails is 1
+define part_of(x) as:
+    try:
+        load_file of "data/t1235/part.eigs"
+        return "loaded"
+    catch e:
+        return [e.message, e.line]
+print of (part_of of 1)
+fails is 0
+print of (part_of of 1)

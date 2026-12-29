@@ -1,0 +1,20 @@
+# A bare predicate asks about the variable that was assigned last, so a program with
+# one observes every assignment. Passing a value to a parameter assigns nothing: a
+# parameter that is only read stays a C variable, also in a call that has an
+# environment for a variable of its own.
+define rises(xs, x, goal) as:
+    local gap is goal - x
+    gap is gap * 0.5
+    return improving
+define search(xs, goal) as:
+    local steps is 0
+    local found is 0
+    loop while steps < 100:
+        if rises of [xs, steps * 0.25, goal]:
+            found is found + 1
+        steps is steps + 1
+    return found
+file_exists of "/call-cost/begin"
+r is search of [[1, 2, 3], 8.0]
+file_exists of "/call-cost/end"
+print of r

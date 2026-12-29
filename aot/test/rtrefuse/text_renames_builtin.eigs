@@ -1,0 +1,9 @@
+# EXPECT: AOT: function 'call_it' calls `eval`, which it got from code that the compiler didn't know
+# The text gives `eval` the name of another builtin, so the compiler didn't prepare the
+# function for a text.
+k is "outside"
+define call_it(k) as:
+    return str of "k"
+print of (call_it of 1)
+eval of ("st" + "r is eval")
+print of (call_it of 2)

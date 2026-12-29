@@ -1,0 +1,3 @@
+load_file of "_t1324_deeper.eigs"
+define again(x) as:
+    return [deeper of x, rate]

@@ -1,0 +1,133 @@
+# `where`, `why` and `how is d` in the past: the observer's numbers go to the
+# entry that the assignment itself made, also when a function assigned a `d` of
+# its own and asks nothing about it.
+d is 1.0
+d is 2.0
+shown is [0]
+define of_d(name) as:
+    local n is shown[0] + 1
+    loop while (what is d when n) != null:
+        print of [name, n, what is d when n, where is d when n, why is d when n, how is d when n]
+        n is n + 1
+    shown[0] is n - 1
+of_d of "module"
+define by_local(p) as:
+    local d is p + 100.0
+    d is d * 3
+    return 0
+by_local of 10
+of_d of "local"
+define by_loop(p) as:
+    for d in [p, p * 2]:
+        d is d + 1
+        u is d
+    return 0
+by_loop of 10
+of_d of "loop"
+define by_catch(p) as:
+    try:
+        throw of p
+    catch d:
+        d is d + 5
+    return 0
+by_catch of 10
+of_d of "catch"
+define by_pattern(p) as:
+    [d, u] is [p, p]
+    return 0
+by_pattern of 10
+of_d of "pattern"
+define by_nested(p) as:
+    local d is p
+    define inner(q) as:
+        return d + q
+    return inner of 1
+by_nested of 10
+of_d of "nested"
+define by_list(p) as:
+    r is [d + 1 for d in [p, p]]
+    return r
+by_list of 10
+of_d of "list"
+define by_parameter(d) as:
+    d is d + 100.0
+    d is d + 100.0
+    return d
+by_parameter of 10
+of_d of "parameter"
+define by_module(p) as:
+    d is p
+    d += 1.5
+    return d
+by_module of 9
+of_d of "module"
+for d in [1, 2]:
+    d is d + 1
+    last is d
+of_d of "module loop"
+try:
+    throw of 1
+catch d:
+    d is d + 1
+of_d of "module catch"
+
+# An assigned parameter of the function that asks. Its first entry is the
+# argument, which isn't observed.
+define asks(e) as:
+    e is e + 1
+    e is e * 10
+    return [[where is e when 1, why is e when 1, how is e when 1], [where is e when 2, why is e when 2, how is e when 2], [where is e when 3, why is e when 3, how is e when 3]]
+print of [asks of 3, asks of 4.5]
+define asks_own(a) as:
+    local g is a
+    for i in [1, 2, 3]:
+        g is g * i
+        i is i * 5
+    return [where is g when 1, where is g when 2, why is g when 2, how is g when 2, where is g when 4, where is i when 1, where is i when 2, why is i when 2]
+print of [asks_own of 3, asks_own of 4.5]
+define asks_caught(a) as:
+    try:
+        throw of a
+    catch h:
+        h is h + 1
+        h is h * 3
+    return [where is h when 1, where is h when 2, where is h when 3, why is h when 3, how is h when 3]
+print of [asks_caught of 3, asks_caught of 4.5]
+
+# Observed, but not recorded: a parameter with the name of a module variable, in
+# a function that asks a bare predicate.
+b is 1
+b is 2.5
+define of_b(name) as:
+    print of [name, [where is b when 1, why is b when 1, how is b when 1], [where is b when 2, why is b when 2, how is b when 2], what is b when 3]
+of_b of "module"
+define quiet_parameter(b) as:
+    b is 5
+    return stable
+quiet_parameter of 3
+of_b of "parameter"
+define quiet_loop(p) as:
+    for b in [7, 8]:
+        p is b
+    return stable
+quiet_loop of 3
+of_b of "loop"
+define quiet_catch(p) as:
+    try:
+        throw of 8
+    catch b:
+        p is b
+        b is 9
+    return stable
+quiet_catch of 3
+of_b of "catch"
+define quiet_nested(p) as:
+    define k(b) as:
+        b is b + 1
+        return stable
+    return k of p
+quiet_nested of 3
+of_b of "nested"
+asked is (b) => [stable, b]
+asked of 77
+of_b of "lambda"

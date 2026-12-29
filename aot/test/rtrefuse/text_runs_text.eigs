@@ -1,0 +1,7 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# The compiler knows the outer text, but not the one that it runs.
+k is "outside"
+kind is "k"
+define pick(k) as:
+    return eval of "eval of kind"
+print of (pick of 2)

@@ -1,0 +1,99 @@
+# A function assigns a name without `local`, and the program binds that name only
+# in a block that doesn't run. Then the assignment makes a variable of the call,
+# and a text that the function runs means that one. Compiled programs ran the text
+# at module level: it made another variable or found none.
+if (len of "ab") == 3:
+    count is 7
+define set_count(n) as:
+    count is n
+    eval of "count is count + 5"
+    return count
+print of [set_count of 2, set_count of 3]
+try:
+    print of count
+catch e:
+    print of e.message
+
+# Text put together at run time finds it, too, and so does a text in a text.
+define computed(n) as:
+    count is n
+    change is "count is count" + " * 2"
+    eval of change
+    if n > 1:
+        eval of "eval of \"count is count + 100\""
+    return count
+print of [computed of 1, computed of 4]
+
+# Neither the text nor the function has to run.
+define maybe(n) as:
+    if n > 1:
+        count is n
+    if n > 2:
+        eval of "count is [count]"
+        return count
+    return n
+print of [maybe of 1, maybe of 2, maybe of 3]
+
+# In a handler, in a loop, in a nested function, in a lambda, on a thread.
+define in_handler(n) as:
+    try:
+        count is n
+        throw of "no"
+    catch problem:
+        count is count + 1
+        eval of "count is str of [problem, count]"
+    return count
+print of (in_handler of 3)
+define in_loop(n) as:
+    for i in range of n:
+        count is i
+        eval of "count is count + 0.5"
+    return count
+print of (in_loop of 3)
+define in_nested(n) as:
+    count is n
+    define more(by) as:
+        eval of "count is count + 10"
+        return by
+    more of 1
+    more of 1
+    local read is (x) => (eval of "count * 2") + x
+    return [count, read of 1]
+print of (in_nested of 3)
+worker is spawn of [set_count, 40]
+print of (thread_join of worker)
+
+# The functions below ask about the variable, and so does the text.
+define asking(n) as:
+    count is n
+    count is n + 1
+    eval of "count is count + 5"
+    return [when is count, prev of count, eval of "[when is count, prev of count]"]
+print of [asking of 1, asking of 2]
+
+# Only a text that the compiler doesn't know calls this one, before the program
+# binds the name.
+define set_size(n) as:
+    size is n
+    eval of "size is size + 3"
+    return size
+run is eval
+print of (run of ("set_size of " + "2"))
+size is 50
+print of (run of ("[set_size of " + "2, size]"))
+
+# What a loop or a handler gives its own variable isn't the function's.
+define own_loop(n) as:
+    for count in [1, 2]:
+        count is count * 10
+        n is n + count
+    eval of "count is 5"
+    return [n, count]
+define own_handler(n) as:
+    try:
+        throw of n
+    catch count:
+        count is count + 1
+        n is count
+    return [n, eval of "count is 6", count]
+print of [own_loop of 1, own_handler of 1]

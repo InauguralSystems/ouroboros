@@ -1,0 +1,42 @@
+# A `for` walks the buffer or list it started with, also when its body gives the
+# variable a new one or the function returns from inside the loop.
+b is buffer of 3
+b[0] is 7
+b[2] is 9
+n is 0
+for x in b:
+    b is buffer of 5
+    b[1] is 100 + n
+    n is n + 1
+    print of x
+print of b
+define f(k) as:
+    local c is buffer of k
+    c[0] is 1
+    local out is []
+    for y in c:
+        c is buffer of (k + 1)
+        c[0] is y + 5
+        append of [out, y]
+    return [out, c]
+print of (f of 3)
+define g(c) as:
+    local out is []
+    for y in c:
+        c is buffer of 2
+        append of [out, y]
+    return out
+print of (g of b)
+print of b
+define first_above(xs, n) as:
+    for x in xs:
+        xs is [x, x]
+        if x > n:
+            return [x, xs]
+    return null
+print of (first_above of [[1, 5, 9], 4])
+print of (first_above of [[1, 5, 9], 10])
+words is ["a", "b", "c"]
+for w in words:
+    words is [w, words]
+print of words

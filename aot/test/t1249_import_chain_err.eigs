@@ -1,0 +1,5 @@
+# A module fails while a module that a file imports imports it: the error names
+# each file of the chain.
+print of "starts"
+load_file of "data/t1249/uses.eigs"
+print of "never"

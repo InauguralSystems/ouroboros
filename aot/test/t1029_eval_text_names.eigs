@@ -1,0 +1,58 @@
+# Text given to `eval` shares the module's variables with the program, whatever
+# they hold and wherever the program uses them, for literal and computed text
+# (#471).
+x is 1
+eval of "x is 5"
+print of x
+y is 2.5
+print of (eval of "y * 2")
+n is 0
+loop while n < 3:
+    n is n + 1
+print of (eval of ["n + x"])
+b is buffer of 3
+b[1] is 4
+print of (eval of "b[1]")
+eval of "b is [7, 8, 9]"
+print of b[1]
+m is [[1.0, 2.0], [3.0, 4.0]]
+t is matmul of [m, m]
+print of (eval of "len of t")
+eval of "t is 3"
+print of t
+
+x2 is 1
+code is "x2 is x2 + 1"
+eval of code
+eval of code
+print of x2
+total is 0
+for i in range of 4:
+    total is total + i
+    eval of "total is total * 2"
+print of total
+define bump() as:
+    eval of "x2 is x2 + 10"
+    return x2
+print of (bump of [])
+print of x2
+run is eval
+run of "total is 1"
+print of total
+
+x3 is 1
+eval of "x3 is 5"
+print of x3
+z3 is 2
+eval of "[z3, x3] is [8, 9]"
+print of [z3, x3]
+i3 is 77
+eval of "for i3 in [1, 2]:\n    x3 is x3 + i3"
+print of [i3, x3]
+try:
+    eval of "x3 is 1 / nothing"
+catch e:
+    print of [e.message, x3]
+unobserved:
+    q3 is 4
+    print of (eval of "q3 + 1")

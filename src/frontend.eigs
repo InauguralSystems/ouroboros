@@ -1,18 +1,12 @@
 # ============================================================
-# EigenScript Meta-Circular Interpreter
+# EigenScript's front-end in EigenScript: tokenizer and parser
 # ============================================================
 #
-# EigenScript implemented in EigenScript — full parity with C evaluator.
-#
-# Usage:
-#   load_file of "lib/eigen.eigs"
-#   result is eigen_run of "x is 42\nprint of x"
-#
-# Components:
 #   eigen_tokenize of source    -> list of [type, value, line] tokens
 #   eigen_parse of tokens       -> AST (nested lists)
-#   eigen_eval of [ast, env]    -> value
-#   eigen_run of source         -> evaluate source string
+#
+# Both compilers load this file. It comes from the standard library's
+# lib/eigen.eigs; the interpreter that file has as well is in evaluator.eigs.
 
 # ============================================================
 # Tokenizer
@@ -125,21 +119,18 @@ _interrogatives is ["what", "who", "when", "where", "why", "how"]
 _predicates is ["converged", "stable", "improving", "oscillating", "diverging", "equilibrium", "chaotic"]
 
 define _is_keyword(word) as:
-    for i in range of (len of _keywords):
-        if word == _keywords[i]:
-            return 1
+    if list_contains of [_keywords, word]:
+        return 1
     return 0
 
 define _is_interrogative(word) as:
-    for i in range of (len of _interrogatives):
-        if word == _interrogatives[i]:
-            return 1
+    if list_contains of [_interrogatives, word]:
+        return 1
     return 0
 
 define _is_predicate(word) as:
-    for i in range of (len of _predicates):
-        if word == _predicates[i]:
-            return 1
+    if list_contains of [_predicates, word]:
+        return 1
     return 0
 
 define _predicate_index(word) as:
@@ -270,6 +261,8 @@ define _tokenize_at(source, original, offset, nesting) as:
                     # Emit indent/dedent
                     current_indent is indent_stack[(len of indent_stack) - 1]
                     if spaces > current_indent:
+                        if (len of indent_stack) >= 64:
+                            throw of ("ouroboros: Syntax error line " + (str of line) + ": indent too deep (max 64 levels)")
                         append of [indent_stack, spaces]
                         append of [tokens, ["indent", null, line]]
                     else:
@@ -510,15 +503,14 @@ define _tokenize_at(source, original, offset, nesting) as:
                 handled is 1
             # Identifiers and keywords
             if (handled == 0) and ((_is_alpha of c)):
-                buf is ""
+                word_start is pos
                 reading_id is 1
                 loop while (pos < src_len) and (reading_id == 1):
-                    ch is char_at of [source, pos]
-                    if (_is_alnum of ch):
-                        buf is buf + ch
+                    if (_is_alnum of (char_at of [source, pos])):
                         pos is pos + 1
                     else:
                         reading_id is 0
+                buf is source[word_start:pos]
                 if buf == "null":
                     append of [tokens, ["null", null, line]]
                 elif (_is_interrogative of buf) == 1:
@@ -684,19 +676,33 @@ define _tokenize_at(source, original, offset, nesting) as:
 #   ["dot_assign", target, "field", expr, optional_base_op, rhs_line]
 #   ["index_assign", target, index, expr]          (5th elem: compound base op)
 #   ["destructure", [names], expr]
-#   ["func", name, [params], body, [defaults]]     (defaults: expr or null per param)
+#   ["func", name, [params], body, [defaults], [lines]]
+#                                  (defaults: expr or null per param; lines:
+#                                  [its own (see _parser_new), 1 = parts of it
+#                                  are on others])
 #   ["lambda", [params], body_expr]
-#   ["match", expr, [[pattern, body], ...]]
+#   ["match", expr, [[pattern, body, line], ...]]
 #   ["break"]
 #   ["continue"]
 #   ["import", name]
-#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line]
+#   ["listcomp", expr, var, iter_expr, filter_expr_or_null, bracket_line,
+#                    the lines where expr and filter_expr begin]
 #   ["unobserved", body_stmts]
 #   ["interrogate", kind, expr]
 #   ["predicate", kind]
 
+# The tokens, the position, and the line of the expression that was parsed last:
+# as in parser.c, the line of its outermost operator, `of`, `[`, field name or
+# bracket, or else of its first token. Parentheses don't count. Then how many
+# `try` bodies of the same function are open, how many `if` and `elif` arms, and
+# the parameters read so far while a parameter's default is read (else null).
+# The 7th is the line that the VM is on after the last expression: that of the
+# last part which it evaluates there, 0 if that depends on the side of an `and`
+# or `or` that decides. The 8th says what names are in the function that is read (null
+# outside functions): 1 for its parameters, 0 for the variable of a comprehension or
+# `catch` and for those of a function around it.
 define _parser_new(tokens) as:
-    return [tokens, 0]
+    return [tokens, 0, 0, 0, 0, null, 0, null]
 
 define _p_pos(p) as:
     return p[1]
@@ -717,17 +723,145 @@ define _p_peek_val(p) as:
     tok is _p_cur of p
     return tok[1]
 
-define _p_op_line(p) as:
-    local tok is _p_cur of p
-    if len of tok > 3:
-        return 0
-    return tok[2]
+# Does the VM note a line other than `line` for the default that starts at token
+# `first` and ends here? A lambda is one part of it, on the line where it begins:
+# see _p_parse_primary.
+define _p_spans(p, first, line, params) as:
+    loop while first < p[1]:
+        local tok is p[0][first]
+        local is_lambda is (tok[0] == "lparen") and ((len of tok) > 3)
+        if (tok[2] != line) and (is_lambda or (_p_is_noted of [p, first, params])):
+            return 1
+        first is first + 1
+        if is_lambda:
+            first is tok[3]
+    return 0
+_no_line is {"lparen": 1, "rparen": 1, "rbracket": 1, "rbrace": 1, "comma": 1, "colon": 1}
 
-# The VM restores the line left by the evaluated RHS after a successful
-# operator. Capture the parser cursor after that RHS as the scoped-line end.
-define _p_finish_binop(node, p) as:
-    append of [node, (_p_cur of p)[2]]
+# The VM notes the line of a part that it evaluates. A bracket is none. Neither
+# is the name in `report of x` and its like, nor `a` and `0` in `a[0]` if `a` is
+# a parameter: they belong to one instruction.
+define _p_is_noted(p, at, params) as:
+    local toks is p[0]
+    local kind is (toks[at])[0]
+    if has_key of [_no_line, kind]:
+        return 0
+    local before is _p_beside of [toks, at, "lparen", 0 - 1]
+    local after is _p_beside of [toks, at, "rparen", 1]
+    local open is before                         # the `[` of such an index
+    if kind == "num":
+        at is _p_beside of [toks, open, "rparen", 0 - 1]
+    elif (kind == "ident") and (_p_is_of of toks[before]) and (_p_asks_name of toks[_p_beside of [toks, before, "rparen", 0 - 1]]):
+        return ((toks[after])[0] == "dot") or ((toks[after])[0] == "lbracket")
+    elif _p_asks_name of toks[at]:
+        return not ((_p_is_of of toks[after]) and ((toks[after + 1])[0] == "ident"))
+    elif kind == "ident":
+        open is after
+    if ((toks[open])[0] != "lbracket") or ((toks[at])[0] != "ident") or ((toks[at - 1])[0] == "dot") or (not (list_contains of [params, (toks[at])[1]])):
+        return 1
+    local index is toks[_p_beside of [toks, open, "lparen", 1]]
+    local close is toks[_p_beside of [toks, (_p_beside of [toks, open, "lparen", 1]), "rparen", 1]]
+    return (index[0] != "num") or (close[0] != "rbracket") or (index[1] < 0) or (index[1] > 65535) or (index[1] != (floor of index[1]))
+define _p_is_of(tok) as:
+    return (tok[0] == "kw") and (tok[1] == "of")
+define _p_asks_name(tok) as:
+    return (tok[0] == "predicate") or (tok[0] == "report") or ((tok[0] == "ident") and ((tok[1] == "observe") or (tok[1] == "trajectory")))
+
+# The next token in this direction that isn't such a bracket.
+define _p_beside(toks, at, bracket, step) as:
+    at is at + step
+    loop while (toks[at])[0] == bracket:
+        at is at + step
+    return at
+
+# `left`, the operator that comes next, and the right side, which `parse` reads.
+# The 5th element is the operator's line (0 between the pieces of an f-string),
+# the 6th the line that is in force after it: the VM goes back to the one that
+# the right side has left (0: see _parser_new). `and` and `or` have two more: the
+# line that is in force if the left side decides (0: the one that this side
+# leaves by itself), and the one where the right side begins. In a parameter's
+# default the other operators have the line of the last token up to here whose
+# line the VM notes.
+define _p_operator(p, left, parse) as:
+    local op is _p_cur of p
+    local line is op[2]
+    if (len of op) > 3:
+        line is 0
+    local after_left is p[6]
+    _p_advance of p
+    local first is p[1]
+    local node is ["binop", op[1], left, (parse of p), line, p[6]]
+    if op[0] == "kw":
+        if _p_sets_line of left:
+            append of [node, 0]
+        else:
+            append of [node, after_left]
+        append of [node, (_p_line_from of [p, first])]
+        if p[6] != after_left:
+            set_at of [p, 6, 0]
+    else:
+        _p_followed of [p, left, first]
+        if p[5] != null:
+            append of [node, (_p_last_line of p)]
+    if line > 0:
+        set_at of [p, 2, line]
     return node
+
+# The line of the last token so far whose line the VM notes, in a default.
+define _p_last_line(p) as:
+    local last is p[1] - 1
+    loop while not (_p_is_noted of [p, last, p[5]]):
+        last is last - 1
+    return (p[0][last])[2]
+
+# Compiled code notes the line of an operator, and of no other part. The pieces of an
+# f-string are joined without a line.
+define _p_sets_line(node) as:
+    loop while node[0] == "unary":
+        node is node[2]
+    return (node[0] == "binop") and (node[4] != 0)
+
+# The part that starts at the token `first` is evaluated right after `node`. The VM
+# notes the line of each part, compiled code only that of an operator: so if `node`
+# ends with one, the line in force after it is the one where that part begins. For
+# `-` and `~` over an operator the line after them is a 4th element, because they
+# run in between.
+define _p_followed(p, node, first) as:
+    if not (_p_sets_line of node):
+        return null
+    local next is _p_line_from of [p, first]
+    loop while (next != null) and (_p_sets_line of node):
+        if (node[0] == "unary") and (node[1] != "not"):
+            append of [node, next]
+            return null
+        if node[0] == "unary":
+            node is node[2]
+        elif (node[1] == "and") or (node[1] == "or"):
+            set_at of [node, 5, next]
+            set_at of [node, 6, next]
+            return null
+        else:
+            set_at of [node, 5, next]
+            node is node[3]
+
+# The line where the part that starts at the token `first` begins.
+define _p_line_from(p, first) as:
+    loop while (first < (len of p[0])) and (_p_is_prefix of p[0][first]):
+        first is first + 1
+        if (first < (len of p[0])) and (has_key of [_closes, (p[0][first])[0]]):
+            return (p[0][first - 1])[2]             # `[]` and `{}` have no first part
+    if first == (len of p[0]):
+        return null
+    return (p[0][first])[2]
+_opens is {"lparen": 1, "lbracket": 1, "lbrace": 1, "op": 1}
+_closes is {"rbracket": 1, "rbrace": 1}
+define _p_is_prefix(tok) as:
+    return (has_key of [_opens, tok[0]]) or ((tok[0] == "kw") and (tok[1] == "not"))
+
+# Is the next token one of these operators?
+define _p_at_op(p, ops) as:
+    local tok is _p_cur of p
+    return (tok[0] == "op") and (has_key of [ops, tok[1]])
 
 define _p_peek_at(p, offset) as:
     idx is p[1] + offset
@@ -740,10 +874,10 @@ define _p_peek_at(p, offset) as:
 # `report of <non-identifier>` arm ("requires a variable name operand"); 0 is
 # the binding/value arm. Raises — the frontend's parse errors are throws.
 define _p_report_error(tok, operand) as:
-    local why is "use it with 'of variable', never as a binding"
+    local reason is "use it with 'of variable', never as a binding"
     if operand == 1:
-        why is "requires a variable name operand"
-    throw of ("ouroboros: Parse error line " + (str of tok[2]) + ": '" + tok[1] + "' is a reserved observer form; " + why + " [E005]")
+        reason is "requires a variable name operand"
+    throw of ("ouroboros: Parse error line " + (str of tok[2]) + ": '" + tok[1] + "' is a reserved observer form; " + reason + " [E005]")
 
 # EigenScript#1908: names of the form __name__ are owned by the runtime at
 # every binder, but remain legal reads and dot keys. Keep the spelling rule in
@@ -753,6 +887,11 @@ define _is_reserved_dunder(name) as:
     if n < 5:
         return 0
     return ((char_at of [name, 0]) == "_") and ((char_at of [name, 1]) == "_") and ((char_at of [name, n - 2]) == "_") and ((char_at of [name, n - 1]) == "_")
+
+# The C parser's limits, such as MAX_PARAMS. Is there room for one more?
+define _p_limit(count, most, line, what) as:
+    if count >= most:
+        throw of ("ouroboros: Parse error line " + (str of line) + ": " + what)
 
 define _p_dunder_error(tok) as:
     if _is_reserved_dunder of tok[1]:
@@ -940,6 +1079,8 @@ define _p_parse_statement(p) as:
             # param may not follow a defaulted one.
             params is []
             param_defaults is []
+            default_lines is []
+            local names_around is p[7]
             first_default is 0 - 1
             if (_p_peek_type of p) == "lparen":
                 _p_advance of p
@@ -947,18 +1088,25 @@ define _p_parse_statement(p) as:
                     if ((_p_cur of p)[0]) == "report":
                         _p_report_error of [(_p_cur of p), 0]
                     _p_dunder_error of (_p_cur of p)
+                    _p_limit of [(len of params), 16, (_p_cur of p)[2], "function exceeds 16 parameters"]
                     append of [params, (_p_cur of p)[1]]
                     _p_advance of p
                     has_default is 0
                     if (_p_peek_type of p) == "kw":
                         if (_p_peek_val of p) == "is":
                             _p_advance of p
+                            local dflt_first is p[1]
+                            set_at of [p, 5, params]
+                            set_at of [p, 7, _p_names_in of [names_around, params]]
                             append of [param_defaults, _p_parse_expr of p]
+                            set_at of [p, 5, null]
+                            append of [default_lines, [p[2], _p_spans of [p, dflt_first, p[2], params]]]
                             has_default is 1
                             if first_default < 0:
                                 first_default is (len of params) - 1
                     if has_default == 0:
                         append of [param_defaults, null]
+                        append of [default_lines, null]
                         if first_default >= 0:
                             throw of f"parse error: required parameter '{params[(len of params) - 1]}' cannot follow a parameter with a default at line {_stmt_line}"
                     if (_p_peek_type of p) == "comma":
@@ -973,11 +1121,19 @@ define _p_parse_statement(p) as:
                     _p_advance of p
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
+            local tries is p[3]
+            set_at of [p, 3, 0]
+            set_at of [p, 7, _p_names_in of [names_around, params]]
             body is _p_parse_block of p
-            return ["_line", _stmt_line, ["func", name, params, body, param_defaults]]
+            set_at of [p, 3, tries]
+            set_at of [p, 7, names_around]
+            return ["_line", _stmt_line, ["func", name, params, body, param_defaults, default_lines]]
 
         # if
         if (_p_peek_val of p) == "if":
+            local arms is p[4]
+            _p_limit of [arms, 1024, (_p_cur of p)[2], "too many elif branches"]
+            set_at of [p, 4, arms + 1]
             _p_advance of p
             cond is _p_parse_expr of p
             _p_expect of [p, "colon"]
@@ -996,6 +1152,7 @@ define _p_parse_statement(p) as:
                     _p_expect of [p, "colon"]
                     _p_skip_newlines of p
                     else_body is _p_parse_block of p
+            set_at of [p, 4, arms]
             return ["_line", _stmt_line, ["if", cond, if_body, else_body]]
 
         # return
@@ -1045,7 +1202,12 @@ define _p_parse_statement(p) as:
             _p_advance of p
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
+            # compiler.c: a call has eight handlers (MAX_TRY_HANDLERS).
+            if p[3] >= 8:
+                throw of ("Compile error line " + (str of _stmt_line) + ": 'try' nested more than 8 deep (handler stack limit)")
+            set_at of [p, 3, p[3] + 1]
             try_body is _p_parse_block of p
+            set_at of [p, 3, p[3] - 1]
             _p_skip_newlines of p
             local catch_line is (_p_cur of p)[2]
             _p_expect_kw of [p, "catch"]
@@ -1056,7 +1218,10 @@ define _p_parse_statement(p) as:
                 _p_advance of p
             _p_expect of [p, "colon"]
             _p_skip_newlines of p
+            local names_around is p[7]
+            _p_hide of [p, err_name]
             catch_body is _p_parse_block of p
+            set_at of [p, 7, names_around]
             return ["_line", _stmt_line, ["try", try_body, err_name, catch_body, catch_line]]
 
         # break
@@ -1091,6 +1256,8 @@ define _p_parse_statement(p) as:
             loop while (_p_peek_type of p) == "kw":
                 if (_p_peek_val of p) != "case":
                     break
+                local case_line is (_p_cur of p)[2]
+                _p_limit of [(len of cases), 64, case_line, "match exceeds 64 cases"]
                 _p_advance of p
                 # Pattern: _ is wildcard
                 pattern is null
@@ -1104,7 +1271,7 @@ define _p_parse_statement(p) as:
                 _p_expect of [p, "colon"]
                 _p_skip_newlines of p
                 case_body is _p_parse_block of p
-                append of [cases, [pattern, case_body]]
+                append of [cases, [pattern, case_body, case_line]]
                 _p_skip_newlines of p
             if (_p_peek_type of p) == "dedent":
                 _p_advance of p
@@ -1152,6 +1319,7 @@ define _p_parse_statement(p) as:
                     if (_p_peek_type of p) == "report":
                         _p_report_error of [(_p_cur of p), 0]
                     throw of f"parse error: destructuring pattern requires identifiers at line {_stmt_line}"
+                _p_limit of [(len of d_names), 64, (_p_cur of p)[2], "destructuring pattern exceeds 64 names"]
                 _p_dunder_error of (_p_cur of p)
                 append of [d_names, (_p_cur of p)[1]]
                 _p_advance of p
@@ -1190,11 +1358,12 @@ define _p_parse_statement(p) as:
             if cbase != "":
                 _p_dunder_error of cur_tok
                 _p_advance of p
-                cop_line is _p_op_line of p
+                cop_line is (_p_cur of p)[2]
                 _p_advance of p
                 cexpr is _p_parse_expr of p
+                local rhs_line is p[6]
                 _p_end_statement of p
-                return ["_line", _stmt_line, ["assign", cur_tok[1], ["binop", cbase, ["ident", cur_tok[1]], cexpr, cop_line, cop_line]]]
+                return ["_line", _stmt_line, ["assign", cur_tok[1], ["binop", cbase, ["ident", cur_tok[1]], cexpr, cop_line, rhs_line]]]
 
     # Keep the operator separate so the read and write share one target.
     target is _p_parse_expr of p
@@ -1211,12 +1380,8 @@ define _p_parse_statement(p) as:
                 if cbase != "":
                     _p_advance of p
                     cexpr is _p_parse_expr of p
-                    # Closing parentheses do not emit instructions. The VM
-                    # still has the last evaluated operand's line on a raise.
-                    local last_rhs is p[1] - 1
-                    loop while p[0][last_rhs][0] == "rparen":
-                        last_rhs -= 1
-                    cop_line is p[0][last_rhs][2]
+                    # The VM still has the last operand's line on a raise.
+                    cop_line is p[6]
                     _p_end_statement of p
                     return ["_line", _stmt_line, [tag, target[1], target[2], cexpr, cbase, cop_line]]
     _p_end_statement of p
@@ -1226,18 +1391,77 @@ define _p_parse_statement(p) as:
 # The opening `[` is already consumed. `start`/`end` may be omitted (`t[:e]`,
 # `t[s:]`, `t[:]`) -> null, matching the C parser's AST_SLICE (NULL ends).
 define _p_parse_bracket(p, target) as:
+    local line is (_p_cur of p)[2]
+    _p_advance of p
     start is null
+    local before is target
     if (_p_peek_type of p) != "colon":
+        _p_followed of [p, target, p[1]]
         start is _p_parse_expr of p
+        before is start
     if (_p_peek_type of p) == "colon":
         _p_advance of p
         last is null
         if (_p_peek_type of p) != "rbracket":
+            _p_followed of [p, before, p[1]]
             last is _p_parse_expr of p
         _p_expect of [p, "rbracket"]
+        set_at of [p, 2, line]
         return ["slice", target, start, last]
     _p_expect of [p, "rbracket"]
-    return ["index", target, start]
+    set_at of [p, 2, line]
+    local node is ["index", target, start]
+    if (p[6] != line) and (_p_is_place of node) and ((_p_name of [p, target[1]]) == 1):
+        set_at of [p, 6, line]
+    return node
+
+# For the VM `a.f`, `a[0]` and `a[0].f` are one instruction, on the line of the field
+# or the bracket, if `a` is a variable of the function. The parser knows that of the
+# names in p[7]. For another one in a function it takes the line of a field, but not
+# that of a bracket.
+define _p_name(p, name) as:
+    if p[7] == null:
+        return 0
+    return (p[7])[name]
+define _p_names_in(around, params) as:
+    local names is {}
+    if around != null:
+        for name in keys of around:
+            names[name] is 0
+    for name in params:
+        names[name] is 1
+    return names
+define _p_hide(p, name) as:
+    if (p[7] != null) and (name != null):
+        local names is {}
+        for k in keys of p[7]:
+            names[k] is (p[7])[k]
+        names[name] is 0
+        set_at of [p, 7, names]
+# The variable of the comprehension whose expression begins at the token `at`, or null
+# if a list begins there.
+define _p_comprehends(p, at) as:
+    local open is 0
+    loop while at < (len of p[0]):
+        local tok is p[0][at]
+        if (tok[0] == "lparen") or (tok[0] == "lbracket") or (tok[0] == "lbrace"):
+            open is open + 1
+        elif (tok[0] == "rparen") or (tok[0] == "rbracket") or (tok[0] == "rbrace"):
+            if open == 0:
+                return null
+            open is open - 1
+        elif open == 0:
+            if tok[0] == "comma":
+                return null
+            if (tok[0] == "kw") and (tok[1] == "for"):
+                return (p[0][at + 1])[1]
+        at is at + 1
+    return null
+define _p_is_place(node) as:
+    if (node[0] != "index") or ((node[1])[0] != "ident") or ((node[2])[0] != "num"):
+        return 0
+    local at is (node[2])[1]
+    return (at >= 0) and (at <= 65535) and (at == (floor of at))
 
 # ---- Expression parser (precedence climbing) ----
 
@@ -1247,34 +1471,40 @@ define _p_parse_expr(p) as:
 define _p_parse_pipe(p) as:
     left is _p_parse_or of p
     loop while (_p_peek_type of p) == "pipe":
+        local line is (_p_cur of p)[2]
+        local after is p[6]
         _p_advance of p
         fn is _p_parse_or of p
-        # a |> b desugars to b of a
-        left is ["call", fn, left]
+        # a |> b desugars to b of a, and the VM evaluates b first.
+        left is _p_call of [p, fn, left, line, p[6], after]
+        set_at of [p, 2, line]
     return left
+
+# A call, `line` is that of its `of` or `|>`. The VM is on the line of the argument
+# after it. But `f of []` has none, and `report of x` and its like are one
+# instruction, on the line of the `of`. If that isn't the line after the call or
+# after the function, it is the 4th element: the list of calls gives it.
+_asks is {"report": 1, "report_value": 1, "observe": 1, "trajectory": 1}
+define _p_call(p, callee, arg, line, after_callee, after_arg) as:
+    if (arg[0] == "ident") and ((callee[0] == "predicate") or ((callee[0] == "ident") and (has_key of [_asks, callee[1]]))):
+        after_arg is line
+    elif (arg[0] == "list") and ((len of arg) == 2) and ((len of arg[1]) == 0):
+        after_arg is after_callee
+    set_at of [p, 6, after_arg]
+    if (after_arg != line) or (after_callee != line):
+        return ["call", callee, arg, line]
+    return ["call", callee, arg]
 
 define _p_parse_or(p) as:
     left is _p_parse_and of p
-    loop while (_p_peek_type of p) == "kw":
-        if (_p_peek_val of p) == "or":
-            op_line is _p_op_line of p
-            _p_advance of p
-            right is _p_parse_and of p
-            left is _p_finish_binop of [["binop", "or", left, right, op_line], p]
-        else:
-            return left
+    loop while ((_p_peek_type of p) == "kw") and ((_p_peek_val of p) == "or"):
+        left is _p_operator of [p, left, _p_parse_and]
     return left
 
 define _p_parse_and(p) as:
     left is _p_parse_not of p
-    loop while (_p_peek_type of p) == "kw":
-        if (_p_peek_val of p) == "and":
-            op_line is _p_op_line of p
-            _p_advance of p
-            right is _p_parse_not of p
-            left is _p_finish_binop of [["binop", "and", left, right, op_line], p]
-        else:
-            return left
+    loop while ((_p_peek_type of p) == "kw") and ((_p_peek_val of p) == "and"):
+        left is _p_operator of [p, left, _p_parse_not]
     return left
 
 # Word-form `not` binds below every comparison and above `and`/`or`, matching
@@ -1283,38 +1513,14 @@ define _p_parse_and(p) as:
 define _p_parse_not(p) as:
     if (_p_peek_type of p) == "kw":
         if (_p_peek_val of p) == "not":
-            _p_advance of p
-            return ["unary", "not", _p_parse_not of p]
+            return _p_prefix of [p, "not", _p_parse_not]
     return _p_parse_comparison of p
 
+_comparisons is {"==": 1, "!=": 1, "<": 1, ">": 1, "<=": 1, ">=": 1}
 define _p_parse_comparison(p) as:
     left is _p_parse_bitor of p
-    if (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "==":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "==", left, _p_parse_bitor of p, op_line], p]
-        if op == "!=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "!=", left, _p_parse_bitor of p, op_line], p]
-        if op == "<":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "<", left, _p_parse_bitor of p, op_line], p]
-        if op == ">":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", ">", left, _p_parse_bitor of p, op_line], p]
-        if op == "<=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", "<=", left, _p_parse_bitor of p, op_line], p]
-        if op == ">=":
-            op_line is _p_op_line of p
-            _p_advance of p
-            return _p_finish_binop of [["binop", ">=", left, _p_parse_bitor of p, op_line], p]
+    if _p_at_op of [p, _comparisons]:
+        return _p_operator of [p, left, _p_parse_bitor]
     return left
 
 # Compound-assignment operator -> its base binary operator. "" for a
@@ -1347,105 +1553,63 @@ define _compound_base_op(op) as:
 # Bitwise precedence (looser -> tighter): bitor | bitxor ^ bitand & shift << >>
 # Mirrors the C parser chain comparison -> bitor -> bitxor -> bitand -> shift ->
 # addition (src/parser.c). Each level is left-associative like add/mul.
+_bitor_ops is {"|": 1}
 define _p_parse_bitor(p) as:
     left is _p_parse_bitxor of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "|":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "|", left, _p_parse_bitxor of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitor_ops]:
+        left is _p_operator of [p, left, _p_parse_bitxor]
     return left
 
+_bitxor_ops is {"^": 1}
 define _p_parse_bitxor(p) as:
     left is _p_parse_bitand of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "^":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "^", left, _p_parse_bitand of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitxor_ops]:
+        left is _p_operator of [p, left, _p_parse_bitand]
     return left
 
+_bitand_ops is {"&": 1}
 define _p_parse_bitand(p) as:
     left is _p_parse_shift of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "&":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "&", left, _p_parse_shift of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _bitand_ops]:
+        left is _p_operator of [p, left, _p_parse_shift]
     return left
 
+_shift_ops is {"<<": 1, ">>": 1}
 define _p_parse_shift(p) as:
     left is _p_parse_add of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "<<":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "<<", left, _p_parse_add of p, op_line], p]
-        elif op == ">>":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", ">>", left, _p_parse_add of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _shift_ops]:
+        left is _p_operator of [p, left, _p_parse_add]
     return left
 
+_add_ops is {"+": 1, "-": 1}
 define _p_parse_add(p) as:
     left is _p_parse_mul of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "+":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "+", left, _p_parse_mul of p, op_line], p]
-        elif op == "-":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "-", left, _p_parse_mul of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _add_ops]:
+        left is _p_operator of [p, left, _p_parse_mul]
     return left
 
+_mul_ops is {"*": 1, "/": 1, "//": 1, "%": 1}
 define _p_parse_mul(p) as:
     left is _p_parse_unary of p
-    loop while (_p_peek_type of p) == "op":
-        op is _p_peek_val of p
-        if op == "*":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "*", left, _p_parse_unary of p, op_line], p]
-        elif (op == "/") or (op == "//"):
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", op, left, _p_parse_unary of p, op_line], p]
-        elif op == "%":
-            op_line is _p_op_line of p
-            _p_advance of p
-            left is _p_finish_binop of [["binop", "%", left, _p_parse_unary of p, op_line], p]
-        else:
-            return left
+    loop while _p_at_op of [p, _mul_ops]:
+        left is _p_operator of [p, left, _p_parse_unary]
     return left
 
 # Prefix arithmetic/bitwise unary operators mirror parse_unary_body. Word-form
 # `not` is handled by _p_parse_not above, below comparisons (#307).
 define _p_parse_unary(p) as:
     if (_p_peek_type of p) == "op":
-        if (_p_peek_val of p) == "-":
-            _p_advance of p
-            return ["unary", "-", _p_parse_unary of p]
-        if (_p_peek_val of p) == "~":
-            _p_advance of p
-            return ["unary", "~", _p_parse_unary of p]
+        local op is _p_peek_val of p
+        if (op == "-") or (op == "~"):
+            return _p_prefix of [p, op, _p_parse_unary]
     return _p_parse_call of p
+
+define _p_prefix(p, op, parse) as:
+    local line is (_p_cur of p)[2]
+    _p_advance of p
+    local node is ["unary", op, parse of p]
+    set_at of [p, 2, line]
+    return node
 
 define _p_parse_call(p) as:
     # parse_relation's `callee` snapshot: the token that starts the primary,
@@ -1464,7 +1628,10 @@ define _p_parse_call(p) as:
     loop while parsing == 1:
         if (_p_peek_type of p) == "kw":
             if (_p_peek_val of p) == "of":
+                local line is (_p_cur of p)[2]
+                local after_callee is p[6]
                 _p_advance of p
+                local first is p[1]
                 # RHS is unary-or-tighter, matching the C parser
                 # (parser.c parse_relation): `of` does not absorb trailing
                 # infix, so `sqrt of x + 1` is `(sqrt of x) + 1` and
@@ -1478,7 +1645,10 @@ define _p_parse_call(p) as:
                 if callee_tok[0] == "report":
                     if arg[0] != "ident":
                         _p_report_error of [callee_tok, 1]
-                left is ["call", left, arg]
+                if (arg[0] != "list") or ((len of arg) > 2) or ((len of arg[1]) > 0):
+                    _p_followed of [p, left, first]
+                left is _p_call of [p, left, arg, line, after_callee, p[6]]
+                set_at of [p, 2, line]
             else:
                 parsing is 0
         else:
@@ -1494,10 +1664,17 @@ define _p_postfix_full(p, node) as:
     loop while chaining == 1:
         if (_p_peek_type of p) == "dot":
             _p_advance of p
+            local line is (_p_cur of p)[2]
+            set_at of [p, 2, line]
             local dkey is _p_expect_dot_key of p
+            if p[6] != line:
+                local base is node
+                if _p_is_place of node:
+                    base is node[1]
+                if (base[0] == "ident") and ((_p_name of [p, base[1]]) != 0):
+                    set_at of [p, 6, line]
             node is ["dot", node, dkey]
         elif (_p_peek_type of p) == "lbracket":
-            _p_advance of p
             node is _p_parse_bracket of [p, node]
         else:
             chaining is 0
@@ -1505,16 +1682,18 @@ define _p_postfix_full(p, node) as:
 
 define _p_postfix_brackets(p, node) as:
     loop while (_p_peek_type of p) == "lbracket":
-        _p_advance of p
         node is _p_parse_bracket of [p, node]
     return node
 
 define _p_parse_primary(p) as:
     tt is _p_peek_type of p
+    local line is (_p_cur of p)[2]
 
     if tt == "num":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         # C: numeric literals take [idx] postfix only — `1.5.x` / `[1,2].x`
         # style dot-postfix is a parse error at the canonical parser.
         return _p_postfix_brackets of [p, ["num", tok[1]]]
@@ -1522,11 +1701,15 @@ define _p_parse_primary(p) as:
     if tt == "str":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         # C: string literals take [idx] postfix only.
         return _p_postfix_brackets of [p, ["str", tok[1]]]
 
     if tt == "null":
         _p_advance of p
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         return ["null"]
 
     # #1637: `true`/`false` are boolean literals -- keywords in the contiguous
@@ -1537,6 +1720,8 @@ define _p_parse_primary(p) as:
     if (tt == "kw") and (((_p_peek_val of p) == "true") or ((_p_peek_val of p) == "false")):
         local bool_tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         if bool_tok[1] == "true":
             return ["bool", 1]
         return ["bool", 0]
@@ -1545,7 +1730,6 @@ define _p_parse_primary(p) as:
     # ordinary identifiers (soft keywords), matching the C grammar.
     if tt == "kw":
         if (_p_peek_val of p) == "prev":
-            prev_line is (_p_cur of p)[2]
             _p_advance of p
             is_temporal is 0
             if (_p_peek_type of p) == "kw":
@@ -1559,7 +1743,7 @@ define _p_parse_primary(p) as:
                 # assignment history and used to return null silently.
                 prev_expr is _p_parse_unary of p
                 if prev_expr[0] != "ident":
-                    throw of ("ouroboros: parse error: 'prev of' requires a variable name at line " + (str of prev_line))
+                    throw of ("ouroboros: parse error: 'prev of' requires a variable name at line " + (str of line))
                 prev_at is null
                 prev_when is null
                 if (_p_peek_type of p) == "kw":
@@ -1571,12 +1755,17 @@ define _p_parse_primary(p) as:
                         if (_p_peek_val of p) == "when":
                             _p_advance of p                # #868 qualifier
                             prev_when is _p_parse_expr of p
+                set_at of [p, 2, line]
                 return ["interrogate", 6, prev_expr, prev_at, prev_when]
             # Identifier fallback: takes the FULL dot+bracket postfix chain
             # like a plain ident (upstream #328, in the v0.23.0 pin).
+            set_at of [p, 2, line]
+            set_at of [p, 6, line]
             return _p_postfix_full of [p, ["ident", "prev"]]
         if (_p_peek_val of p) == "at":
             _p_advance of p
+            set_at of [p, 2, line]
+            set_at of [p, 6, line]
             return _p_postfix_full of [p, ["ident", "at"]]
 
     # Interrogatives: `<kw> is x [at <e> | when <e>]` (what/who/when/where/
@@ -1605,10 +1794,13 @@ define _p_parse_primary(p) as:
                         if (_p_peek_val of p) == "when":
                             _p_advance of p
                             when_expr is _p_parse_expr of p
+                set_at of [p, 2, line]
                 return ["interrogate", kind, iexpr, at_expr, when_expr]
         # Not `<kw> is ...` — treat as a plain identifier. Since v0.23.0
         # (#328) the C question-word fallback takes the full dot+bracket
         # postfix chain (verified vs the oracle: `how.k` works).
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         return _p_postfix_full of [p, ["ident", tok[1]]]
 
     # Predicates: converged, stable, improving, oscillating, diverging, equilibrium, chaotic
@@ -1616,11 +1808,15 @@ define _p_parse_primary(p) as:
         tok is _p_cur of p
         _p_advance of p
         kind is _predicate_index of tok[1]
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         return ["predicate", kind]
 
     if tt == "ident":
         tok is _p_cur of p
         _p_advance of p
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         return _p_postfix_full of [p, ["ident", tok[1]]]
 
     # Reserved observer forms (E005, v0.43.0 pin): mirror parse_primary's
@@ -1636,6 +1832,8 @@ define _p_parse_primary(p) as:
                 _rep_ok is 1
         if _rep_ok == 0:
             _p_report_error of [tok, 0]
+        set_at of [p, 2, line]
+        set_at of [p, 6, line]
         return ["ident", tok[1]]
 
     if tt == "lparen":
@@ -1669,6 +1867,7 @@ define _p_parse_primary(p) as:
                 if ((_p_cur of p)[0]) == "report":
                     _p_report_error of [(_p_cur of p), 0]
                 _p_dunder_error of (_p_cur of p)
+                _p_limit of [(len of params), 16, (_p_cur of p)[2], "lambda exceeds 16 parameters"]
                 append of [params, (_p_cur of p)[1]]
                 _p_advance of p
                 if (_p_peek_type of p) == "comma":
@@ -1677,7 +1876,16 @@ define _p_parse_primary(p) as:
                 params is ["n"]
             _p_expect of [p, "rparen"]
             _p_expect of [p, "arrow"]
+            local around is p[5]
+            local names_around is p[7]
+            set_at of [p, 5, null]
+            set_at of [p, 7, _p_names_in of [names_around, params]]
             body is _p_parse_expr of p
+            set_at of [p, 5, around]
+            set_at of [p, 7, names_around]
+            append of [p[0][saved_pos], p[1]]             # where the lambda ends
+            set_at of [p, 2, line]
+            set_at of [p, 6, line]
             return ["lambda", params, body]
         # Not a lambda — restore and parse as grouping. Parenthesized
         # expressions (including desugared f-strings) take full postfix.
@@ -1696,13 +1904,20 @@ define _p_parse_primary(p) as:
         return expr
 
     if tt == "lbracket":
-        local bracket_line is (_p_cur of p)[2]
         _p_advance of p
         # Empty list
         if (_p_peek_type of p) == "rbracket":
             _p_advance of p
+            set_at of [p, 2, line]
+            set_at of [p, 6, line]
             return ["list", []]
+        local first_token is p[1]
+        local names_around is p[7]
+        if names_around != null:
+            _p_hide of [p, (_p_comprehends of [p, first_token])]
+        local names_inside is p[7]
         first is _p_parse_expr of p
+        set_at of [p, 7, names_around]
         # List comprehension: [expr for x in iter]
         if (_p_peek_type of p) == "kw":
             if (_p_peek_val of p) == "for":
@@ -1711,44 +1926,52 @@ define _p_parse_primary(p) as:
                 _p_expect_kw of [p, "in"]
                 iter_expr is _p_parse_expr of p
                 filter_expr is null
+                local filter_line is 0
                 if (_p_peek_type of p) == "kw":
                     if (_p_peek_val of p) == "if":
                         _p_advance of p
+                        filter_line is _p_line_from of [p, p[1]]
+                        set_at of [p, 7, names_inside]
                         filter_expr is _p_parse_expr of p
+                        set_at of [p, 7, names_around]
                 _p_expect of [p, "rbracket"]
-                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, bracket_line]
+                set_at of [p, 2, line]
+                set_at of [p, 6, line]                    # where each pass begins
+                return ["listcomp", first, var_tok[1], iter_expr, filter_expr, line, (_p_line_from of [p, first_token]), filter_line]
         elems is [first]
         loop while (_p_peek_type of p) == "comma":
             _p_advance of p
             if (_p_peek_type of p) == "rbracket":
                 break
+            _p_followed of [p, elems[-1], p[1]]
             append of [elems, _p_parse_expr of p]
         _p_expect of [p, "rbracket"]
         # C: list literals take [idx] postfix only (listcomps take none —
         # that branch returns directly above).
+        set_at of [p, 2, line]
         return _p_postfix_brackets of [p, ["list", elems]]
 
     # Dict literal: {"key": value, ...}
     if tt == "lbrace":
         _p_advance of p
+        set_at of [p, 6, line]
         pairs is []
-        if (_p_peek_type of p) != "rbrace":
+        loop while (_p_peek_type of p) != "rbrace":
+            if (len of pairs) > 0:
+                _p_followed of [p, val, p[1]]
             key is _p_parse_expr of p
             _p_expect of [p, "colon"]
+            _p_followed of [p, key, p[1]]
             val is _p_parse_expr of p
             append of [pairs, [key, val]]
-            loop while (_p_peek_type of p) == "comma":
-                _p_advance of p
-                if (_p_peek_type of p) == "rbrace":
-                    break
-                key is _p_parse_expr of p
-                _p_expect of [p, "colon"]
-                val is _p_parse_expr of p
-                append of [pairs, [key, val]]
+            if (_p_peek_type of p) != "comma":
+                break
+            _p_advance of p
         _p_expect of [p, "rbrace"]
+        set_at of [p, 2, line]
         return _p_postfix_full of [p, ["dict", pairs]]
 
-    throw of f"parse error: unexpected token {tt} '{_p_peek_val of p}'"
+    throw of f"parse error: unexpected token {tt} ('{_p_peek_val of p}') at line {(_p_cur of p)[2]}"
 
 define eigen_parse(tokens) as:
     p is _parser_new of tokens
@@ -1773,709 +1996,24 @@ define eigen_parse(tokens) as:
             throw of ("ouroboros: unexpected token '" + (str of (_p_peek_type of p)) + "' at top level (line " + (str of ((_p_cur of p)[2])) + ")")
     return ["block", stmts]
 
-# ============================================================
-# Evaluator
-# ============================================================
-
-define _env_new(parent) as:
-    return [[], parent]
-
-define _env_get(env, name) as:
-    bindings is env[0]
-    for i in range of (len of bindings):
-        if bindings[i][0] == name:
-            return bindings[i][1]
-    if env[1] != null:
-        return _env_get of [env[1], name]
-    return null
-
-define _env_set(env, name, val) as:
-    bindings is env[0]
-    for i in range of (len of bindings):
-        if bindings[i][0] == name:
-            set_at of [bindings, i, [name, val]]
-            return null
-    if env[1] != null:
-        parent_val is _env_get of [env[1], name]
-        if parent_val != null:
-            _env_set of [env[1], name, val]
-            return null
-    # New binding in current scope
-    append of [bindings, [name, val]]
-    return null
-
-define _env_set_local(env, name, val) as:
-    bindings is env[0]
-    for i in range of (len of bindings):
-        if bindings[i][0] == name:
-            set_at of [bindings, i, [name, val]]
-            return null
-    append of [bindings, [name, val]]
-    return null
-
-# Return / break / continue mechanism — global flags
-_eigen_returning is 0
-_eigen_return_val is null
-_eigen_breaking is 0
-_eigen_continuing is 0
-
-# Debug hook support — set via eigen_set_hook to intercept each statement
-_eigen_debug_hook is null
-_eigen_current_line is 0
-
-define eigen_set_hook(hook) as:
-    _eigen_debug_hook is hook
-
-# Observer state per binding: [name, value, obs_count, entropy, prev_entropy, dH]
-# For simplicity, we store observer metadata in a separate dict keyed by name.
-_eigen_obs is {}
-
-define _compute_entropy(val) as:
-    t is type of val
-    if t == "num":
-        x is abs of val
-        if (x == 0) or (x == 1):
+# Does this loop condition ask a bare predicate? Such a loop also stops when
+# nothing has changed for a while (compiler.c: cond_is_observer_based).
+# `converged of x` names its variable and doesn't count.
+define eigen_asks_last(cond) as:
+    local kind is cond[0]
+    if kind == "predicate":
+        return 1
+    if kind == "unary":
+        return eigen_asks_last of (cond[2])
+    if (kind == "binop") or (kind == "call"):
+        local left is cond[1]
+        local right is cond[2]
+        if kind == "binop":
+            left is cond[2]
+            right is cond[3]
+        elif (left[0] == "predicate") and (right[0] == "ident"):
             return 0
-        p is 1.0 / (1.0 + x)
-        if (p <= 0) or (p >= 1):
-            return 0
-        return 0 - (p * ((log of p) / (log of 2)) + (1 - p) * ((log of (1 - p)) / (log of 2)))
-    if t == "str":
-        slen is len of val
-        if slen == 0:
-            return 0
-        return (log of (slen + 1)) / (log of 2)
-    if t == "list":
-        llen is len of val
-        if llen == 0:
-            return 0
-        return (log of (llen + 1)) / (log of 2)
-    if t == "dict":
-        dk is keys of val
-        dlen is len of dk
-        if dlen == 0:
-            return 0
-        return (log of (dlen + 1)) / (log of 2)
+        if (eigen_asks_last of left) == 1:
+            return 1
+        return eigen_asks_last of right
     return 0
-
-define _update_observer(name, val) as:
-    new_entropy is _compute_entropy of val
-    if (has_key of [_eigen_obs, name]):
-        old is _eigen_obs[name]
-        obs_count is old[0] + 1
-        prev_ent is old[1]
-        dH is new_entropy - prev_ent
-        dict_set of [_eigen_obs, name, [obs_count, new_entropy, dH, old[3]]]
-    else:
-        dict_set of [_eigen_obs, name, [1, new_entropy, 0, 0]]
-    return null
-
-define _get_observer(name) as:
-    if (has_key of [_eigen_obs, name]):
-        return _eigen_obs[name]
-    return [0, 0, 0, 0]
-
-# Apply a base binary operator to two already-evaluated values (used by the
-# compound index-assignment desugar; mirrors the binop evaluation below).
-define _apply_binop(op, left, right) as:
-    if op == "+":
-        # Delegate type checking to the byte-exact oracle.  In particular,
-        # mixed string addition raises instead of implicitly stringifying.
-        return left + right
-    if op == "-":
-        return left - right
-    if op == "*":
-        return left * right
-    if op == "/":
-        return left / right
-    if op == "//":
-        return left // right
-    if op == "%":
-        return left % right
-    if op == "&":
-        return left & right
-    if op == "|":
-        return left | right
-    if op == "^":
-        return left ^ right
-    if op == "<<":
-        return left << right
-    if op == ">>":
-        return left >> right
-    throw of f"unsupported compound operator {op}"
-
-define eigen_eval(node, env) as:
-    if node == null:
-        return null
-    ntype is node[0]
-
-    # Unwrap _line wrapper (line-number annotation from parser)
-    if ntype == "_line":
-        _eigen_current_line is node[1]
-        return eigen_eval of [node[2], env]
-
-    if ntype == "num":
-        return node[1]
-    if ntype == "str":
-        return node[1]
-    if ntype == "null":
-        return null
-    if ntype == "bool":
-        return node[1] == 1
-
-    if ntype == "ident":
-        val is _env_get of [env, node[1]]
-        if val == null:
-            # Lookup represents both an absent binding and a bound null as null.
-            return null
-        return val
-
-    if ntype == "assign":
-        val is eigen_eval of [node[2], env]
-        # 4th element = local_only marker (`local NAME is e`): bind in the
-        # CURRENT scope only, never walk to an outer binding.
-        if (len of node) >= 4:
-            _env_set_local of [env, node[1], val]
-        else:
-            _env_set of [env, node[1], val]
-        _update_observer of [node[1], val]
-        return val
-
-    if ntype == "binop":
-        op is node[1]
-        # #1637 (EigenScript#1647): value-returning short-circuit, as the C
-        # VM does (and lib/eigen.eigs): `a and b` is a when a is falsy, else
-        # b; `a or b` is a when a is truthy, else b. `if X:` is the host VM's
-        # own truthiness, so the falsy set matches exactly. The old arms
-        # collapsed the result to 1/0 and tested `left == 0`, which now
-        # raises on a bool left operand.
-        if op == "and":
-            left is eigen_eval of [node[2], env]
-            if left:
-                return eigen_eval of [node[3], env]
-            return left
-        if op == "or":
-            left is eigen_eval of [node[2], env]
-            if left:
-                return left
-            return eigen_eval of [node[3], env]
-        left is eigen_eval of [node[2], env]
-        right is eigen_eval of [node[3], env]
-        if op == "+":
-            return left + right
-        if op == "-":
-            return left - right
-        if op == "*":
-            return left * right
-        if op == "/":
-            return left / right
-        if op == "//":
-            return left // right
-        if op == "%":
-            return left % right
-        # #1637: the host's own comparison -- a bool, with the C VM's raise on
-        # bool-vs-number equality and on ordering bools.
-        if op == "==":
-            return left == right
-        if op == "!=":
-            return left != right
-        if op == "<":
-            return left < right
-        if op == ">":
-            return left > right
-        if op == "<=":
-            return left <= right
-        if op == ">=":
-            return left >= right
-
-    if ntype == "unary":
-        operand is eigen_eval of [node[2], env]
-        if node[1] == "-":
-            return 0 - operand
-        if node[1] == "not":
-            return not operand
-
-    if ntype == "call":
-        # The parser deliberately represents the named predicate form as a
-        # call so codegen can select PREDICATE_NAME/SLOT.  Intercept it before
-        # evaluating the callee: a predicate node evaluates to a bool, which
-        # is not callable.
-        local _pcal is node[1]
-        if ((_pcal[0] == "predicate") and (node[2][0] == "ident")):
-            return (_pred_bridges[_pcal[1]]) of (eigen_eval of [node[2], env])
-        # Reserved observer forms (E005, #1102): the parser only lets
-        # `report`/`report_value` through as the callee of `of <ident>`, and
-        # the C builtin can no longer be named as a value to bridge into
-        # this env. The meta-evaluator keeps no assignment history, so it
-        # refuses loudly instead of answering a made-up band.
-        local _rcal is node[1]
-        if ((type of _rcal) == "list") and ((len of _rcal) > 1):
-            if (_rcal[0] == "ident") and ((_rcal[1] == "report") or (_rcal[1] == "report_value")):
-                throw of ("ouroboros meta-evaluator: '" + (_rcal[1]) + " of' is a reserved observer form with no observer history here (EigenScript#1102)")
-        fn is eigen_eval of [node[1], env]
-        arg is eigen_eval of [node[2], env]
-        # Check for eigen function (meta-interpreter defined)
-        if (type of fn) == "list":
-            if (len of fn) >= 4:
-                if fn[0] == "__eigen_fn__":
-                    # fn is [__eigen_fn__, name, params, body, defaults?]
-                    params is fn[2]
-                    body is fn[3]
-                    call_env is _env_new of env
-                    bound_n is 0
-                    if (len of params) > 1:
-                        if (type of arg) == "list":
-                            for pi in range of (len of params):
-                                if pi < (len of arg):
-                                    _env_set_local of [call_env, params[pi], arg[pi]]
-                                    bound_n is bound_n + 1
-                    else:
-                        _env_set_local of [call_env, params[0], arg]
-                        bound_n is 1
-                    # Trailing parameter defaults: fill slots the caller did
-                    # not supply (missing args only — an explicit null stays
-                    # null), evaluated at call time in the callee env.
-                    if (len of fn) >= 5:
-                        fdefs is fn[4]
-                        for pi in range of (len of params):
-                            if (pi >= bound_n) and (pi < (len of fdefs)):
-                                if fdefs[pi] != null:
-                                    _env_set_local of [call_env, params[pi], eigen_eval of [fdefs[pi], call_env]]
-                    _eigen_returning is 0
-                    result is _eval_block of [body, call_env]
-                    if _eigen_returning == 1:
-                        _eigen_returning is 0
-                        return _eigen_return_val
-                    return result
-        # C builtin — call it directly through the host runtime
-        return fn of arg
-
-    if ntype == "list":
-        elems is node[1]
-        result is []
-        for i in range of (len of elems):
-            append of [result, eigen_eval of [elems[i], env]]
-        return result
-
-    if ntype == "dict":
-        pairs is node[1]
-        result is {}
-        for i in range of (len of pairs):
-            pair is pairs[i]
-            k is eigen_eval of [pair[0], env]
-            v is eigen_eval of [pair[1], env]
-            dict_set of [result, str of k, v]
-        return result
-
-    if ntype == "index":
-        target is eigen_eval of [node[1], env]
-        idx is eigen_eval of [node[2], env]
-        return target[idx]
-
-    if ntype == "dot":
-        target is eigen_eval of [node[1], env]
-        key is node[2]
-        if (type of target) == "dict":
-            if (has_key of [target, key]):
-                return target[key]
-            return null
-        throw of f"cannot access .{key} on {type of target}"
-
-    if ntype == "dot_assign":
-        target is eigen_eval of [node[1], env]
-        key is node[2]
-        if (len of node) >= 5:
-            val is _apply_binop of [node[4], target[key], eigen_eval of [node[3], env]]
-        else:
-            val is eigen_eval of [node[3], env]
-        if (type of target) == "dict":
-            dict_set of [target, key, val]
-            return val
-        throw of f"cannot assign .{key} on {type of target}"
-
-    if ntype == "index_assign":
-        target is eigen_eval of [node[1], env]
-        idx is eigen_eval of [node[2], env]
-        val is eigen_eval of [node[3], env]
-        # Compound form (5th element = base op): target/index evaluated once,
-        # read-modify-write, mirroring C's OP_DUP2 lowering.
-        if (len of node) >= 5:
-            val is _apply_binop of [node[4], target[idx], val]
-        if (type of target) == "list":
-            set_at of [target, idx, val]
-            return val
-        if (type of target) == "dict":
-            dict_set of [target, str of idx, val]
-            return val
-        throw of f"cannot index-assign on {type of target}"
-
-    if ntype == "destructure":
-        d_val is eigen_eval of [node[2], env]
-        d_names is node[1]
-        if (type of d_val) != "list":
-            throw of f"destructuring requires a list, got {type of d_val}"
-        if (len of d_val) != (len of d_names):
-            throw of f"destructuring expected list of length {len of d_names}, got {len of d_val}"
-        for di in range of (len of d_names):
-            _env_set of [env, d_names[di], d_val[di]]
-            _update_observer of [d_names[di], d_val[di]]
-        return d_val[(len of d_names) - 1]
-
-    if ntype == "lambda":
-        params is node[1]
-        body_expr is node[2]
-        # Wrap body expression as a return statement
-        body is [["return", body_expr]]
-        # Don't capture env to avoid circular references in value lists
-        return ["__eigen_fn__", "", params, body]
-
-    if ntype == "if":
-        cond is eigen_eval of [node[1], env]
-        if cond:
-            return _eval_block of [node[2], env]
-        else:
-            return _eval_block of [node[3], env]
-
-    if ntype == "loop":
-        result is null
-        max_iter is 1000000
-        running is 1
-        loop while (max_iter > 0) and (running == 1):
-            cond is eigen_eval of [node[1], env]
-            if not cond:
-                running is 0
-            else:
-                result is _eval_block of [node[2], env]
-                if _eigen_returning == 1:
-                    return result
-                if _eigen_breaking == 1:
-                    _eigen_breaking is 0
-                    running is 0
-                elif _eigen_continuing == 1:
-                    _eigen_continuing is 0
-                max_iter is max_iter - 1
-        return result
-
-    if ntype == "for":
-        var_name is node[1]
-        iter is eigen_eval of [node[2], env]
-        result is null
-        for i in range of (len of iter):
-            _env_set_local of [env, var_name, iter[i]]
-            result is _eval_block of [node[3], env]
-            if _eigen_returning == 1:
-                return result
-            if _eigen_breaking == 1:
-                _eigen_breaking is 0
-                break
-            if _eigen_continuing == 1:
-                _eigen_continuing is 0
-        return result
-
-    if ntype == "func":
-        name is node[1]
-        params is node[2]
-        body is node[3]
-        fn_defaults is []
-        if (len of node) >= 5:
-            fn_defaults is node[4]
-        # Don't capture env to avoid circular references in value lists
-        fn_val is ["__eigen_fn__", name, params, body, fn_defaults]
-        _env_set of [env, name, fn_val]
-        return fn_val
-
-    if ntype == "return":
-        val is eigen_eval of [node[1], env]
-        _eigen_returning is 1
-        _eigen_return_val is val
-        return val
-
-    if ntype == "break":
-        _eigen_breaking is 1
-        return null
-
-    if ntype == "continue":
-        _eigen_continuing is 1
-        return null
-
-    if ntype == "block":
-        return _eval_block of [node[1], env]
-
-    if ntype == "try":
-        try_body is node[1]
-        err_name is node[2]
-        catch_body is node[3]
-        _try_result is null
-        _try_caught is 0
-        try:
-            _try_result is _eval_block of [try_body, env]
-        catch err:
-            _try_caught is 1
-            catch_env is _env_new of env
-            _env_set_local of [catch_env, err_name, err]
-            _try_result is _eval_block of [catch_body, catch_env]
-        return _try_result
-
-    if ntype == "match":
-        val is eigen_eval of [node[1], env]
-        cases is node[2]
-        for ci in range of (len of cases):
-            case_pair is cases[ci]
-            pattern is case_pair[0]
-            case_body is case_pair[1]
-            if pattern == null:
-                # Wildcard — always matches
-                return _eval_block of [case_body, env]
-            pat_val is eigen_eval of [pattern, env]
-            if val == pat_val:
-                return _eval_block of [case_body, env]
-        return null
-
-    if ntype == "import":
-        mod_name is node[1]
-        # Use load_file to load lib/NAME.eigs, then run it in isolated env
-        path is "lib/" + mod_name + ".eigs"
-        try:
-            source is read_text of path
-        catch err:
-            throw of f"import: module '{mod_name}' not found"
-        # Imported modules start with a fresh builtin environment.
-        mod_tokens is eigen_tokenize of source
-        mod_ast is eigen_parse of mod_tokens
-        mod_env is _env_new of (_make_default_env of null)
-        eigen_eval of [mod_ast, mod_env]
-        # Collect bindings into a dict
-        mod_dict is {}
-        mod_bindings is mod_env[0]
-        for mi in range of (len of mod_bindings):
-            bname is mod_bindings[mi][0]
-            bval is mod_bindings[mi][1]
-            # Skip private names starting with _
-            if (len of bname) > 0:
-                first_char is char_at of [bname, 0]
-                if first_char != "_":
-                    dict_set of [mod_dict, bname, bval]
-        _env_set of [env, mod_name, mod_dict]
-        return mod_dict
-
-    if ntype == "listcomp":
-        expr_node is node[1]
-        var_name is node[2]
-        iter is eigen_eval of [node[3], env]
-        filter_node is node[4]
-        result is []
-        for i in range of (len of iter):
-            comp_env is _env_new of env
-            _env_set_local of [comp_env, var_name, iter[i]]
-            if filter_node != null:
-                cond is eigen_eval of [filter_node, comp_env]
-                if not cond:
-                    continue
-            val is eigen_eval of [expr_node, comp_env]
-            append of [result, val]
-        return result
-
-    if ntype == "unobserved":
-        # Execute the body — meta-interpreter just runs it normally
-        return _eval_block of [node[1], env]
-
-    if ntype == "interrogate":
-        kind is node[1]
-        target is eigen_eval of [node[2], env]
-        # kind: 0=what, 1=who, 2=when, 3=where, 4=why, 5=how
-        if kind == 0:
-            # what: value / magnitude
-            if (type of target) == "num":
-                return target
-            if (type of target) == "str":
-                return len of target
-            if (type of target) == "list":
-                return len of target
-            return 0
-        if kind == 1:
-            # who: name / type
-            if node[2][0] == "ident":
-                return node[2][1]
-            return type of target
-        if kind == 2:
-            # when: observation count
-            if node[2][0] == "ident":
-                obs is _get_observer of node[2][1]
-                return obs[0]
-            return 0
-        if kind == 3:
-            # where: entropy
-            if node[2][0] == "ident":
-                obs is _get_observer of node[2][1]
-                return obs[1]
-            return _compute_entropy of target
-        if kind == 4:
-            # why: dH (entropy change)
-            if node[2][0] == "ident":
-                obs is _get_observer of node[2][1]
-                return obs[2]
-            return 0
-        if kind == 5:
-            # how: stability score
-            if node[2][0] == "ident":
-                obs is _get_observer of node[2][1]
-                ent is obs[1]
-                prior is obs[3]
-                initial is prior
-                if initial <= 0:
-                    initial is 1.0
-                if ent > 0:
-                    return 1.0 - (ent / initial)
-                return 1.0
-            return 1.0
-        return 0
-
-    # Ask the host observer predicates through fresh parameter bindings.  The
-    # meta-evaluator does not own a host trajectory, so this gives the VM's
-    # false verdict for the incomplete window rather than inventing entropy
-    # and dH values.  It also preserves the VM's distinct bool result type.
-    if ntype == "predicate":
-        return (_pred_bridges[node[1]]) of null
-
-    return null
-
-define _eval_block(stmts, env) as:
-    result is null
-    for i in range of (len of stmts):
-        stmt is stmts[i]
-        # Unwrap _line wrapper to extract line number
-        if (type of stmt) == "list":
-            if (len of stmt) >= 3:
-                if stmt[0] == "_line":
-                    _eigen_current_line is stmt[1]
-                    stmt is stmt[2]
-        # Call debug hook if set
-        if _eigen_debug_hook != null:
-            _eigen_debug_hook of [stmt, env]
-        result is eigen_eval of [stmt, env]
-        if _eigen_returning == 1:
-            return result
-        if _eigen_breaking == 1:
-            return result
-        if _eigen_continuing == 1:
-            return result
-    return result
-
-# ============================================================
-# Built-in functions for the meta-circular environment
-# ============================================================
-
-# Value-only bridges for the reserved observer forms, in _predicates
-# order.  Keeping them as syntax inside lambdas avoids treating a predicate
-# verdict as a first-class callable.
-_pred_bridges is [(v) => converged of v, (v) => stable of v, (v) => improving of v, (v) => oscillating of v, (v) => diverging of v, (v) => equilibrium of v, (v) => chaotic of v]
-
-define _make_default_env as:
-    env is _env_new of null
-    # Bridge ALL C builtins into the meta-interpreter's environment.
-    # Since we're running inside the C runtime, these names resolve to
-    # VAL_BUILTIN values. The evaluator's "call" handler calls them
-    # with `fn of arg` which the C runtime handles natively.
-    _env_set_local of [env, "print", print]
-    _env_set_local of [env, "write", write]
-    _env_set_local of [env, "flush", flush]
-    _env_set_local of [env, "len", len]
-    _env_set_local of [env, "str", str]
-    _env_set_local of [env, "_#fstr", str]
-    _env_set_local of [env, "num", num]
-    _env_set_local of [env, "append", append]
-    _env_set_local of [env, "type", type]
-    # `report` is NOT bridged: since v0.43.0 (#1102) naming it as a value is
-    # parse error E005 in this very file. The evaluator's call arm answers
-    # the reserved forms itself (see eigen_eval "call").
-    _env_set_local of [env, "assert", assert]
-    _env_set_local of [env, "throw", throw]
-    _env_set_local of [env, "keys", keys]
-    _env_set_local of [env, "values", values]
-    _env_set_local of [env, "has_key", has_key]
-    _env_set_local of [env, "dict_set", dict_set]
-    _env_set_local of [env, "dict_remove", dict_remove]
-    _env_set_local of [env, "observe", observe]
-    _env_set_local of [env, "contains", contains]
-    _env_set_local of [env, "starts_with", starts_with]
-    _env_set_local of [env, "ends_with", ends_with]
-    _env_set_local of [env, "split", split]
-    _env_set_local of [env, "trim", trim]
-    _env_set_local of [env, "str_replace", str_replace]
-    _env_set_local of [env, "str_lower", str_lower]
-    _env_set_local of [env, "str_upper", str_upper]
-    _env_set_local of [env, "char_at", char_at]
-    _env_set_local of [env, "index_of", index_of]
-    _env_set_local of [env, "join", join]
-    _env_set_local of [env, "concat", concat]
-    _env_set_local of [env, "range", range]
-    _env_set_local of [env, "abs", abs]
-    _env_set_local of [env, "floor", floor]
-    _env_set_local of [env, "ceil", ceil]
-    _env_set_local of [env, "round", round]
-    _env_set_local of [env, "min", min]
-    _env_set_local of [env, "max", max]
-    _env_set_local of [env, "sin", sin]
-    _env_set_local of [env, "cos", cos]
-    _env_set_local of [env, "tan", tan]
-    _env_set_local of [env, "asin", asin]
-    _env_set_local of [env, "acos", acos]
-    _env_set_local of [env, "atan", atan]
-    _env_set_local of [env, "atan2", atan2]
-    _env_set_local of [env, "log", log]
-    _env_set_local of [env, "exp", exp]
-    _env_set_local of [env, "sqrt", sqrt]
-    _env_set_local of [env, "pow", pow]
-    _env_set_local of [env, "pi", pi]
-    _env_set_local of [env, "random", random]
-    _env_set_local of [env, "random_int", random_int]
-    _env_set_local of [env, "seed_random", seed_random]
-    _env_set_local of [env, "set_at", set_at]
-    _env_set_local of [env, "get_at", get_at]
-    _env_set_local of [env, "load_file", load_file]
-    _env_set_local of [env, "file_exists", file_exists]
-    _env_set_local of [env, "read_text", read_text]
-    _env_set_local of [env, "write_text", write_text]
-    _env_set_local of [env, "json_encode", json_encode]
-    _env_set_local of [env, "json_decode", json_decode]
-    _env_set_local of [env, "coalesce", coalesce]
-    _env_set_local of [env, "env_get", env_get]
-    _env_set_local of [env, "exec_capture", exec_capture]
-    _env_set_local of [env, "path_join", path_join]
-    _env_set_local of [env, "path_dir", path_dir]
-    _env_set_local of [env, "path_base", path_base]
-    _env_set_local of [env, "path_ext", path_ext]
-    _env_set_local of [env, "mkdir", mkdir]
-    _env_set_local of [env, "ls", ls]
-    _env_set_local of [env, "remove_file", remove_file]
-    _env_set_local of [env, "regex_match", regex_match]
-    _env_set_local of [env, "regex_find", regex_find]
-    _env_set_local of [env, "regex_replace", regex_replace]
-    _env_set_local of [env, "monotonic_ms", monotonic_ms]
-    _env_set_local of [env, "monotonic_ns", monotonic_ns]
-    _env_set_local of [env, "chr", chr]
-    _env_set_local of [env, "try_parse", try_parse]
-    return env
-
-# ============================================================
-# Public API
-# ============================================================
-
-define eigen_run(source) as:
-    # Reset control-flow flags from any previous run
-    _eigen_returning is 0
-    _eigen_return_val is null
-    _eigen_breaking is 0
-    _eigen_continuing is 0
-    tokens is eigen_tokenize of source
-    ast is eigen_parse of tokens
-    env is _make_default_env of null
-    result is eigen_eval of [ast, env]
-    # Capture return value and reset flags
-    if _eigen_returning == 1:
-        result is _eigen_return_val
-    _eigen_returning is 0
-    _eigen_return_val is null
-    _eigen_breaking is 0
-    _eigen_continuing is 0
-    return result

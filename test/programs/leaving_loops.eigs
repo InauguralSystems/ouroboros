@@ -1,0 +1,99 @@
+# `break` and `continue` end what they jump out of: the scope of a `for`, and
+# the handler of a `try`.
+define look() as:
+    return later
+for i in [1, 2, 3]:
+    if i == 2:
+        break
+later is 7
+print of [later, look of []]
+define shown(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return e.message
+define read_i(n) as:
+    return i
+print of (shown of [read_i, 0])
+define nested(n) as:
+    local k is 0
+    for i in [1, 2, 3]:
+        k is k + 1
+        for q in [5, 6]:
+            if q == 5:
+                break
+            k is k + 10
+        if i == n:
+            break
+        if i == 1:
+            continue
+        k is k + 100
+    try:
+        return [k, i]
+    catch e:
+        return [k, e.message]
+print of [nested of 2, nested of 9]
+
+define leaves_try(n) as:
+    local seen is []
+    for i in [1, 2, 3]:
+        try:
+            append of [seen, i]
+            if i == n:
+                break
+            if i == 1:
+                continue
+            append of [seen, "end"]
+        catch e:
+            append of [seen, ["wrong handler", e]]
+    throw of ([seen, "outside"])
+define caught_by(n) as:
+    try:
+        return leaves_try of n
+    catch e:
+        return e
+print of [caught_by of 2, caught_by of 9]
+define leaves_two(n) as:
+    local seen is []
+    for i in [1, 2]:
+        for q in [1, 2]:
+            try:
+                try:
+                    if q == n:
+                        break
+                    append of [seen, [i, q]]
+                catch e:
+                    append of [seen, "inner"]
+            catch e:
+                append of [seen, "outer"]
+        local k is 0
+        loop while k < 5:
+            k is k + 1
+            try:
+                if k < 3:
+                    continue
+                break
+            catch e:
+                append of [seen, "loop"]
+        append of [seen, k]
+    try:
+        throw of "late"
+    catch e:
+        append of [seen, e]
+    return seen
+print of [leaves_two of 1, leaves_two of 2]
+for i in [1, 2, 3]:
+    makes is (q) => q + i
+    if i == 2:
+        break
+print of (makes of 5)
+define captures(n) as:
+    local kept is []
+    for i in [1, 2, 3, 4]:
+        append of [kept, (q) => q + i]
+        if i == n:
+            break
+        if i == 1:
+            continue
+    return [f of 10 for f in kept]
+print of [captures of 2, captures of 9]

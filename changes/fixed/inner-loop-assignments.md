@@ -1,0 +1,1 @@
+- In compiled functions, a `catch` or inner loop that assigns the variable of the loop around it could lose the assignment. This happened if a loop further out uses the same name and has a lambda in its body that reads a module variable: `for b in [7]:` with `b is 9` in a `catch` in it, all inside such a loop over `b`, printed 7.

@@ -1,0 +1,17 @@
+# A text that the compiler can read gives a builtin's name to a function of its own that
+# asks a bare predicate, and to a variable. The functions of the program that call these
+# keep what the answer needs. They didn't, and the answer was `false`.
+eval of "define str(a) as:\n    return converged\nupper is str"
+define from_text(n) as:
+    for i in range of 150:
+        k is n
+    return str of 1
+define by_variable(n) as:
+    for i in range of 150:
+        k is n
+    return upper of "a"
+define moves(n) as:
+    for i in range of 150:
+        k is i
+    return [str of 1, upper of "a"]
+print of [from_text of 5, by_variable of 5, moves of 5]

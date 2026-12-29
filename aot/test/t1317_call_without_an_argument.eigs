@@ -1,0 +1,22 @@
+# `f of []` passes nothing. An interpreted function whose only parameter has a
+# default got the empty list from compiled code instead of the default.
+if 1 == 1:
+    load_file of "_t1317_defaults.eigs"
+nothing is []
+define calls(f) as:
+    return [f of [], f of ([]), f of nothing, f of null, f of 5, f of [5], f of ([5])]
+print of (calls of one)
+print of (calls of plain)
+print of [one of [], one of nothing, plain of [], none of [], both of [], both of 3]
+print of [two of 1, two of [1], two of ([1]), two of ([])]
+print of [table[0] of [], tools.one of [], table[1] of [], tools.plain of []]
+print of [dispatch of [table, 0, nothing], dispatch of [table, 0, ([])], dispatch of [table, 1, nothing]]
+print of [counted of [], counted of [], counted of nothing]
+define through(f, x) as:
+    return f of x
+print of [through of [one, []], through of [one, null]]
+try:
+    print of (two of [])
+catch e:
+    print of e.message
+print of (sort_by of [[3, 1, 2], one])

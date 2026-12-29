@@ -1,0 +1,28 @@
+# A branch loads a file which is also compiled in further down: until its `define`
+# has run there, a function's name means what the branch made.
+define early(x) as:
+    try:
+        return step of x
+    catch e:
+        return e.message
+print of (early of 1)
+if 1 == 1:
+    load_file of "data/t1260/lib.eigs"
+    print of (early of 2)
+print of (step of 3)
+define load_again() as:
+    load_file of "data/t1260/lib.eigs"
+    return step of 4
+print of (load_again of [])
+load_file of "data/t1260/lib.eigs"
+print of [early of 5, step of 6, load_again of []]
+
+# Another file gives the name another function.
+define early_scale(x) as:
+    return scale of x
+if 1 == 1:
+    load_file of "data/t1260/other.eigs"
+print of [early_scale of 2, scale of 3]
+define scale(x) as:
+    return x * 2
+print of [early_scale of 2, scale of 3]

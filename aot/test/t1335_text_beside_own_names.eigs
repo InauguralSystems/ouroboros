@@ -1,0 +1,63 @@
+# Texts that are put together at run time, in functions with variables of their own.
+# Such a text may use every name that isn't one of them, and names of its own.
+x is 3
+y is [1, 2]
+note is {"x": 5, "item": 6}
+define calc(expr, a) as:
+    local r is eval of expr
+    return [r, a]
+print of (calc of ["x + 1", 7])
+print of (calc of ["note.x + note[\"item\"]", 7])
+print of (calc of ["\"a and \" + \"expr\"", 7])
+# names that belong to the text: its functions' parameters, its loops' variables
+print of (calc of ["((a) => a * 2) of 4", 7])
+print of (calc of ["[a * 2 for a in y]", 7])
+print of (calc of ["for a in y:\n    y[0] is a\ny", 7])
+print of (calc of ["define twice(a) as:\n    return a * 2\ntwice of 5", 7])
+print of (calc of ["try:\n    throw of \"no\"\ncatch a:\n    x is a\nx", 7])
+print of x
+# A text gives a variable of the program another value, or makes one.
+define store(name, value) as:
+    eval of (name + " is " + (str of value))
+    return 0
+store of ["x", 8]
+store of ["fresh", 9]
+print of x
+try:
+    print of fresh
+catch e:
+    print of e.message
+# Another function's variables aren't those of the running call.
+define helper(n) as:
+    local x is n
+    return eval of ("ne" + "xt of 1")
+define next(k) as:
+    return [k, x]
+print of (helper of 5)
+# An assignment without `local` gives the program's variable a value, if there is one.
+# If not, it makes one for the function, and the text finds that.
+if (len of "ab") == 3:
+    width is 1
+size is 40
+define shared(n, expr) as:
+    if n == 1:
+        width is n + 0.5
+        size is width
+    try:
+        return [eval of expr, width, size]
+    catch e:
+        return e.message
+print of [shared of [1, "width"], shared of [2, "width"], shared of [2, "width is 4\nwidth"]]
+print of [shared of [1, "width is [width]\n1"], shared of [1, "local width is 4\nwidth"]]
+print of [shared of [2, "width is size\nsize is 41"], size]
+# The same through values
+run is eval
+define through(f, code) as:
+    local extra is 1
+    return [f of code, extra]
+print of (through of [run, "x * 2"])
+print of (through of [((s) => eval of s), "size + 1"])
+print of (dispatch of [[run], 0, "size + 2"])
+define many(codes) as:
+    return [run of c for c in codes]
+print of (many of (["1 + 1", "size", "\"codes of c\""]))

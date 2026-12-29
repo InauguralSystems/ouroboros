@@ -1,0 +1,1 @@
+- A function parameter that gets an integer in one call and a float in another keeps the integer when the function assigns the parameter to a variable and a number to the parameter. The compiled program printed `2.0` for `2`, and stopped when such a parameter held a text.

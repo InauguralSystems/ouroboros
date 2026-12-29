@@ -1,0 +1,4 @@
+define moves(k) as:
+    return eval of "import _t1227_asks\n_t1227_asks.asked"
+define moves_by_default(k is (eval of "import _t1227_asks\n_t1227_asks.asked")) as:
+    return k

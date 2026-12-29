@@ -1,0 +1,120 @@
+# Functions that use the name of a builtin, `max`, as a variable. The file is
+# loaded and imported.
+top is 4
+define local_reads_builtin(n) as:
+    define inner(k) as:
+        local max is [type of max, k]
+        return max
+    return inner of n
+define local_after_builtin(n) as:
+    define inner(k) as:
+        out is [type of max]
+        local max is k
+        append of [out, max]
+        return out
+    return [inner of n, type of max]
+define local_after_module(n) as:
+    define inner(k) as:
+        out is [top]
+        local top is k
+        append of [out, top]
+        return out
+    return [inner of n, top]
+define local_after_outer(n) as:
+    max is 5
+    define inner(k) as:
+        out is [max]
+        local max is k
+        append of [out, max]
+        return out
+    return [inner of n, max]
+define loop_in_nested(n) as:
+    define inner(k) as:
+        out is [type of max]
+        for max in [1, 2]:
+            append of [out, max]
+        append of [out, type of max]
+        return out
+    return inner of n
+define default_reads_builtin(n) as:
+    define inner(k, z is type of max) as:
+        local max is k
+        return [z, max]
+    return inner of n
+define handler_in_nested(n) as:
+    define inner(k) as:
+        out is [type of max]
+        try:
+            throw of "x"
+        catch max:
+            append of [out, max]
+        append of [out, type of max]
+        return out
+    return inner of n
+define plain_loop(n) as:
+    out is []
+    for max in [1, 2]:
+        append of [out, [max, n]]
+    append of [out, type of max]
+    return out
+define loop_over_parameter(max) as:
+    out is []
+    for max in [1, 2]:
+        append of [out, max]
+    append of [out, max]
+    return out
+define loop_in_handler(n) as:
+    out is []
+    try:
+        throw of "caught"
+    catch max:
+        for max in [1, 2]:
+            append of [out, max]
+        append of [out, max]
+    append of [out, type of max]
+    return out
+define loop_in_loop(n) as:
+    out is []
+    for max in [1, 2]:
+        for max in [3]:
+            append of [out, max]
+        append of [out, max]
+    append of [out, [max for max in [6]]]
+    append of [out, type of max]
+    return out
+define loop_assigns(n) as:
+    out is []
+    for max in [1, 2]:
+        max is max + 10
+        append of [out, max]
+    append of [out, type of max]
+    return out
+define handler_and_loop_in_nested(n) as:
+    define inner(k) as:
+        out is []
+        try:
+            throw of "caught"
+        catch max:
+            for max in [1, 2]:
+                append of [out, max]
+            append of [out, max]
+        append of [out, type of max]
+        return out
+    return inner of n
+define loop_assigns_in_nested(n) as:
+    define inner(k) as:
+        out is []
+        for max in [1, 2]:
+            max is max + k
+            append of [out, max]
+        append of [out, max of [4, 5]]
+        return out
+    return [inner of n, max of [7, 8]]
+define loop_continues(n) as:
+    out is []
+    for max in range of 3:
+        if max == 1:
+            continue
+        append of [out, max]
+    append of [out, max of [7, 8]]
+    return out

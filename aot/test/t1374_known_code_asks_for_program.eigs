@@ -1,0 +1,17 @@
+# The file's function calls one of this program that asks a bare predicate, and the
+# compiler can read the file. So the function here that calls the file's keeps what the
+# answer needs. It didn't, and the answer was `false`. (Nothing else may ask here: then
+# every function keeps it.)
+define ask(a) as:
+    return converged
+if 1 == 1:
+    load_file of "_t1374_via.eigs"
+define through_file(n) as:
+    for i in range of 150:
+        k is n
+    return via of 1
+define moves(n) as:
+    for i in range of 150:
+        k is i
+    return via of 1
+print of [through_file of 5, moves of 5]

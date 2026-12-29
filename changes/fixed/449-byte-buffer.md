@@ -1,0 +1,1 @@
+- Compiled programs can read, write, slice and loop over a `byte_buffer`, with the VM's values and errors. Every such use stopped with `cannot index byte_buffer`, and DMG with it (#449).

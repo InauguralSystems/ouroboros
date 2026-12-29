@@ -1,0 +1,3 @@
+define asks(n) as:
+    local v2 is n
+    return prev of v2

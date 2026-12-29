@@ -1,0 +1,3 @@
+eval of "define in_text(x) as:\n    return [\"text\", x]"
+eval of "define setter(n) as:\n    set_by_text is (x) => [\"text\", x]\n    local untouched is n\n    return untouched"
+setter of 1

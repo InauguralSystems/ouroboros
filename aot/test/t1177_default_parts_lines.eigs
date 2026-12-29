@@ -1,0 +1,51 @@
+# Parameter defaults over several lines: which line does an error in a later part
+# name? The second of two defaults that begin on one line doesn't note that line
+# itself on the VM (EigenScript#3322).
+xs is [1, 2]
+define show(name, start, f) as:
+    try:
+        print of [name, f of 0]
+    catch e:
+        print of [name, e.line - start, e.message]
+define or_part(a, b is 1, c is ((a > 0 and a > 5) or
+        len of a)) as:
+    return c
+define and_part(a, b is 1, c is ((len of xs) > 0 and
+        missing)) as:
+    return c
+define filter(a, b is 1, c is [q for q in xs if
+        missing]) as:
+    return c
+define element(a, b is 1, c is [q + "x" for q in xs if
+        q > 0]) as:
+    return c
+define pipe(a, c is ((a < 5 and
+        a) |> len)) as:
+    return c
+define pipe_below(a, c is ((a <
+        5)
+        |> len)) as:
+    return c
+define pipe_sum(a, c is ((a + 1) * 2
+        |> len)) as:
+    return c
+define list_below(a, c is [(a
+        + 1), a[
+        0]]) as:
+    return c
+define empty_dict(a) as:
+    return (a > 5 or ~{
+        })
+define empty_list(a) as:
+    return [-[
+        ] for q in [1]]
+show of ["or", 10, (q) => or_part of 1]
+show of ["and", 13, (q) => and_part of 1]
+show of ["filter", 16, (q) => filter of 1]
+show of ["element", 19, (q) => element of 1]
+show of ["pipe", 22, (q) => pipe of 1]
+show of ["pipe below", 25, (q) => pipe_below of 1]
+show of ["pipe sum", 29, (q) => pipe_sum of 1]
+show of ["list below", 32, (q) => list_below of 1]
+show of ["empty dict", 36, (q) => empty_dict of 1]
+show of ["empty list", 39, (q) => empty_list of 1]

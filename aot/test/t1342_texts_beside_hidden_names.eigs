@@ -1,0 +1,48 @@
+# The function runs a text that is put together at run time. In compiled code such a text
+# can't find the function's variable `x`, so a text that uses it stops the program
+# (rtrefuse/). These use an `x` of their own, or none.
+define run_text(x, code) as:
+    return eval of code
+print of (run_text of [1, "define own(x) as:\n    return eval of \"x + 1\"\nown of 4"])
+print of (run_text of [2, "define own(k) as:\n    local x is k * 2\n    return x\nown of 4"])
+print of (run_text of [3, "define own(x, y is x * 2) as:\n    return y\nown of 4"])
+print of (run_text of [4, "((x) => x + 1) of 5"])
+print of (run_text of [5, "[x * 2 for x in [1, 2]]"])
+define run_module(_t1342_words, code) as:
+    return eval of code
+print of (run_module of [1, "define own(k) as:\n    import _t1342_words\n    return _t1342_words.v\nown of 4"])
+
+# A question about the past is answered from the history of the name.
+define ask_past(code) as:
+    local x is 1
+    x is 2
+    return eval of code
+print of (ask_past of "what is x at 3")
+print of (ask_past of f"what is x at {21}")
+
+# A lambda that the function doesn't call, with a parameter of that name.
+x is [3, 1, 2]
+define sorted(code) as:
+    local x is eval of code
+    return x
+print of (sorted of "sort_by of [x, (a) => 0 - a]")
+
+# This is the function's variable only until the program has one of that name.
+define early(code) as:
+    w is 1
+    return eval of code
+print of (early of "2")
+w is 100
+print of (early of "w")
+
+# The function gives `y` a value in a branch only. If that doesn't run, the text can
+# make the variable.
+define maybe(n, code) as:
+    if n > 5:
+        local y is n
+    eval of code
+    return y
+y is "outside"
+print of (maybe of [1, "local y is 7"])
+print of (maybe of [1, "y is 8"])
+print of y

@@ -1,0 +1,19 @@
+# 100 calls of a function that text has made, by a function with 1500 calls
+# under it. The VM gets the list of all running calls once, not for every call
+# from there (#482).
+eval of "define plus1(x) as:\n    return x + 1"
+define work(depth, n) as:
+    if depth > 0:
+        return (work of [depth - 1, n]) + 0
+    local total is plus1 of 0
+    if n > 0:
+        file_exists of "/call-cost/begin"
+    local i is 0
+    loop while i < n:
+        total is plus1 of total
+        i is i + 1
+    if n > 0:
+        file_exists of "/call-cost/end"
+    return total
+work of [1500, 0]
+print of (work of [1500, 100])

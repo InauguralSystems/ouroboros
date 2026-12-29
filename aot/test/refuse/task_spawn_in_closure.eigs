@@ -1,0 +1,11 @@
+# EXPECT: AOT: task_spawn --
+# VM: [6, 8]
+# The same in a lambda that captures something. The compiler moves such a lambda
+# out of the program before it looks for `task_spawn`, and noticed it only when it
+# ran.
+define worker(k) as:
+    return k * 2
+fs is []
+for i in range of 2:
+    append of [fs, (x) => task_join of (task_spawn of [worker, x + i])]
+print of [f of 3 for f in fs]

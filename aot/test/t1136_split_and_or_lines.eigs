@@ -1,0 +1,191 @@
+# An `and` or `or` over several lines. The VM jumps over the right side when the
+# left one decides, so an error in what comes next names the left side's line then,
+# and the right side's otherwise (#481).
+define neg_and(s, b) as:
+    v is -(s and
+        b)
+    return v
+define neg_or(s, b) as:
+    v is -(s or
+        b)
+    return v
+define idx(s, b) as:
+    v is (s or
+        b)[0]
+    return v
+define fld(s, b) as:
+    v is (s or
+        b).z
+    return v
+define itr(s, b) as:
+    for q in (s and
+        b):
+        v is q
+    return v
+define cl(s, b) as:
+    v is len of (s and
+        b)
+    return v
+define clo(s, b) as:
+    v is len of (s or
+        b)
+    return v
+define thr(s, b) as:
+    throw of (s or
+        b)
+define add(s, b) as:
+    v is "a" + (s or
+        b)
+    return v
+define add3(s, b) as:
+    v is 1 + (s or
+        b) + "q"
+    return v
+define cmp(s, b) as:
+    v is "a" < (s or
+        b)
+    return v
+define rng(s, b) as:
+    for q in range of (s or
+        b):
+        v is q
+    return 0
+define sl(s, b) as:
+    v is (s or
+        b)[0:1]
+    return v
+define call(s, b) as:
+    v is (s or
+        b) of 1
+    return v
+define bnot(s, b) as:
+    v is ~(s or
+        b)
+    return v
+define arg2(s, b) as:
+    v is abs of (s or
+        b)
+    return v
+define run(f, s, b, name) as:
+    try:
+        f of [s, b]
+        print of f"{name} none"
+    catch e:
+        print of f"{name} {e.line} {e.message}"
+run of [neg_and, "", 1, "neg_and"]
+run of [neg_or, "s", 1, "neg_or"]
+run of [idx, 5, 1, "idx"]
+run of [fld, 5, 1, "fld"]
+run of [itr, 0, 1, "itr"]
+run of [cl, 0, 1, "cl"]
+run of [clo, 5, 1, "clo"]
+run of [add, 5, 1, "add"]
+run of [add3, 5, 1, "add3"]
+run of [cmp, 5, 1, "cmp"]
+run of [rng, "x", 1, "rng"]
+run of [sl, 5, 1, "sl"]
+run of [call, 5, 1, "call"]
+run of [bnot, "5", 1, "bnot"]
+run of [arg2, "5", 1, "arg2"]
+# The same outside functions, and in more places.
+s is "x"
+b is 1
+xs is [1, 2]
+nul is null
+try:
+    v is -(s or
+        b)
+catch e:
+    print of e.line
+try:
+    v is (nul or
+        nul).z
+catch e:
+    print of e.line
+try:
+    v is len of (nul or
+        nul)
+catch e:
+    print of e.line
+try:
+    v is len of (b or
+        nul)
+catch e:
+    print of e.line
+try:
+    if (b or
+            nul) and -(s or
+            nul) > 1:
+        v is 1
+catch e:
+    print of e.line
+try:
+    loop while (b and
+            -(s or
+            nul)):
+        v is 1
+catch e:
+    print of e.line
+try:
+    for q in (b or
+            nul):
+        v is 1
+catch e:
+    print of e.line
+try:
+    throw of (s or
+            nul)
+catch e:
+    print of e
+try:
+    xs[s or
+            nul] is 1
+catch e:
+    print of e.line
+try:
+    v is xs[s or
+            nul]
+catch e:
+    print of e.line
+try:
+    v is xs[0:s or
+            nul]
+catch e:
+    print of e.line
+try:
+    v is f"{len of (b or
+            nul)}"
+catch e:
+    print of e.line
+try:
+    match -(s or
+            nul):
+        case 1:
+            v is 1
+catch e:
+    print of e.line
+try:
+    match 1:
+        case -(s or
+            nul):
+            v is 1
+catch e:
+    print of e.line
+try:
+    v is [len of (b or
+            nul) for q in xs]
+catch e:
+    print of e.line
+define f(a, k is len of (b or
+        nul)) as:
+    return k
+try:
+    v is f of 1
+catch e:
+    print of e.line
+v is ((q) => len of (b or
+        nul))
+try:
+    v of 1
+catch e:
+    print of e.line

@@ -1,0 +1,189 @@
+# An expression over several lines: an error names the line of the part that it is
+# in. The right side of an `and` or `or`, the element and the filter of a
+# comprehension, a compound assignment, what an element or a field gets (#481).
+define one(x) as:
+    return x
+define and_f(a, b, xs) as:
+    if (a > 0 and
+            b + xs[9] > 3):
+        return 1
+    return 0
+define and_g(a, b, xs) as:
+    return (a > 5 or
+        b == len of a)
+define and_h(b, xs) as:
+    return [x for x in xs if (x > 0 and
+        b < xs[x])]
+define neg_f(a, s) as:
+    local v is (a and
+        - s)
+    return v
+define neg_g(a, s) as:
+    if (a > 0 and
+            - s):
+        return 1
+    return 2
+define neg_h(a, s) as:
+    return (a > 5 or
+        ~ s)
+define neg_i(a, s) as:
+    local v is (2 - a and -
+        s)
+    return v
+define comprehension_f(xs, z) as:
+    return [x // (z - x) for x in xs
+        if z > 0]
+define comprehension_g(xs, z) as:
+    return [x + "y" for x in xs
+        if x > 0]
+define comprehension_h(b, xs) as:
+    return [x for x in xs if (x > 0 and
+        b < xs[x])]
+define compound_f(total, a, b) as:
+    total += (a >
+        b)
+    return total
+define compound_g(total, a, b) as:
+    total += (not
+        (a > b))
+    return total
+define compound_h(total, a, b) as:
+    total //= ((a - 1)
+        * b)
+    return total
+define compound_call_line_f(v, d, xs) as:
+    v += (d ==
+        one of xs)
+    return v
+define compound_call_line_g(d, xs) as:
+    local v is 1
+    v += ((d or d) ==
+        one of
+        xs)
+    return v
+define compound_element_bracket_f(w, a, b) as:
+    w.k += [a,
+        b
+    ]
+    return w
+define compound_element_bracket_g(w, a, b) as:
+    w[0] += w[
+        a
+    ]
+    return w
+define store_f(ys, a, b) as:
+    ys[9] is (a <
+        b)
+    return ys
+define store_g(d, a, b) as:
+    d.k is (a >=
+        b)
+    return d
+define store_h(d, a, b) as:
+    d.k is (not
+        (a == b))
+    return d
+define store_i(ys, a, b) as:
+    ys[(a +
+        b) * 9] is 5
+    return ys
+define compare_f(h, xs) as:
+    return (xs
+        < h)
+define compare_g(h, xs) as:
+    if (xs
+            > h):
+        return 1
+    return 2
+try:
+    print of (and_f of [1, 2, [1, 2, 3]])
+catch e:
+    print of ["and_f", e.line, e.message]
+try:
+    print of (and_g of [1, 2, [1, 2, 3]])
+catch e:
+    print of ["and_g", e.line, e.message]
+try:
+    print of (and_h of [1, [1, 2, 3]])
+catch e:
+    print of ["and_h", e.line, e.message]
+try:
+    print of (neg_f of [1, "x"])
+catch e:
+    print of ["neg_f", e.line, e.message]
+try:
+    print of (neg_g of [1, "x"])
+catch e:
+    print of ["neg_g", e.line, e.message]
+try:
+    print of (neg_h of [1, "x"])
+catch e:
+    print of ["neg_h", e.line, e.message]
+try:
+    print of (neg_i of [1, "x"])
+catch e:
+    print of ["neg_i", e.line, e.message]
+try:
+    print of (comprehension_f of [[1, 2, 3], 2])
+catch e:
+    print of ["comprehension_f", e.line, e.message]
+try:
+    print of (comprehension_g of [[1, 2, 3], 2])
+catch e:
+    print of ["comprehension_g", e.line, e.message]
+try:
+    print of (comprehension_h of [1, [1, 2, 3]])
+catch e:
+    print of ["comprehension_h", e.line, e.message]
+try:
+    print of (compound_f of [9, 2, 3])
+catch e:
+    print of ["compound_f", e.line, e.message]
+try:
+    print of (compound_g of [9, 2, 3])
+catch e:
+    print of ["compound_g", e.line, e.message]
+try:
+    print of (compound_h of [9, 1, 3])
+catch e:
+    print of ["compound_h", e.line, e.message]
+try:
+    print of (compound_call_line_f of [1, 2, 3])
+catch e:
+    print of ["compound_call_line_f", e.line, e.message]
+try:
+    print of (compound_call_line_g of [{"k": 1}, [1, 2]])
+catch e:
+    print of ["compound_call_line_g", e.line, e.message]
+try:
+    print of (compound_element_bracket_f of [{"k": 1}, 1, 2])
+catch e:
+    print of ["compound_element_bracket_f", e.line, e.message]
+try:
+    print of (compound_element_bracket_g of [[1, "x"], 1, 2])
+catch e:
+    print of ["compound_element_bracket_g", e.line, e.message]
+try:
+    print of (store_f of [[1, 2], 1, 2])
+catch e:
+    print of ["store_f", e.line, e.message]
+try:
+    print of (store_g of [3, 1, 2])
+catch e:
+    print of ["store_g", e.line, e.message]
+try:
+    print of (store_h of [3, 1, 2])
+catch e:
+    print of ["store_h", e.line, e.message]
+try:
+    print of (store_i of [[1, 2], 1, 2])
+catch e:
+    print of ["store_i", e.line, e.message]
+try:
+    print of (compare_f of [1.5, [1, 2]])
+catch e:
+    print of ["compare_f", e.line, e.message]
+try:
+    print of (compare_g of [1.5, [1, 2]])
+catch e:
+    print of ["compare_g", e.line, e.message]

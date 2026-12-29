@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# The function that the text made runs its text when the call of `pick` is over.
+k is "outside"
+code is "k"
+define pick(k) as:
+    return eval of "(n) => eval of code"
+later is pick of 2
+print of (later of 1)

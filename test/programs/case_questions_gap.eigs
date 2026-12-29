@@ -1,0 +1,41 @@
+# EigenScript#3323: a question or a closure in the pattern of a `case` isn't
+# seen before the code is made: the variable's past isn't kept, and the closures
+# of all passes share one loop variable. Once that is fixed upstream, this
+# program differs: then cg_parts_but_patterns can go.
+define past(n) as:
+    y is 1
+    y is 2
+    match n:
+        case prev of y:
+            return "prev"
+        case when is y:
+            return "when"
+        case _:
+            return "no"
+print of [past of 1, past of 2]
+define with_a_question(n) as:
+    y is 1
+    y is 2
+    match n:
+        case prev of y:
+            return ["prev", (when is y)]
+        case _:
+            return ["no", (when is y)]
+print of [with_a_question of 1, with_a_question of 2]
+kept is []
+define keep(g) as:
+    append of [kept, g]
+    return 1
+for i in [1, 2]:
+    match 1:
+        case (keep of ((z) => i)):
+            t is 1
+define in_a_function(i) as:
+    for i in [3, 4]:
+        match 1:
+            case (keep of ((z) => i)):
+                t is 1
+        print of i
+    return i
+print of (in_a_function of 7)
+print of [(g of 0) for g in kept]

@@ -1,0 +1,121 @@
+# A loop over a name that the function also uses for a buffer, a matrix or a
+# dictionary has a variable of its own. The module sees neither.
+define peek(n) as:
+    return a
+define look(n) as:
+    try:
+        return peek of n
+    catch e:
+        return e.message
+define with_buffer(n) as:
+    local seen is []
+    a is buffer of 2
+    a[1] is 5
+    for a in range of n:
+        append of [seen, [a, look of 0]]
+        a is a + 1
+        append of [seen, a]
+    append of [seen, a]
+    return seen
+print of [with_buffer of 0, with_buffer of 2]
+define with_dict(n) as:
+    local seen is []
+    a is {"k": n}
+    for a in [n, "x", null]:
+        if a == null:
+            break
+        append of [seen, [a, look of 0]]
+    append of [seen, a.k]
+    return seen
+print of [with_dict of 1, with_dict of 2]
+define with_matrix(n) as:
+    local seen is []
+    a is matmul of [[[1, 2], [3, 4]], [[n, 0], [0, 1]]]
+    for a in range of n:
+        append of [seen, [a, look of 0]]
+    append of [seen, a]
+    return seen
+print of [with_matrix of 0, with_matrix of 2]
+define after_error(n) as:
+    local seen is []
+    a is buffer of 1
+    try:
+        for a in range of n:
+            append of [seen, a]
+            if a == 1:
+                throw of "stop"
+    catch e:
+        append of [seen, [a, e]]
+    return seen
+print of [after_error of 1, after_error of 3]
+define maybe(n) as:
+    local seen is []
+    if n < 5:
+        a is buffer of 2
+    for a in range of n:
+        append of [seen, 1]
+    append of [seen, a]
+    return seen
+print of [maybe of 0, maybe of 2]
+define in_loop(n) as:
+    local seen is []
+    for a in range of n:
+        local b is buffer of (a + 1)
+        for b in b:
+            append of [seen, b]
+        append of [seen, len of b]
+    return seen
+print of (in_loop of 3)
+print of (look of 0)
+try:
+    print of a
+catch e:
+    print of e.message
+
+# The same with names that the module holds as a buffer, a matrix or a dictionary.
+b is buffer of 3
+b[0] is 7
+m is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+d is {"k": 1}
+define show(n) as:
+    return [b, m, d]
+define walk_b(n) as:
+    local seen is []
+    for b in range of n:
+        append of [seen, [b, (show of 0)[0]]]
+        b is b + 10
+        append of [seen, [b, (show of 0)[0]]]
+    append of [seen, b[0]]
+    return seen
+print of [walk_b of 0, walk_b of 2]
+define walk_m(n) as:
+    local seen is []
+    for m in ["x", n]:
+        append of [seen, [m, (show of 0)[1]]]
+    append of [seen, m]
+    return seen
+print of (walk_m of 2)
+define walk_d(n) as:
+    local seen is []
+    for d in [[1], [n]]:
+        append of [seen, [d, (show of 0)[2]]]
+    append of [seen, d.k]
+    return seen
+print of (walk_d of 2)
+for b in [1, 2]:
+    print of (show of 0)[0]
+print of b
+for m in b:
+    print of m
+print of m
+define lose(n) as:
+    try:
+        for b in [1, 2]:
+            for d in [b]:
+                if d == n:
+                    throw of "out"
+    catch e:
+        return [b, d, e]
+    return [b, d]
+print of [lose of 2, lose of 3]
+print of [b, d]

@@ -1,0 +1,8 @@
+# Loaded by t1005 after the other file: neither is the main file.
+define shares(n) as:
+    count is n
+    names is [n]
+    table is {"from": n}
+    return [count, names, table]
+define reads(n) as:
+    return [count, len of names, table["from"], items[0]]

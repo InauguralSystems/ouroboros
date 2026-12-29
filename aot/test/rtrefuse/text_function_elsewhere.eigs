@@ -1,0 +1,11 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# Another function calls the one that the text made, and the program names `eval` as a
+# value. The text still belongs to the call that made the function.
+run is eval
+k is "outside"
+define call_it(runner) as:
+    return runner of "k"
+define pick(k) as:
+    local runner is eval of "(code) => eval of code"
+    return call_it of runner
+print of (pick of 2)

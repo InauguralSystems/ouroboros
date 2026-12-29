@@ -1,0 +1,7 @@
+# A package's own eigs.json ends the search for other packages, except for those
+# that are installed beside it: what it needs is put there. Such an import was not
+# found, or it got a module of the standard library that has the same name.
+load_file of "data/t1223/start.eigs"
+print of (t1223_pk.twice of 1)
+print of (t1223_pk.stats_of of [3, 4])
+print of (t1223_pk.at_run_time of 0)

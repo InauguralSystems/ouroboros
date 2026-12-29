@@ -1,0 +1,4 @@
+total is 0
+define add(n) as:
+    total is total + n
+    return total

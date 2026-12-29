@@ -1,0 +1,63 @@
+# A function that `eval` text makes after a `loop while` of its own finds what the last loop
+# of the call left, also if that is one of the compiled function. It had kept the text's.
+run is eval
+define lambda_of(n) as:
+    run of "local k is 0\nloop while k < 5:\n    k is k + 1\nkeep is () => __loop_iterations__"
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return keep of []
+print of (lambda_of of 3)
+define function_of(n, code) as:
+    eval of code
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return last of 1
+print of (function_of of [3, "local k is 0\nloop while k < 5:\n    k is k + 1\ndefine last(a) as:\n    return [a, __loop_iterations__]"])
+held is []
+define in_list(n, code) as:
+    eval of code
+    local i is 0
+    loop while i < n:
+        i is i + 1
+        if i == 2:
+            break
+    return (held[0]) of 1
+print of (in_list of [3, "local k is 0\nloop while k < 5:\n    k is k + 1\nappend of [held, (a) => [a, __loop_iterations__, __loop_exit__]]"])
+define while_it_runs(n) as:
+    local ask is run of "local k is 0\nloop while k < 5:\n    k is k + 1\n() => __loop_iterations__"
+    local out is [ask of []]
+    local i is 0
+    loop while i < n:
+        i is i + 1
+        append of [out, ask of []]
+        for y in [1]:
+            local j is 0
+            loop while j < 9:
+                j is j + 3
+        if i == 2:
+            append of [out, ask of []]
+    append of [out, ask of []]
+    return out
+print of (while_it_runs of 3)
+define two_calls(n) as:
+    local ask is run of "() => __loop_iterations__"
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    if n > 2:
+        return [two_calls of (n - 1), ask of []]
+    return ask of []
+print of (two_calls of 4)
+define in_pass(n) as:
+    local out is []
+    for held in [n, n + 1]:
+        run of "local k is 0\nloop while k < 7:\n    k is k + 1\nkeep is () => [held, __loop_iterations__]"
+        append of [out, keep of []]
+        local i is 0
+        loop while i < held:
+            i is i + 1
+        append of [out, keep of []]
+    return out
+print of (in_pass of 2)

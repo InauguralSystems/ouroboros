@@ -1,5 +1,7 @@
 # Round 77: POSITIVE module-level rowmap fixture -- see t141. Under
 # HEAD this fails gcc (raw names in emit_rowmap).
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 3
 rows is 3
 cols is 4
 src is buffer of 12

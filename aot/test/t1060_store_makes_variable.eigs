@@ -1,0 +1,47 @@
+# An assignment in a function to a variable of the module that doesn't exist
+# yet makes one of the call, also in a program that observes variables: after
+# the call there is nothing by that name.
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+define in_handler(n) as:
+    try:
+        throw of "x"
+    catch a:
+        c is n
+    return c
+define in_branch(n) as:
+    if n > 2:
+        c is [n]
+    return c
+define in_loop(n) as:
+    for i in range of n:
+        c is i
+        d is [c]
+    return [c, d]
+define only_reads(n) as:
+    return [c, d]
+define asks(n) as:
+    try:
+        throw of "x"
+    catch a:
+        c is n
+        c is n + 1
+    return [report of c, c]
+define asks_later(n) as:
+    if n > 1:
+        d is [n]
+    return [report of d, d]
+define all(n) as:
+    for f in [in_handler, only_reads, in_branch, only_reads, in_loop, only_reads, asks, only_reads, asks_later, only_reads]:
+        run of [f, n]
+all of 3
+all of 1
+c is 8
+all of 3
+print of (report of c)
+d is "s"
+all of 2
+print of [c, d, report of d]

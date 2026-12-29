@@ -1,3 +1,5 @@
+# (Since F-OURO-48 every call keeps the variables that it observes to itself.
+# What follows describes the compiler before that, and the bug.)
 # (#126) THE PART-2a PARAMETER LEAK, closed for un-named parameters -- and
 # the discriminator for the parameter env seed.
 #

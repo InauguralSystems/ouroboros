@@ -1,0 +1,75 @@
+# A `loop while` leaves __loop_iterations__ and __loop_exit__ in the scope that it runs in,
+# which can be a function's, a pass of a `for`, a `catch` or a comprehension. `eval` text
+# there finds what the code left, and the code finds what the text left (#495).
+i is 0
+loop while i < 5:
+    i is i + 1
+define last(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    return eval of "__loop_iterations__"
+print of (last of 3)
+define both_ways(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    local out is [__loop_iterations__]
+    eval of "local t is 0\nloop while t < 7:\n    t is t + 1"
+    append of [out, __loop_iterations__]
+    append of [out, eval of "__loop_exit__"]
+    loop while k < n + 2:
+        k is k + 1
+        if k == n + 1:
+            break
+    append of [out, [__loop_iterations__, eval of "__loop_iterations__"]]
+    return out
+print of (both_ways of 2)
+print of __loop_iterations__
+count is "local t is 0\nloop while t < q:\n    t is t + 1"
+for q in [1, 2]:
+    eval of count
+    print of __loop_iterations__
+    k is 0
+    loop while k < 6:
+        k is k + 3
+    print of [__loop_iterations__, eval of ("__loop_" + "iterations__")]
+    try:
+        throw of "stop"
+    catch q:
+        print of __loop_iterations__
+        q is 4
+        eval of count
+        print of [__loop_iterations__, __loop_exit__]
+    print of __loop_iterations__
+print of __loop_iterations__
+define in_loops(n) as:
+    local out is []
+    for q in [n, n + 1]:
+        append of [out, [[eval of count, __loop_iterations__] for q in [3, 9]]]
+        append of [out, __loop_iterations__]
+        eval of "define more(a) as:\n    return a"
+        local k is 0
+        loop while k < q:
+            k is k + 1
+        append of [out, () => __loop_iterations__]
+        eval of count
+        append of [out, __loop_iterations__]
+    append of [out, __loop_iterations__]
+    return out
+for part in in_loops of 2:
+    if (type of part) == "fn":
+        print of (part of [])
+    else:
+        print of part
+q is 0
+define nested(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    define inner(m) as:
+        return [m, __loop_iterations__, eval of "__loop_iterations__"]
+    local before is inner of 1
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return [before, inner of 2]
+print of (nested of 4)

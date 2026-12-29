@@ -1,0 +1,78 @@
+# Loops in the body of a packed loop that make 4096 passes, or about as many, or a
+# few times as many: the packed loop looks for an error after so many passes, and
+# has to go on where it was.
+# packed loops: 5
+define ones(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is 0
+        loop while d < m:
+            s is s * 0.75 + d
+            d is d + 1
+        out[i] is s
+        i is i + 1
+    return [s, d]
+define threes(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is 2
+        loop while d < m:
+            s is s * 0.75 + d
+            d is d + 3
+        out[i] is s
+        i is i + 1
+    return [s, d]
+define thousands(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is -5
+        loop while d <= m:
+            s is s * 0.75 + d
+            d is d + 1000
+        out[i] is s
+        i is i + 1
+    return [s, d]
+# Short loops one after the other use up the count together.
+define short(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        e is 0
+        loop while e < m:
+            d is 0
+            loop while d < 5:
+                s is s * 0.75 + xs[d]
+                d is d + 2
+            e is e + 1
+        out[i] is s
+        i is i + 1
+    return [s, d, e]
+# The first loop makes no pass, so the second one starts with a full count.
+define none(out, xs, m, n) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is 7
+        loop while d < 7:
+            s is s * 0.75
+            d is d + 1
+        loop while d < m:
+            s is s * 0.75 + d
+            d is d + 2
+        out[i] is s
+        i is i + 1
+    return [s, d]
+xs is buffer of 6
+for k in range of 6:
+    xs[k] is k * 0.5 - 1
+out is buffer of 6
+for k in range of 5:
+    print of [ones of [out, xs, 4094 + k, 6], out[0], out[4]]
+    print of [ones of [out, xs, 8190 + k, 6], out[1], out[5]]
+    print of [threes of [out, xs, 12285 + k * 2, 6], out[0], out[4]]
+    print of [thousands of [out, xs, 4093995 + k * 1000, 6], out[1], out[5]]
+    print of [short of [out, xs, 1364 + k, 6], out[2], out[4]]
+    print of [none of [out, xs, 8197 + k, 6], out[0], out[4]]

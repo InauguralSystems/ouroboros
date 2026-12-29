@@ -1,0 +1,57 @@
+# `converged` asks about the variable that was assigned last. A function that observes one of
+# its variables (here `d`, because the program asks about its past) can also assign a parameter
+# that is an integer in C, which the observer doesn't see: `converged` has to forget the
+# variable before it all the same. null is no such assignment.
+steady is 0
+define settle() as:
+    for i in range of 150:
+        steady is 5
+    return converged
+define whole(n) as:
+    if n > 1:
+        d is n * 2
+        return d
+    n is n + 1
+    return n
+print of [settle of [], whole of 1, converged]
+print of [settle of [], whole of 2, converged]
+define same(n) as:
+    if n > 5:
+        d is n
+    n is n
+    return n
+print of [settle of [], same of 1, converged]
+define counted(n) as:
+    loop while n < 3:
+        n is n + 1
+    if n < 0:
+        d is 3
+    return n
+print of [settle of [], counted of 1, converged]
+print of [settle of [], counted of 5, converged]
+define half(n) as:
+    n is n + 0.5
+    if n < 0:
+        d is 3
+    return n
+print of [settle of [], half of 1.5, converged]
+define word(n) as:
+    n is n + "b"
+    if n == "":
+        d is 3
+    return n
+print of [settle of [], word of "a", converged]
+define none(n) as:
+    n is null
+    if n != null:
+        d is 3
+    return n
+print of [settle of [], none of 1, converged]
+define asked(n) as:
+    before is converged
+    n is n * 3
+    if n < 0:
+        d is 3
+    return [before, converged, n]
+print of [settle of [], asked of 2, converged]
+print of [where is d when 1, where is d when 2, why is d when 1, what is d when 1]

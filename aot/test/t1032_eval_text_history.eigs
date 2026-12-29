@@ -1,0 +1,56 @@
+# `eval` text assigns a module variable, and the compiled part asks about its
+# past, or the other way round. There is one history for both (#502).
+x is 1
+eval of "x is 5"
+print of [x, prev of x]
+x is 6
+eval of "x is 7"
+print of [x, prev of x, what is x at 4]
+print of (when is x)
+
+x2 is 1
+define f2(n) as:
+    eval of "x2 is x2 + 1"
+    x2 is x2 + n
+    return [x2, prev of x2, when is x2]
+print of (f2 of 1)
+print of (f2 of 2)
+try:
+    throw of "boom"
+catch x2:
+    eval of "x2 is 9"
+    print of x2
+print of [x2, prev of x2, when is x2]
+for j2 in range of 3:
+    x2 is x2 * 2
+    eval of "y2 is x2"
+    print of [y2, prev of x2, when is x2, when is y2]
+code is "x2 is 0"
+eval of code
+print of [x2, prev of x2, when is x2]
+unobserved:
+    x2 is 4
+    x2 is 5
+print of [x2, prev of x2, when is x2]
+[x2, y2] is [1, 2]
+print of [x2, prev of x2, when is x2, when is y2]
+x2 += 5
+print of [x2, prev of x2, when is x2]
+
+c8 is 1
+c8 is 2
+print of (prev of c8)
+c8 is 3
+c8 is 4
+print of (eval of "prev of c8")
+print of (eval of "what is c8 at 68")
+eval of "c8 is 9"
+print of (prev of c8)
+print of c8
+
+c9 is "a"
+c9 is "b"
+print of (eval of "prev of c9")
+c9 is "c9"
+c9 is "d"
+print of (eval of "prev of c9")

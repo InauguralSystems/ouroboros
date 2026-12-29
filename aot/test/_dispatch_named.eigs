@@ -1,0 +1,2 @@
+define named_go(dispatch, x) as:
+    return dispatch of [x, x, x]

@@ -1,0 +1,63 @@
+# Functions as values that use nothing from around them: called by compiled code,
+# by text, by builtins and by workers, made in loops, kept, thrown away.
+define twice(f, x) as:
+    return f of (f of x)
+define make(k) as:
+    local last is k * 1.0
+    local plus is (x) => x + 1
+    local pair is (a, b) => [b, a]
+    local none is () => "none"
+    return [plus, pair, none]
+fs is make of 1
+print of [(fs[0]) of 5, (fs[1]) of [1, 2], (fs[2]) of []]
+print of (twice of [fs[0], 5])
+print of (twice of [(x) => x * 3, 5])
+eval of "define by_text(f, x) as:\n    return [f of x, f of (f of x)]\ndefine pairs(f) as:\n    return f of [3, 4]\ndefine bare(f) as:\n    return f of []"
+print of (by_text of [fs[0], 5])
+print of (by_text of [(x) => x * 3, 5])
+print of (pairs of (fs[1]))
+print of (bare of (fs[2]))
+define sorts(l) as:
+    return sort_by of [l, (x) => 0 - x]
+print of (sorts of [3, 1, 2])
+print of (sort_by of [[3, 1, 2], fs[0]])
+define table(k) as:
+    return dispatch of [[(x) => x + 10, (x) => x + 20, fs[0]], k, 1]
+print of [table of 0, table of 1, table of 2]
+define total(n) as:
+    local s is 0
+    local i is 0
+    loop while i < n:
+        local g is (x) => x + 1
+        s is s + (g of i)
+        i is i + 1
+    return s
+print of (total of 1000)
+shared is [(x) => x - 1 for k in range of 3]
+print of [(shared[0]) of 5, (shared[2]) of 5]
+define fails(k) as:
+    local g is (x) => x.no
+    try:
+        return g of k
+    catch e:
+        return [e.message, e.line, [[f.function, f.line] for f in e.frames]]
+print of (fails of 1)
+define wrong(k) as:
+    local g is (a, b) => a
+    try:
+        return by_text of [g, 1]
+    catch e:
+        return [e.message, e.line]
+print of (wrong of 1)
+define on_worker(k) as:
+    local h is (x) => x + 1
+    return [h of k, sort_by of [[3, 1, 2], (x) => 0 - x], by_text of [(x) => x * 2, 3]]
+ts is [spawn of [on_worker, k] for k in [5, 6]]
+print of [thread_join of t for t in ts]
+w is spawn of [fs[0], 41]
+print of (thread_join of w)
+t is spawn of [(x) => x * 2, 21]
+print of (thread_join of t)
+print of [type of (fs[0]), (fs[0]) == (fs[0]), (fs[0]) == (fs[1])]
+again is make of 2
+print of ((again[0]) of 1)

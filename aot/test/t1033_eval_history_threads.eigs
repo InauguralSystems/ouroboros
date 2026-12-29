@@ -1,0 +1,35 @@
+# Each thread has its own history, for compiled code and for `eval` text.
+x is 1
+x is 2
+define work(n) as:
+    local y is n
+    y is y + 1
+    eval of "z is 5"
+    eval of "z is 6"
+    local seen is eval of "prev of z"
+    x is x + n
+    return [y, prev of y, seen, prev of x]
+h is spawn of [work, 3]
+print of (thread_join of h)
+print of [x, prev of x, when is x]
+h2 is spawn of [work, 4]
+h3 is spawn of [work, 5]
+a is thread_join of h2
+b is thread_join of h3
+print of [a[0], a[1], a[2], b[0], b[1], b[2], x, when is x]
+x is 0
+print of [x, prev of x, when is x]
+
+# On a worker, the text doesn't find what compiled code assigned, nor the other
+# way round. On the first thread they share one history.
+define crosses(n) as:
+    x is n
+    x is n + 1
+    local first is [prev of x, (eval of "prev of x"), when is x, (eval of "when is x")]
+    eval of "x is 50"
+    local second is [prev of x, (eval of "prev of x"), x]
+    eval of "x is 60"
+    x is n + 2
+    return [first, second, [prev of x, (eval of "prev of x")], [what is x at 32, (eval of "what is x at 32"), what is x at 1, (eval of "what is x at 1")]]
+print of (thread_join of (spawn of [crosses, 3]))
+print of (crosses of 4)

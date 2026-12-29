@@ -1,0 +1,8 @@
+define fib(k) as:
+    if k < 2.0:
+        return k
+    return (fib of (k - 1.0)) + (fib of (k - 2.0))
+file_exists of "/call-cost/begin"
+x is fib of 10.0
+file_exists of "/call-cost/end"
+print of x

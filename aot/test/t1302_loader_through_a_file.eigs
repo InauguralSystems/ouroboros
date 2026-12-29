@@ -1,0 +1,24 @@
+# The file can have it from a module that it imports.
+define early(n) as:
+    total is n
+    total is total + 1
+    return total
+define needs_late(n) as:
+    return late of n
+define makes(n) as:
+    calls of "made is 5"
+    return made + n
+if 1 == 1:
+    load_file of "data/t1302/gives.eigs"
+loads of ("data/t1301/" + "asks.eigs")
+word is "early of "
+print of [(calls of (word + "1")), (makes of 2)]
+try:
+    print of made
+catch problem:
+    print of problem.message
+total is 10
+define late(n) as:
+    return [n, "late"]
+loads of ("data/t1301/" + "asks.eigs")
+print of [(early of 4), total]

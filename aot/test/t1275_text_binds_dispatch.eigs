@@ -1,0 +1,11 @@
+# A text that isn't known when the program is compiled can bind `dispatch`, and a
+# file that is loaded afterwards uses that. (t1142 has texts that are known.)
+define twice(x) as:
+    return x * 2
+define run(text) as:
+    eval of text
+load_file of "data/t1275_dispatches.eigs"
+run of ("dispatch is " + "5")
+load_file of "data/t1275_dispatches.eigs"
+run of ("dispatch is (list) => [\"mine\", list[1], list[2]]" + "")
+load_file of "data/t1275_dispatches.eigs"

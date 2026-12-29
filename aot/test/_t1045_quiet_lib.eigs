@@ -1,0 +1,6 @@
+v is 1
+define getv(q) as:
+    return v
+define asks(q) as:
+    w is q
+    return [w, prev of w]

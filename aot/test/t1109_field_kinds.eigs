@@ -1,0 +1,41 @@
+# What a field holds follows from the variables that are stored in it. One of those
+# can depend on itself, on another one, or be a whole number at one time and a
+# float at another.
+last is 0
+define keep(d, k) as:
+    d[k] is last
+    last is last
+    return 0
+d is {}
+keep of [d, "a"]
+print of [d, last]
+recent is 0
+best is 3
+define shift(d, k) as:
+    d[k] is recent
+    recent is best
+    return 0
+e is {}
+shift of [e, "a"]
+shift of [e, "b"]
+print of e
+count is 3
+rate is 1.5
+define store(d, k) as:
+    dict_set of [d, k, rate]
+    rate is rate
+    return 0
+define to_count(k) as:
+    rate is count
+    return 0
+f is {}
+store of [f, "a"]
+to_count of 0
+store of [f, "b"]
+print of [f, f.a + f.b, num_type of f.a, num_type of f.b]
+define mixed(d, k) as:
+    d.v is k * 2
+    d.w is d.v + 1
+    return d.w
+g is {}
+print of [mixed of [g, 2], num_type of g.v, mixed of [g, 2.0], num_type of g.v, g]

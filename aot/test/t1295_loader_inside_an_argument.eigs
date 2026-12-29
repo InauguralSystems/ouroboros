@@ -1,0 +1,8 @@
+# `load_file` as a value inside the argument of `eval`. The program can load any
+# file with it, so its functions are bound for such files.
+define go(f, name) as:
+    f of name
+    return "1 + 1"
+define money(x) as:
+    return x * 2
+print of (eval of (go of [load_file, "data/t1295/late.eigs"]))

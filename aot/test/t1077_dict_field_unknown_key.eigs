@@ -1,0 +1,22 @@
+# A function writes to a dict whose key only the run tells. After that a field
+# that held a number can hold anything, and so can a parameter that gets it.
+define make(q) as:
+    return {"n": 1.5, "m": 2.5}
+define show(x) as:
+    return [type of x, x]
+define half(x) as:
+    return x * 0.5
+define put(r, key, value) as:
+    r[key] is value
+rec is make of 0
+print of [show of rec.n, show of rec.m, half of rec.n]
+put of [rec, "n", 2.25]
+print of [show of rec.n, show of rec.m, half of rec.n]
+put of [rec, "m", "text"]
+print of [show of rec.n, show of rec.m]
+put of [rec, "n", null]
+try:
+    print of (half of rec.n)
+catch e:
+    print of e.message
+print of [show of rec.n, rec]

@@ -1,0 +1,27 @@
+# The product of two 24 x 24 matrices in buffers: the loop over the columns is
+# packed (#508). Its result is the same without, so only the cost shows that the
+# lanes are used.
+define product(out, a, b, rows, inner, columns) as:
+    i is 0
+    loop while i < rows:
+        o is 0
+        loop while o < columns:
+            acc is 0
+            d is 0
+            loop while d < inner:
+                acc is acc + a[i * inner + d] * b[d * columns + o]
+                d is d + 1
+            out[i * columns + o] is acc
+            o is o + 1
+        i is i + 1
+    return acc
+a is buffer of 576
+b is buffer of 576
+out is buffer of 576
+for k in range of 576:
+    a[k] is k * 0.25
+    b[k] is 9 - k * 0.5
+file_exists of "/call-cost/begin"
+last is product of [out, a, b, 24, 24, 24]
+file_exists of "/call-cost/end"
+print of [last, out[0], out[575]]

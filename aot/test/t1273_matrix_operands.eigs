@@ -1,0 +1,78 @@
+# Any expression can be the operand of a matrix operation: a call, an element, a
+# comprehension, a number. These were refused (#354).
+define square(n) as:
+    return [[n, 1], [2, n]]
+define two(m) as:
+    return [m, relu of m]
+define say(n, v) as:
+    print of n
+    return v
+a is matmul of [square of 3, square of 2]
+b is add of [zeros of [2, 2], a]
+c is relu of (two of a)[0]
+d is matmul of [[[i + j for j in range of 2] for i in range of 2], c]
+xs is [a, b]
+print of [a, b, c, d, add of [xs[0], xs[1]], add of [a, 1], add of [1, a]]
+define in_function(m, k) as:
+    local x is matmul of [m, square of k]
+    local y is add of [[row for row in x], m]
+    local z is relu of (square of (0 - k))
+    for n in range of k:
+        x is add of [x, square of n]
+        x is relu of [[x[0][0], 1], [0 - 1, x[1][1]]]
+    return [x, y, z, relu of [[0 - 1, k]]]
+print of (in_function of [a, 2])
+# The operands are evaluated from left to right.
+e is add of [say of [1, [[1, 2]]], say of [2, [[3, 4]]]]
+print of [e, matmul of [say of [3, e], say of [4, [[1], [2]]]]]
+flat is buffer of [2, 2]
+flat[0] is 5
+flat[3] is 7
+define filled(n) as:
+    local q is buffer of [2, 2]
+    q[1] is n
+    return q
+print of [add of [flat, filled of 3], matmul of [filled of 3, flat], relu of (filled of (0 - 3))]
+define wrong(k) as:
+    if k == 0:
+        return matmul of [str of 1, a]
+    if k == 1:
+        return add of [a, {"x": 1}]
+    if k == 2:
+        return relu of (str of 1)
+    if k == 3:
+        return add of [a, null]
+    if k == 4:
+        return matmul of [a, [1, 2, 3]]
+    if k == 5:
+        return add of [a, (x) => x]
+    if k == 6:
+        return relu of null
+    return add of [a, not a]
+for k in range of 8:
+    try:
+        print of (wrong of k)
+    catch problem:
+        print of [k, problem.kind, problem.message, problem.line]
+# A function that gets buffers in one call and matrices in another: it stopped with
+# "undefined variable 'v'".
+define total(ys, n) as:
+    local sum is 0.0
+    for i in range of n:
+        sum is sum + ys[i]
+    return sum
+define scaled(ys, out, n, k) as:
+    local i is 0
+    loop while i < n:
+        out[i] is ys[i] * k
+        i is i + 1
+    return out
+v is relu of [1, 2, 3, 4, 5, 6, 7, 8, 9]
+o is buffer of 9
+print of [total of [o, 9], total of [v, 9], (scaled of [v, o, 9, 2.0])[8], total of [o, 9]]
+define from_locals(n) as:
+    local m is relu of [n, 2, 3]
+    local q is buffer of 3
+    q[1] is n
+    return [total of [m, 3], total of [q, 3], (scaled of [q, m, 3, 0.5]), m]
+print of (from_locals of 4)

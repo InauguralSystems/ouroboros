@@ -1,0 +1,9 @@
+define later(x) as:
+    return load_file of "shared/part.eigs"
+later of 1
+eval of "load_file of \"shared/part.eigs\""
+load_file of "shared/part.eigs"
+define from_package(x) as:
+    return load_file of "pk1233.eigs"
+from_package of 1
+load_file of "pk1233.eigs"

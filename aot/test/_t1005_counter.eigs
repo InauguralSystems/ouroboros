@@ -1,0 +1,87 @@
+# Loaded by t1005. This file binds `count`, `names`, `table` and `cells`.
+count is 10
+names is ["lib"]
+table is {"from": "lib"}
+cells is buffer of 2
+
+define sum_to(n) as:
+    total is 0
+    for i in range of n:
+        total is total + i
+    return total
+define swap(x, y) as:
+    [first, second] is [y, x]
+    return [first, second]
+define collect(n) as:
+    items is []
+    for i in range of n:
+        append of [items, i]
+    return items
+define spell(n) as:
+    word is "n="
+    word is word + (str of n)
+    return word
+define numbers(n) as:
+    data is buffer of n
+    data[0] is 7
+    return data[0]
+define add_to_count(n) as:
+    count += n
+    return count
+# The name means the main file's variable until the first assignment has run.
+define late(n) as:
+    local seen is []
+    for i in range of n:
+        append of [seen, total]
+        total is i * 10
+        append of [seen, total]
+    return seen
+define maybe(n) as:
+    if n > 2:
+        total is n
+        return total + 1
+    return 0
+define either(n) as:
+    if n > 2:
+        total is n
+    else:
+        append of [names, total]
+        total is 0 - n
+    return total
+define last_of(n) as:
+    for i in range of n:
+        total is i
+    return total
+define looped(n) as:
+    local out is []
+    for total in range of n:
+        append of [out, total]
+    append of [out, total]
+    return out
+define inner(n) as:
+    total is n * 2
+    define plus(k) as:
+        return total + k
+    define own(k) as:
+        local total is k
+        local items is [total]
+        total is total * 2
+        return [items, total]
+    return [plus of 1, own of 5, total]
+define caught(n) as:
+    try:
+        throw of n
+    catch total:
+        total is total + 1
+        word is total
+    total is word * 2
+    return [total, word]
+define squares(n) as:
+    items is [items * items for items in range of n]
+    return items
+# Each call has a variable of its own, which the nested function keeps.
+define adder(n) as:
+    total is n
+    define add(k) as:
+        return total + k
+    return add

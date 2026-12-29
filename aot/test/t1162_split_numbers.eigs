@@ -1,0 +1,141 @@
+# As t1147, where the numbers, the buffer or the index are C values: operators,
+# comparisons with an unknown value, stores (#481).
+define after(f, a, name) as:
+    try:
+        print of [name, f of a]
+    catch e:
+        print of [name, e.line, e.message]
+define add_int(s) as:
+    local big is 9223372036854775807
+    local one is 1
+    return (one +
+        one
+        + big)
+define modulo(s) as:
+    local a is 7
+    local z is 0
+    return (a
+        % z)
+define shift(s) as:
+    local a is 1.5
+    local b is 2
+    return (a
+        << b)
+after of [add_int, "s", "add_int"]
+after of [modulo, "s", "modulo"]
+after of [shift, "s", "shift"]
+define number_first(s) as:
+    local h is 1.5
+    return (h
+        < s)
+define number_first_if(s) as:
+    local h is 2
+    if (h
+            >= s):
+        return 1
+    return 2
+after of [number_first, [1], "number_first"]
+after of [number_first_if, [1], "number_first_if"]
+define filter_index(xs) as:
+    return [x for x in xs
+        if xs[x] > 0]
+define filter_call(xs) as:
+    return [x for x in xs
+        if x > 5 or
+        xs[x + 9]]
+define filter_neg(xs) as:
+    return [x for x in xs
+        if -xs]
+after of [filter_index, ([0, 1, 7]), "filter_index"]
+after of [filter_call, ([0, 1, 7]), "filter_call"]
+after of [filter_neg, ([0, 1, 7]), "filter_neg"]
+# Stores into a buffer, a list by a number, and a field.
+b is buffer of 3
+define into_buffer(k) as:
+    b[k] is (k +
+        2.5)
+    return 0
+define into_buffer_int(k) as:
+    local i is 5
+    b[i] is (i *
+        i)
+    return 0
+define into_buffer_any(k) as:
+    local i is 1
+    b[i] is [i,
+        k + i]
+    return 0
+define into_list(ys) as:
+    local i is 9
+    ys[i] is (i <
+        i)
+    return ys
+define into_list_number(ys) as:
+    local i is 9
+    ys[i] is (i +
+        i)
+    return ys
+define into_list_float(ys) as:
+    local i is 9
+    local f is 0.5
+    ys[i] is (f *
+        i)
+    return ys
+define into_field(d) as:
+    local i is 9
+    d.k is (i +
+        i)
+    return d
+define into_field_float(d) as:
+    local f is 0.5
+    d.k is (f +
+        f)
+    return d
+after of [into_buffer, 7, "into_buffer"]
+after of [into_buffer_int, 7, "into_buffer_int"]
+after of [into_buffer_any, 7, "into_buffer_any"]
+after of [into_list, ([1, 2]), "into_list"]
+after of [into_list_number, ([1, 2]), "into_list_number"]
+after of [into_list_float, ([1, 2]), "into_list_float"]
+after of [into_field, 5, "into_field"]
+after of [into_field_float, 5, "into_field_float"]
+# Where the target is what moves the line.
+define into_inner(xs) as:
+    local one is 1
+    local at is 9.0
+    xs[(one -
+        one)][at] is 0.5
+    return xs
+define into_inner_any(xs) as:
+    local one is 1
+    local at is 9.0
+    xs[(one -
+        one)][at] is xs
+    return xs
+define into_inner_field(xs) as:
+    local one is 1
+    local half is 0.5
+    xs[(one -
+        one)].k is half
+    return xs
+after of [into_inner, ([[1, 2]]), "into_inner"]
+after of [into_inner_any, ([[1, 2]]), "into_inner_any"]
+try:
+    into_inner_field of ([[1, 2]])
+catch e:
+    print of ["into_inner_field", e.line]                # the message: #483
+define shorten(xs, n) as:
+    list_truncate of [xs, n]
+    return 1
+define element_gone(xs) as:
+    xs[2] += (shorten of [xs, 1] +
+        1)
+    return xs
+define element_gone_by_number(xs) as:
+    local i is 2
+    xs[i] *= (shorten of [xs, 1] +
+        i)
+    return xs
+after of [element_gone, ([1, 2, 3]), "element_gone"]
+after of [element_gone_by_number, ([1, 2, 3]), "element_gone_by_number"]
+print of [b[0], b[1], b[2]]

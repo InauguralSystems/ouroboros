@@ -1,0 +1,32 @@
+# A loop or a handler that binds the name of a builtin hides it. What a call of the
+# name gives there has nothing to do with the builtin's result.
+define pair(n) as:
+    return [n, 7]
+define half(x) as:
+    return x / 2
+define words(x) as:
+    return "text " + (str of x)
+for buffer in [pair]:
+    print of ((buffer of 3)[0] + 1)
+for abs in [half]:
+    print of ((abs of 3) + 1)
+try:
+    throw of half
+catch abs:
+    print of ((abs of 3) + 1)
+define in_loop(k) as:
+    out is []
+    for floor in [half, words, pair]:
+        append of [out, floor of k]
+    append of [out, (floor of 2.5) + 1]
+    return out
+print of (in_loop of 3)
+define in_handler(k) as:
+    try:
+        throw of words
+    catch len:
+        k is len of k
+    return [k, (len of k) + 1]
+print of (in_handler of 3)
+print of [[(max of 4) + 1 for max in [half, (x) => x + 0.25]], (max of [4, 5]) + 1]
+print of [(abs of (0 - 3)) + 1, (len of (buffer of 3)) + 1]

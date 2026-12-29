@@ -1,0 +1,92 @@
+# A function assigns a name that the module binds further down. As long as it isn't
+# bound there the variable is the call's own: it is gone when the call is over,
+# and a bare question then has nothing to answer about.
+define steady(v) as:
+    for i in range of 20:
+        z is 4
+    return 0
+define plain(v) as:
+    m1 is v
+    return 0
+define pattern(v) as:
+    [m2, q] is [v, 1]
+    return 0
+define in_branch(v) as:
+    if v > 100:
+        local m3 is 1
+    m3 is v
+    return 0
+define in_loop(v) as:
+    for m4 in [v]:
+        q is 1
+    return 0
+define compound(v) as:
+    m5 is v
+    m5 += 1
+    return 0
+define caught(v) as:
+    try:
+        throw of "x"
+    catch m6:
+        q is 1
+    return 0
+define a_list(v) as:
+    m7 is []
+    append of [m7, 1]
+    return 0
+define a_bool(v) as:
+    m8 is v > 0
+    return 0
+define repeated(v) as:
+    loop while v > 0:
+        m9 is v
+        v -= 1
+    return 0
+define nothing(v) as:
+    n1 is null
+    return 0
+define then_nothing(v) as:
+    n2 is v
+    n2 is null
+    return 0
+define a_function(v) as:
+    n3 is (x) => x
+    return 0
+define with_text(v) as:
+    eval of "tt is 1"
+    n4 is v
+    return 0
+define alone(v) as:
+    n5 is v
+    return v
+z is 4
+all is [["plain", plain], ["pattern", pattern], ["in_branch", in_branch], ["in_loop", in_loop], ["compound", compound], ["caught", caught], ["a_list", a_list], ["a_bool", a_bool], ["repeated", repeated], ["nothing", nothing], ["then_nothing", then_nothing], ["a_function", a_function], ["with_text", with_text], ["alone", alone]]
+define ask(name, f) as:
+    steady of 1
+    f of 2
+    return name
+for f in all:
+    ask of [f[0], f[1]]
+    print of ["own", f[0], converged, stable]
+steady of 1
+print of [converged, alone of 3, converged]
+m1 is 7
+m2 is 7
+m3 is 7
+m4 is 7
+m5 is 7
+m6 is 7
+m7 is 7
+m8 is 7
+m9 is 7
+n1 is 7
+n2 is 7
+n3 is 7
+n4 is 7
+n5 is 7
+for f in all:
+    ask of [f[0], f[1]]
+    print of ["module's", f[0], converged, stable]
+steady of 1
+print of [converged, alone of 3, converged]
+print of [m1, m2, m3, m4, m5, m6, m7, m8, m9, n1, n2, n3 of 5, n4, n5]

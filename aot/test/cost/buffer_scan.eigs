@@ -1,0 +1,20 @@
+define scan(xs, n, g) as:
+    local best is 0 - 1
+    local bd is 1000000.0
+    local i is 0
+    loop while i < n:
+        local d is xs[i] - g
+        if d < 0:
+            d is 0 - d
+        if d < bd:
+            bd is d
+            best is i
+        i is i + 1
+    return best
+xs is buffer of 200
+for i in range of 200:
+    xs[i] is (i * 37) % 101
+file_exists of "/call-cost/begin"
+x is scan of [xs, 200, 50]
+file_exists of "/call-cost/end"
+print of x

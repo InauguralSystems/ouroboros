@@ -1,0 +1,53 @@
+# What kind of number a module variable holds can depend on a function's
+# result that is only known after other functions were looked at (#422).
+define reads(k) as:
+    local y is x
+    y is y * 2
+    return [y, x + k, num_type of x]
+define through(n) as:
+    return half of n
+define half(n) as:
+    return n / 2
+x is 1
+print of (reads of 1)
+for i in range of 2:
+    x is through of i
+    print of (reads of 1)
+# a text comes in through a result
+define text_or_number(n) as:
+    if n > 3:
+        return "text"
+    return n + 1
+define shows(k) as:
+    return z
+z is 1
+print of (shows of 1)
+z is text_or_number of 1
+print of (shows of 1)
+z is text_or_number of 5
+print of (shows of 1)
+# the variable of a loop at the top of the program
+define sees(k) as:
+    return [w, w * k]
+define items(n) as:
+    return parts of n
+define parts(n) as:
+    return [n, n / 4, n + 1]
+w is 3
+print of (sees of 2)
+for w in items of 6:
+    print of (sees of 2)
+print of (sees of 2)
+# what one variable passes on to the next
+define last(k) as:
+    return [c, c // 2]
+define quarter(n) as:
+    return n * 0.25
+a is 8
+b is a
+c is b
+print of (last of 1)
+a is quarter of a
+b is a
+c is b
+print of (last of 1)

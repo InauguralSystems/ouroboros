@@ -1,0 +1,46 @@
+# An imported module loads a file at its top (#476): the file's names are the
+# module's own, and each module that loads the file has its own.
+name is "main"
+import _t1322_one
+import _t1322_two
+print of [name, has_key of [_t1322_one, "helper"]]
+print of [_t1322_one.use of 1, _t1322_one.use of 1, _t1322_two.use of 1, _t1322_two.use of 1]
+print of [_t1322_one.count, _t1322_two.count, _t1322_one.name]
+print of [keys of _t1322_one, keys of _t1322_two]
+
+# Five modules of the standard library do that.
+import chemistry
+import earth_science
+import engineering
+import lab
+import ui
+print of [keys of chemistry, chemistry.ph of 0.001, chemistry.clamp of [5, 0, 3]]
+print of [keys of earth_science, earth_science.apparent_magnitude of [4.83, 100]]
+print of [keys of engineering, engineering.db_from_amplitude of 10]
+print of [keys of lab, lab.stats_mean of ([1, 2, 6])]
+print of [keys of ui, type of (ui.theme_color of ["no such colour", [1, 2, 3]])]
+
+# A file that a loaded file loads assigns the program's variables, those that
+# compiled code keeps as numbers and buffers too (#506).
+n is 5
+cells is buffer of 2
+label is "a"
+if n > 0:
+    load_file of "data/t1322/outer.eigs"
+print of [n, cells[0], label]
+define again(k) as:
+    load_file of "data/t1322/outer.eigs"
+    return n * k
+print of [again of 2, n, cells[0], label]
+
+# A file that a function loads gives another function a new value (#468).
+define helper(x) as:
+    return x
+define twice(x) as:
+    return (helper of x) * 2
+define setup(k) as:
+    load_file of "data/t1322/lambda.eigs"
+    return k
+print of [helper of 1, twice of 1]
+print of (setup of 1)
+print of [helper of 1, twice of 1]

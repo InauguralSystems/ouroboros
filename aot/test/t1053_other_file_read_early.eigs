@@ -1,0 +1,13 @@
+# `total` is a variable of `f` once `f` has assigned it, and the loaded file's
+# until then. Which one a line means can differ from call to call.
+load_file of "_t1053_total.eigs"
+define f(n) as:
+    local seen is []
+    if n > 2:
+        total is n
+    append of [seen, total]
+    for total in [7, 8]:
+        append of [seen, total]
+    append of [seen, total]
+    return seen
+print of [f of 5, f of 1, total]

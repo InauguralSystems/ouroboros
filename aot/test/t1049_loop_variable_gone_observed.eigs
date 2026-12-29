@@ -1,0 +1,76 @@
+# At module level the variable of a `for` is gone after the loop, in a program
+# that asks the observer, too.
+v is 1
+print of (report of v)
+define show_error(e) as:
+    print of [e.message, e.line]
+    return 0
+
+# These never use it after the loop.
+if v == 2:
+    i is 100
+for i in [7, 8]:
+    v is i
+if 1 == 2:
+    print of i
+n is 0
+loop while n < 1:
+    if n == 0:
+        for i in [7, 8]:
+            q is 1
+    else:
+        print of i
+    n is n + 1
+if 1 == 1:
+    if 2 == 2:
+        for i in [7, 8]:
+            y is i
+    if 1 == 2:
+        print of i
+if 1 == 2:
+    for i in [7, 8]:
+        y is i
+    i is i + 1
+print of [v, n, q, y]
+
+# These do.
+try:
+    for j in [7, 8]:
+        v is j
+    print of j
+catch e:
+    show_error of e
+n is 0
+try:
+    loop while n < 2:
+        if n == 0:
+            for j in [7, 8]:
+                q is j
+        else:
+            print of j
+        n is n + 1
+catch e:
+    show_error of e
+try:
+    if 1 == 1:
+        for j in [7, 8]:
+            y is j
+        j is j + 1
+catch e:
+    show_error of e
+match n:
+    case 1:
+        for j in [7]:
+            y is j
+try:
+    print of (j + 1)
+catch e:
+    show_error of e
+print of [v, n, q, y]
+
+# With a variable of that name outside, the old value is back.
+k is "outside"
+for k in [1, 2]:
+    k is k + 10
+print of k
+print of (report of k)

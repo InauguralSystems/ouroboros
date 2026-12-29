@@ -1,0 +1,204 @@
+# A default that goes on over two lines, after another one on the same line. Its
+# value and an error in it are filed where the VM files them: under the line that
+# it noted last (EigenScript#3322). In the first call of each pair the caller gives
+# the default before; each function has names of its own, because the history of a
+# name goes on.
+numbers is [7, 8]
+number is 5
+table is fill of [70001, 7]
+define twice(x) as:
+    return x * 2
+define pair_of(x, y) as:
+    return [x, y]
+define f_index(a, b is 1, v_index is a[
+        0]) as:
+    return [what is v_index at 13, what is v_index at 14, what is v_index at 15, what is v_index at 900]
+define f_index_outer(a, b is 1, v_index_outer is numbers[
+        0]) as:
+    return [what is v_index_outer at 16, what is v_index_outer at 17, what is v_index_outer at 18, what is v_index_outer at 900]
+define f_index_back(a, b is 1, v_index_back is a[
+        -1]) as:
+    return [what is v_index_back at 19, what is v_index_back at 20, what is v_index_back at 21, what is v_index_back at 900]
+define f_index_twice(a, b is 1, v_index_twice is a[0][
+        0]) as:
+    return [what is v_index_twice at 22, what is v_index_twice at 23, what is v_index_twice at 24, what is v_index_twice at 900]
+define f_index_whole(a, b is 1, v_index_whole is (a)[
+        0]) as:
+    return [what is v_index_whole at 25, what is v_index_whole at 26, what is v_index_whole at 27, what is v_index_whole at 900]
+define f_index_sum(a, b is 1, v_index_sum is a[
+        b - 2]) as:
+    return [what is v_index_sum at 28, what is v_index_sum at 29, what is v_index_sum at 30, what is v_index_sum at 900]
+define f_index_in_list(a, b is 1, v_index_in_list is [a[
+        0]]) as:
+    return [what is v_index_in_list at 31, what is v_index_in_list at 32, what is v_index_in_list at 33, what is v_index_in_list at 900]
+define f_index_float(a, b is 1, v_index_float is a[
+        0.0]) as:
+    return [what is v_index_float at 34, what is v_index_float at 35, what is v_index_float at 36, what is v_index_float at 900]
+define f_index_big(a, b is 1, v_index_big is table[
+        70000]) as:
+    return [what is v_index_big at 37, what is v_index_big at 38, what is v_index_big at 39, what is v_index_big at 900]
+define f_len_of_index(a, b is 1, v_len_of_index is len of a[
+        0]) as:
+    return [what is v_len_of_index at 40, what is v_len_of_index at 41, what is v_len_of_index at 42, what is v_len_of_index at 900]
+define f_report(a, b is 1, v_report is report of
+        a) as:
+    return [what is v_report at 43, what is v_report at 44, what is v_report at 45, what is v_report at 900]
+define f_report_whole(a, b is 1, v_report_whole is (report of
+        a)) as:
+    return [what is v_report_whole at 46, what is v_report_whole at 47, what is v_report_whole at 48, what is v_report_whole at 900]
+define f_observe(a, b is 1, v_observe is observe of
+        a) as:
+    return [what is v_observe at 49, what is v_observe at 50, what is v_observe at 51, what is v_observe at 900]
+define f_stable(a, b is 1, v_stable is stable of
+        a) as:
+    return [what is v_stable at 52, what is v_stable at 53, what is v_stable at 54, what is v_stable at 900]
+define f_name(a, b is 1, v_name is (a
+        )) as:
+    return [what is v_name at 55, what is v_name at 56, what is v_name at 57, what is v_name at 900]
+define f_name_after(a, b is 1, v_name_after is (
+        a)) as:
+    return [what is v_name_after at 58, what is v_name_after at 59, what is v_name_after at 60, what is v_name_after at 900]
+define f_field(a, b is 1, v_field is a
+        .k) as:
+    return [what is v_field at 61, what is v_field at 62, what is v_field at 63, what is v_field at 900]
+define f_field_index(a, b is 1, v_field_index is a.k[
+        0]) as:
+    return [what is v_field_index at 64, what is v_field_index at 65, what is v_field_index at 66, what is v_field_index at 900]
+define f_neg_list(a, b is 1, v_neg_list is [-a,
+        b]) as:
+    return [what is v_neg_list at 67, what is v_neg_list at 68, what is v_neg_list at 69, what is v_neg_list at 900]
+define f_pair(a, b is 1, v_pair is [a,
+        b]) as:
+    return [what is v_pair at 70, what is v_pair at 71, what is v_pair at 72, what is v_pair at 900]
+define f_sum(a, b is 1, v_sum is a +
+        b) as:
+    return [what is v_sum at 73, what is v_sum at 74, what is v_sum at 75, what is v_sum at 900]
+define f_sum_first(a, b is 1, v_sum_first is (a + b) *
+        3) as:
+    return [what is v_sum_first at 76, what is v_sum_first at 77, what is v_sum_first at 78, what is v_sum_first at 900]
+define f_and(a, b is 1, v_and is a and
+        b) as:
+    return [what is v_and at 79, what is v_and at 80, what is v_and at 81, what is v_and at 900]
+define f_or(a, b is 1, v_or is a or
+        b) as:
+    return [what is v_or at 82, what is v_or at 83, what is v_or at 84, what is v_or at 900]
+define f_or_right(a, b is 1, v_or_right is a or
+        b) as:
+    return [what is v_or_right at 85, what is v_or_right at 86, what is v_or_right at 87, what is v_or_right at 900]
+define f_not(a, b is 1, v_not is not
+        a) as:
+    return [what is v_not at 88, what is v_not at 89, what is v_not at 90, what is v_not at 900]
+define f_call(a, b is 1, v_call is twice of
+        a) as:
+    return [what is v_call at 91, what is v_call at 92, what is v_call at 93, what is v_call at 900]
+define f_call_list(a, b is 1, v_call_list is pair_of of [a,
+        b]) as:
+    return [what is v_call_list at 94, what is v_call_list at 95, what is v_call_list at 96, what is v_call_list at 900]
+define f_slice(a, b is 1, v_slice is a[0:
+        1]) as:
+    return [what is v_slice at 97, what is v_slice at 98, what is v_slice at 99, what is v_slice at 900]
+define f_text(a, b is 1, v_text is f"{a}{
+        b}") as:
+    return [what is v_text at 100, what is v_text at 101, what is v_text at 102, what is v_text at 900]
+define f_dict(a, b is 1, v_dict is {"k": a,
+        "l": b}) as:
+    return [what is v_dict at 103, what is v_dict at 104, what is v_dict at 105, what is v_dict at 900]
+define f_lambda(a, b is 1, v_lambda is (q) =>
+        q + a) as:
+    return [what is v_lambda at 106, what is v_lambda at 107, what is v_lambda at 108, what is v_lambda at 900]
+define f_compare(a, b is 1, v_compare is a <
+        b) as:
+    return [what is v_compare at 109, what is v_compare at 110, what is v_compare at 111, what is v_compare at 900]
+define f_mod(a, b is 1, v_mod is a %
+        b) as:
+    return [what is v_mod at 112, what is v_mod at 113, what is v_mod at 114, what is v_mod at 900]
+define g_neg_first(a, b is 1, w_neg_first is [-a,
+        b]) as:
+    return w_neg_first
+define g_index(a, b is 1, w_index is a[
+        0]) as:
+    return w_index
+define g_field(a, b is 1, w_field is a
+        .k) as:
+    return w_field
+define g_sum_first(a, b is 1, w_sum_first is (a + b) *
+        3) as:
+    return w_sum_first
+define g_call(a, b is 1, w_call is twice of
+        a) as:
+    return w_call
+define g_len_first(a, b is 1, w_len_first is [len of a,
+        b]) as:
+    return w_len_first
+define g_and(a, b is 1, w_and is (-a) and
+        b) as:
+    return w_and
+define g_dict(a, b is 1, w_dict is {"k": -a,
+        "l": b}) as:
+    return w_dict
+define g_list_deep(a, b is 1, w_list_deep is [[-a,
+        b], b]) as:
+    return w_list_deep
+define g_text(a, b is 1, w_text is f"{-a}{
+        b}") as:
+    return w_text
+define g_question(a, b is 1, w_question is [(report of a), -a,
+        b]) as:
+    return w_question
+print of ["index", f_index of [[7], 2], f_index of ([[7]])]
+print of ["index_outer", f_index_outer of [[7], 2], f_index_outer of ([[7]])]
+print of ["index_back", f_index_back of [[7], 2], f_index_back of ([[7]])]
+print of ["index_twice", f_index_twice of [[[7]], 2], f_index_twice of ([[[7]]])]
+print of ["index_whole", f_index_whole of [[7], 2], f_index_whole of ([[7]])]
+print of ["index_sum", f_index_sum of [[7], 2], f_index_sum of ([[7]])]
+print of ["index_in_list", f_index_in_list of [[7], 2], f_index_in_list of ([[7]])]
+print of ["index_float", f_index_float of [[7], 2], f_index_float of ([[7]])]
+print of ["index_big", f_index_big of [[7], 2], f_index_big of ([[7]])]
+print of ["len_of_index", f_len_of_index of [[[7]], 2], f_len_of_index of ([[[7]]])]
+print of ["report", f_report of [7, 2], f_report of 7]
+print of ["report_whole", f_report_whole of [7, 2], f_report_whole of 7]
+print of ["observe", f_observe of [7, 2], f_observe of 7]
+print of ["stable", f_stable of [7, 2], f_stable of 7]
+print of ["name", f_name of [7, 2], f_name of 7]
+print of ["name_after", f_name_after of [7, 2], f_name_after of 7]
+print of ["field", f_field of [{"k": 7}, 2], f_field of {"k": 7}]
+print of ["field_index", f_field_index of [{"k": [7]}, 2], f_field_index of {"k": [7]}]
+print of ["neg_list", f_neg_list of [7, 2], f_neg_list of 7]
+print of ["pair", f_pair of [7, 2], f_pair of 7]
+print of ["sum", f_sum of [7, 2], f_sum of 7]
+print of ["sum_first", f_sum_first of [7, 2], f_sum_first of 7]
+print of ["and", f_and of [7, 2], f_and of 7]
+print of ["or", f_or of [7, 2], f_or of 7]
+print of ["or_right", f_or_right of [0, 2], f_or_right of 0]
+print of ["not", f_not of [7, 2], f_not of 7]
+print of ["call", f_call of [7, 2], f_call of 7]
+print of ["call_list", f_call_list of [7, 2], f_call_list of 7]
+print of ["slice", f_slice of [[7], 2], f_slice of ([[7]])]
+print of ["text", f_text of [7, 2], f_text of 7]
+print of ["dict", f_dict of [7, 2], f_dict of 7]
+print of ["lambda", [type of x for x in (f_lambda of [7, 2])], [type of x for x in (f_lambda of 7)]]
+print of ["compare", f_compare of [7, 2], f_compare of 7]
+print of ["mod", f_mod of [7, 2], f_mod of 7]
+define failures(f, x) as:
+    lines is []
+    try:
+        f of [x, 2]
+    catch e:
+        append of [lines, e.line]
+    try:
+        f of x
+    catch e:
+        append of [lines, e.line]
+        append of [lines, e.message]
+    return lines
+print of ["neg_first", failures of [g_neg_first, "s"]]
+print of ["index", failures of [g_index, 5]]
+print of ["field", failures of [g_field, 5]]
+print of ["sum_first", failures of [g_sum_first, "s"]]
+print of ["call", failures of [g_call, null]]
+print of ["len_first", failures of [g_len_first, 5]]
+print of ["and", failures of [g_and, "s"]]
+print of ["dict", failures of [g_dict, "s"]]
+print of ["list_deep", failures of [g_list_deep, "s"]]
+print of ["text", failures of [g_text, "s"]]
+print of ["question", failures of [g_question, "s"]]

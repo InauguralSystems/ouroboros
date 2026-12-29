@@ -1,0 +1,17 @@
+# A function's variable that a branch, a loop or a pattern may not have assigned
+# means the one outside until then. That was taken for undefined where only a file
+# that is loaded while the program runs binds the name.
+load_file of "_t1316_functions.eigs"
+import _t1316_functions
+print of [_t1316_functions.in_branch of 1, _t1316_functions.x, x]
+# The same for a text, and for a name that only unknown code can have made.
+define half(n) as:
+    if n > 4:
+        size is n / 2
+    return size
+try:
+    print of (half of 1)
+catch e:
+    print of e.message
+eval of "size is 3"
+print of [half of 1, half of 7, size]

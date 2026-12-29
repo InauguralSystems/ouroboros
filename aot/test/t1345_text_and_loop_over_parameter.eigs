@@ -1,0 +1,37 @@
+# A nested function loops over its own parameter. The loop has a scope only if a function
+# in its body uses some name from outside. Then `eval` text finds the loop's variable,
+# and what it binds is gone after the pass. In the body itself the name still means the
+# parameter (EigenScript#3311).
+define outer(n) as:
+    define with_scope(v) as:
+        local out is []
+        for v in [10, 20]:
+            append of [out, () => seen]
+            eval of "local extra is v + 1"
+            append of [out, eval of "[v, extra]"]
+            append of [out, v]
+        try:
+            append of [out, eval of "extra"]
+        catch e:
+            append of [out, e.message]
+        return [out[1], out[2], out[4], out[5], out[6], v]
+    define without(v) as:
+        local out is []
+        for v in [10, 20]:
+            eval of "local extra is 7"
+            append of [out, eval of "extra"]
+        append of [out, eval of "extra"]
+        return out
+    print of (with_scope of n)
+    return without of n
+print of (outer of 5)
+extra is 0
+seen is 0
+define sums(n) as:
+    define add(v) as:
+        for v in [1, 2]:
+            local keep is () => seen
+            eval of "local extra is 9"
+        return extra
+    return add of n
+print of (sums of 5)

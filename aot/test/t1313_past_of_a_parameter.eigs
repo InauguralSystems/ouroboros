@@ -1,0 +1,24 @@
+# A parameter with the name of a function that is defined further down. Asking for its
+# past value said "undefined variable" as long as the function didn't exist.
+define past(later) as:
+    return [prev of later, when is later, later]
+define of_new(n, later) as:
+    later is n
+    return [prev of later, when is later, later]
+define of_own(n) as:
+    local later is n
+    later is n + 1
+    return [prev of later, when is later, later]
+define calls(n) as:
+    return later of n
+try:
+    print of (calls of 1)
+catch e:
+    print of e.message
+print of [past of 1, past of "a"]
+print of [of_new of [1, 2], of_new of ["a", "b"], of_own of 1]
+define later(x) as:
+    return x
+print of [past of 1, past of "a"]
+print of [of_new of [1, 2], of_new of ["a", "b"], of_own of 1]
+print of [prev of later, when is later, calls of 2]

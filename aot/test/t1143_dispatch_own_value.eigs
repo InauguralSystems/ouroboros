@@ -1,0 +1,7 @@
+# As t1141, with a program that binds `dispatch` itself before it loads the file.
+dispatch is (x) => "mine"
+handlers is [(x) => ["handler", x]]
+load_file of "_dispatch_late.eigs"
+import _dispatch_module
+print of [late_go of ([handlers][0]), dispatch of [handlers, 0, 1]]
+print of [_dispatch_module.go of ([handlers][0]), _dispatch_module.top]

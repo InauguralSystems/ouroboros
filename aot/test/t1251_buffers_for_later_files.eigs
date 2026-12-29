@@ -1,0 +1,48 @@
+# A file that is loaded while the program runs sees the buffers and matrices of the
+# program: those that it has at that moment, not those from when it was loaded.
+buf is buffer of 3
+buf[0] is 4
+p is {"w": [[1, 0 - 2], [3, 4]]}
+w is relu of p.w
+g is add of [w, w]
+if 1 == 1:
+    load_file of "data/t1251/sees.eigs"
+print of (seen of 1)
+buf[0] is 5
+print of (seen of 1)
+buf is buffer of 4
+g is add of [g, w]
+print of (seen of 1)
+define again(x) as:
+    buf is buffer of x
+    buf[0] is x
+    w is add of [w, w]
+    g is matmul of [w, g]
+    return 0
+again of 6
+print of (seen of 1)
+print of [fills of 8, buf[1]]
+define other(x) as:
+    local buf is buffer of 9
+    buf[0] is x
+    return buf[0] + (len of buf)
+define given(buf) as:
+    buf is buffer of 2
+    return len of buf
+print of [other of 9, given of buf]
+print of (seen of 1)
+for i in range of 3:
+    buf is buffer of (i + 1)
+    buf[0] is i
+    print of (seen of 1)
+load_file of "data/t1251/part.eigs"
+define loads(x) as:
+    r is load_file of "data/t1251/looks.eigs"
+    return 0
+loads of 1
+print of (look of 5)
+grow of 7
+print of (look of 6)
+shared is buffer of 20
+print of (look of 3)
+print of (len of shared)

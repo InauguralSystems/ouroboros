@@ -1,0 +1,11 @@
+# Imported by t1145.
+level is 100
+define counter(t) as:
+    eval of t
+    define put(k) as:
+        height is k
+        level is k + 1
+        return [height, level]
+    return [put, () => height, () => level]
+define look() as:
+    return level

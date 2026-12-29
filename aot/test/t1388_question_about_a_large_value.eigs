@@ -1,0 +1,24 @@
+# A question about a value that nothing has observed takes no time that grows with the
+# value: the interpreter computes the entropy only for a variable that the observer has
+# seen. If one of the questions here computes it first, this program runs into the
+# suite's timeout.
+define ask(xs, name) as:
+    local seen is [where is xs, why is xs, how is xs, when is xs]
+    local told is [report of xs, improving of xs, converged of xs]
+    local all is observe of xs
+    return [seen, told, all]
+define since(xs) as:
+    return (trajectory of xs).since
+numbers is range of 300000
+word is "ab"
+for i in range of 17:
+    word is word + word
+table is {"numbers": numbers}
+last is 0
+for i in range of 80000:
+    last is ask of [numbers, "list"]
+    last is ask of [word, "text"]
+    last is ask of [table, "dict"]
+    last is since of numbers
+    last is since of word
+print of [last, ask of [numbers, "list"], ask of [word, "text"], ask of [table, "dict"]]

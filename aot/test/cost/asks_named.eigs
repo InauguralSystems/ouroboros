@@ -1,0 +1,13 @@
+# A loop in a function that asks about one of its two variables.
+define settle(n) as:
+    x is 1.0
+    steps is 0
+    loop while steps < n:
+        x is x * 0.9999
+        steps is steps + 1
+    return [converged of x, x]
+settle of 3
+file_exists of "/call-cost/begin"
+r is settle of 100
+file_exists of "/call-cost/end"
+print of r

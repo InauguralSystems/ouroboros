@@ -1,0 +1,50 @@
+# The default of a parameter runs before the function has bound anything but the
+# parameters in front of it. So a text there means the variable outside, also if the
+# body has a `local` of that name. The program was refused, or stopped if the text is
+# put together at run time.
+size is 7
+define plain(x is (eval of "size")) as:
+    local size is 100
+    return [x, size]
+print of (plain of [])
+print of (plain of 1)
+define two(x is (eval of "size"), y is ([eval of "size + z" for z in [1, 2]])) as:
+    local size is 100
+    return [x, y, size]
+print of (two of [])
+define later(x is (eval of "comes")) as:
+    local comes is 100
+    return [x, comes]
+try:
+    print of (later of [])
+catch e:
+    print of [e["line"], e["message"]]
+comes is 3
+print of (later of [])
+print of comes
+text is "size + 1"
+define computed(x is (eval of text)) as:
+    local size is 100
+    return [x, size]
+print of (computed of [])
+define in_branch(x is (eval of "size"), y is (eval of text)) as:
+    if x > 3:
+        local size is 100
+        return [x, y, size]
+    size is 8
+    return [x, y, size]
+print of (in_branch of [])
+size is 2
+print of (in_branch of [])
+print of size
+define loop_name(x is (eval of "size")) as:
+    for size in [1, 2]:
+        x is x + size
+    return x
+print of (loop_name of [])
+define caught(x is (eval of "size")) as:
+    try:
+        throw of "boom"
+    catch size:
+        return [x, size]
+print of (caught of [])

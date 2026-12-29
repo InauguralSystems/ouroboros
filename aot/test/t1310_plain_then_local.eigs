@@ -1,0 +1,48 @@
+# A function that assigns a name plainly and, further down, with `local`. Where the
+# module has bound the name by then, the first is the module's variable. Where it
+# hasn't, both are one variable of the call. Compiled code always made two, so
+# `report` knew of one value only.
+define early(n) as:
+    level is 1.25
+    local level is 4.75
+    return [level, report of level]
+print of (early of 1)
+level is 1.5
+print of [early of 1, level]
+ready is 0
+if ready == 1:
+    size is 12
+    words is ["late"]
+define sizes(n) as:
+    size is n
+    if n > 2:
+        size is n * 2
+    local size is n * 100
+    return [size, report of size]
+print of [sizes of 1, sizes of 3]
+define grown(n) as:
+    words is [n]
+    words is [n, n]
+    local words is [n, n, n]
+    append of [words, "end"]
+    return words
+print of [grown of 1, grown of 2]
+define inside(n) as:
+    define inner(k) as:
+        words is [k]
+        local words is [k, "inner"]
+        return words
+    return [inner of n, inner of (n + 1)]
+print of (inside of 1)
+try:
+    print of words
+catch e:
+    print of e.message
+words is ["module"]
+print of [grown of 1, words]
+print of [inside of 1, words]
+define after(n) as:              # here it is certain which one is meant
+    words is [n]
+    local words is [n, "own"]
+    return [words, when is words, prev of words]
+print of [after of 5, words, when is words]

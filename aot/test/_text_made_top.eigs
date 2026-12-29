@@ -1,0 +1,9 @@
+# Imported by t1145: the module's own text makes the variable.
+eval of "level is 1"
+define outer(k) as:
+    define put(v) as:
+        level is v
+        return level
+    return put of k
+define show() as:
+    return level

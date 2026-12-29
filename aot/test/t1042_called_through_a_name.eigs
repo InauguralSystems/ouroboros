@@ -1,0 +1,32 @@
+# A function that observes is called through a parameter, a variable or a loop
+# variable that has the name of another function or of a builtin.
+define ask(q) as:
+    return improving
+define helper(q) as:
+    return q
+define run(helper) as:
+    local x is 8
+    x is 4
+    return helper of 1
+print of (run of ask)
+
+define run2(max) as:
+    local x is 8
+    x is 4
+    return max of 1
+print of (run2 of ask)
+
+max is ask
+define run3(n) as:
+    local x is n
+    x is n / 2
+    return max of 1
+print of (run3 of 8)
+print of (max of 1)
+define each(n) as:
+    local x is 8
+    x is 4
+    for helper in [ask]:
+        print of (helper of 1)
+    return 0
+each of 1

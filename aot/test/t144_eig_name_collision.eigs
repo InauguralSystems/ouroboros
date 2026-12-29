@@ -4,6 +4,8 @@
 # against the WRONG storage and the loop ran as a no-op (VM chained
 # 1..7; AOT printed the untouched fill, both rc 0). With cn
 # everywhere, eig_b mangles to eig_eig_b -- distinct storage.
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 1
 n is 8
 b is buffer of n
 eig_b is buffer of n

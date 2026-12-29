@@ -1,0 +1,48 @@
+# `when is i` in a function after `for i in ...`: the variable is gone, so the question raises
+# like the others. gcc refused the C code of such a function.
+define after(n) as:
+    for i in [1, 2]:
+        n is n + i
+    try:
+        return [n, when is i]
+    catch e:
+        return [n, e.message]
+print of (after of 4)
+define between(words) as:
+    local out is []
+    for k in [1, 2]:
+        for word in words:
+            append of [out, [word, k]]
+        try:
+            append of [out, when is word]
+        catch e:
+            append of [out, e.message]
+    return out
+print of (between of (["a"]))
+print of (between of ([]))
+define not_run(n) as:
+    if n > 3:
+        for i in [n]:
+            n is i
+    return when is i
+define kept(n) as:
+    for i in [n, n + 1]:
+        n is n + i
+    i is n
+    i is i + 1
+    return [i, when is i]
+print of (kept of 1)
+define asked_inside(n) as:
+    local out is []
+    for i in [n, n]:
+        append of [out, when is i]
+    return out
+print of (asked_inside of 3)
+m is 1
+m is 2
+define of_module(n) as:
+    for m in [n]:
+        n is n + m
+    return [n, m, when is m]
+print of (of_module of 5)
+print of (not_run of 1)

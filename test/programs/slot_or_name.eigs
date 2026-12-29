@@ -1,0 +1,86 @@
+# Which variables of a function have a slot, and which are kept by name: seen in
+# what a loop's body reads and in what a skipped assignment leaves.
+base is 10
+define a_local(n) as:
+    local r is n
+    local out is []
+    for r in [1, 2]:
+        local f is (x) => x + base
+        append of [out, [r, f of 1]]
+    return [out, r]
+print of (a_local of 7)
+define skipped(n) as:
+    try:
+        loop while n > 5:
+            v is 1
+            if n > 6:
+                v is 2
+            n is n - 1
+        return v
+    catch e:
+        return e.message
+print of [skipped of 7, skipped of 6, skipped of 1]
+define before(n) as:
+    w is 0
+    if n > 1:
+        w is 2
+    return w
+print of [before of 1, before of 2]
+define arm(n) as:
+    if n > 1:
+        u is 2
+    try:
+        return u
+    catch e:
+        return e.message
+print of [arm of 1, arm of 2]
+define patterns(n) as:
+    if n > 1:
+        [p, q] is [1, 2]
+    else:
+        p is 0
+    try:
+        return [p, q]
+    catch e:
+        return e.message
+print of [patterns of 1, patterns of 2]
+define cases(n) as:
+    match n:
+        case 1:
+            m is "one"
+        case 2:
+            m is "two"
+    try:
+        return m
+    catch e:
+        return e.message
+print of [cases of 1, cases of 2, cases of 3]
+define after_loop(n) as:
+    for i in range of n:
+        z is i
+    try:
+        return [z, i]
+    catch e:
+        return e.message
+print of [after_loop of 0, after_loop of 2]
+define same_as_loop(n) as:
+    i is 5
+    for i in range of n:
+        z is i
+    return i
+print of [same_as_loop of 0, same_as_loop of 2]
+define loop_names(n) as:
+    loop while n > 0:
+        n is n - 1
+    return [__loop_exit__, __loop_iterations__]
+print of (loop_names of 3)
+define handler_name(n) as:
+    e is n
+    try:
+        throw of "x"
+    catch e:
+        e is 9
+    c is n + 1
+    local cs is [c for c in [1, 2]]
+    return [e, c, cs]
+print of (handler_name of 3)

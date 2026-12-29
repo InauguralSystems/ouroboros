@@ -1,0 +1,50 @@
+# Text given to `eval` can ask observer questions, also when the program itself
+# asks none. A function's name inside a word of the text isn't a use of that
+# function.
+c is 100.0
+c is 50.0
+c is 25.0
+define f(n) as:
+    c is c / n
+    return eval of "report of c"
+print of (f of 2)
+print of (f of 5)
+print of (eval of "stable")
+
+c4 is 100.0
+c4 is 50.0
+c4 is 25.0
+print of (eval of "when is c4")
+print of (eval of "what is c4")
+print of (eval of "who is c4")
+print of (eval of "where is c4")
+print of (eval of "why is c4")
+print of (eval of "how is c4")
+print of (eval of "observe of c4")
+print of (eval of "report_value of c4")
+print of (eval of "stable")
+print of (eval of "converged of c4")
+
+define work(n) as:
+    v6 is 100.0
+    v6 is v6 / n
+    v6 is v6 / n
+    return eval of "[stable, improving, converged, equilibrium]"
+define quiet(n) as:
+    w6 is n
+    return w6
+g6 is 5
+print of (eval of "[stable, improving, converged, equilibrium]")
+print of (work of 2)
+print of (work of 1)
+quiet of 3
+print of (eval of "[stable, improving, converged, equilibrium]")
+g6 is 6
+print of (eval of "[stable, improving, converged, equilibrium]")
+t6 is "stable"
+define work2(n) as:
+    v6 is 100.0
+    v6 is v6
+    v6 is v6
+    return eval of t6
+print of (work2 of 1)

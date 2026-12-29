@@ -1,0 +1,14 @@
+# As t1141, but the builtin has its name again when the file is loaded. What the
+# program assigns afterwards changes nothing in that file.
+keep is dispatch
+handlers is [(x) => ["handler", x]]
+define change(text) as:
+    return eval of text
+change of "dispatch is (x) => \"rebound\""
+print of [type of dispatch, dispatch of [handlers, 0, 1]]
+change of "dispatch is keep"
+print of (dispatch of [handlers, 0, 2])
+load_file of "_dispatch_late.eigs"
+print of (late_go of ([handlers][0]))
+change of "dispatch is (x) => \"rebound\""
+print of [late_go of ([handlers][0]), dispatch of [handlers, 0, 3]]

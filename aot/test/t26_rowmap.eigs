@@ -1,6 +1,7 @@
 # Row-wise element-wise map out[i*D+d] = f(gain[d], x[i*D+d], mu, inv, bias[d]):
 # byte-exact vectorization (write base i*D, reads at d and i*D+d, broadcast
 # scalars). D=5 is not a SIMD-width multiple, exercising the scalar tail.
+# packed loops: 2
 define affine_rows(out, x, gain, bias, S, D, mu, inv) as:
     i is 0
     loop while i < S:

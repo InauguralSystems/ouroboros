@@ -5,6 +5,7 @@
 # bail would have been textbook silent-wrong (stale lanes). This
 # shape demotes to the scalar path and must stay byte-exact.
 # rowmap prefix chain: write base 1, read base 0 of the SAME buffer.
+# packed loops: 1
 n is 12
 b is buffer of n
 i is 0

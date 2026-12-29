@@ -1,0 +1,23 @@
+# A loop that waits for a bare predicate ends after a number of quiet passes. Each
+# call counts its own, also when interpreted code makes it.
+define waits(n) as:
+    local i is 0
+    local y is 1.0
+    loop while not (diverging):
+        i is i + 1
+        y is 1.0
+        if i > 1000:
+            return -1
+    return i
+print of (waits of 1)
+eval of "define calls(f) as:\n    local i is 0\n    local z is 1.0\n    local got is []\n    loop while not (diverging):\n        i is i + 1\n        z is 1.0\n        if i == 40:\n            append of [got, f of 1]\n        if i > 1000:\n            return -1\n    return [i, got]"
+define outer(k) as:
+    return calls of waits
+print of (outer of 1)
+print of (calls of waits)
+# and the caller's count goes on where it was
+eval of "define goes_on(f) as:\n    local i is 0\n    local z is 1.0\n    local got is []\n    loop while not (diverging):\n        i is i + 1\n        if i == 40:\n            append of [got, f of 1]\n        z is 1.0\n        if i > 1000:\n            return -1\n    return [i, got]"
+define again(k) as:
+    return goes_on of waits
+print of (again of 1)
+print of (goes_on of waits)

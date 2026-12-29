@@ -1,0 +1,37 @@
+# A program that asks `math_flags` can see that a product was too small for a
+# float. Lanes don't tell, so its loops over buffers run pass by pass.
+# packed loops: 0
+define products(out, a, b, n) as:
+    local x is 0
+    loop while x < n:
+        out[x] is a[x] * b[x]
+        x is x + 1
+    return x
+define sums(out, a, b, n) as:
+    local x is 0
+    local acc is 0
+    loop while x < n:
+        acc is 0.0
+        local d is 0
+        loop while d < 2:
+            acc is acc + a[d + x] / b[d + x]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return acc
+out is buffer of 8
+a is buffer of 16
+b is buffer of 16
+for k in range of 16:
+    b[k] is 1
+print of [products of [out, a, b, 8.0], math_flags of []]
+a[2] is 1e-200
+b[2] is 1e-200
+print of [products of [out, a, b, 8.0], out[2], math_flags of []]
+b[3] is 1e300
+a[3] is 1e-200
+print of [sums of [out, a, b, 2], math_flags of []]
+print of [sums of [out, a, b, 8], math_flags of []]
+a[7] is 1e200
+b[7] is 1e-200
+print of [sums of [out, a, b, 8], math_flags of []]

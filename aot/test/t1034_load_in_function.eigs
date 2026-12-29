@@ -1,0 +1,57 @@
+# A file that a function or a block loads while the program runs shares the
+# module's variables with the compiled code: it reads and assigns them, asks the
+# observer about them and looks into their history.
+c is 100.0
+c is 50.0
+c is 25.0
+define go(n) as:
+    load_file of "_t1034_asks.eigs"
+    c is c * 3
+    return [prev of c, when is c, report of c]
+print of (go of 1)
+print of (go of 1)
+print of [prev of c, when is c, report of c]
+
+define look_back() as:
+    load_file of "_t1034_reads.eigs"
+    return 0
+look_back of []
+c is 7
+c is 6
+look_back of []
+print of c
+
+# Functions of the loaded file keep reading and writing the same variables.
+limit is 10
+c is 1
+define share(n) as:
+    load_file of "_t1034_shares.eigs"
+    return n
+print of (share of 1)
+print of (put of 5)
+print of c
+c is c * limit
+print of (seen of [])
+i is 0
+loop while i < 3:
+    c is c + 1
+    put of (c * 2)
+    i is i + 1
+print of c
+if c > 3:
+    load_file of "_t1034_shares.eigs"
+    print of (put of 6)
+print of c
+
+# In an imported module, the file works on that module's variables.
+import _t1034_mod
+print of (_t1034_mod.go of 1)
+print of (_t1034_mod.cur of [])
+print of c
+
+# A block of the module can load a file, too.
+k is 1
+if k == 1:
+    load_file of "_t1034_defines.eigs"
+print of (fresh of 2)
+print of k

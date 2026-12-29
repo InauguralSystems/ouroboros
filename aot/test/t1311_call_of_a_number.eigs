@@ -1,0 +1,24 @@
+# A parameter hides the program's function of that name, also where all callers pass
+# a number, which is a C number then. The call said "undefined variable".
+define helper(x) as:
+    return x + 100
+define run(helper) as:
+    return helper of 1
+define run_with(k, helper is 2.5) as:
+    return [helper of k, k]
+define run_list(helper) as:
+    return helper of [1, 2]
+kept is [helper]
+try:
+    print of (run of 3)
+catch e:
+    print of [e.kind, e.message]
+try:
+    print of (run_with of 3)
+catch e:
+    print of [e.kind, e.message]
+try:
+    print of (run_list of 1.5)
+catch e:
+    print of [e.kind, e.message]
+print of [helper of 1, (kept[0]) of 2]

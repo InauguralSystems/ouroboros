@@ -3,6 +3,7 @@
 # and served stale, rc 0. Demotes to scalar, byte-exact.
 # rowmap shape whose VEXPR reads the WRITTEN buffer at a D-INDEPENDENT
 # index (out[0]) -- same collect_ov_bufs blind spot as p1.
+# packed loops: 2
 rows is 2
 cols is 6
 src is buffer of 12

@@ -1,0 +1,14 @@
+# EXPECT: AOT: function 'set_count' assigns 'count' and runs a text that names it, but the program hasn't given 'count' a value yet
+# For the VM's compiler the program has a variable `count`, because the handler
+# assigns it. When the function runs there is none, so its assignment makes a variable
+# of the call, and the text changes that: 7. In compiled code that variable isn't kept
+# where the text looks. A name that the program binds in a block is (t1329).
+try:
+    throw of "a"
+catch count:
+    count is 1
+define set_count(n) as:
+    count is n
+    eval of "count is count + 5"
+    return count
+print of (set_count of 2)

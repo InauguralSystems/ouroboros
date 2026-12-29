@@ -1,0 +1,1 @@
+- The code of a loaded or imported file that is compiled into the program counts as a call, as in the interpreter, also while it loads or imports another one: recursion that starts there ends with "call stack overflow" at the same depth, and the frames of an error have an entry for each of these files, with the line of its `load_file` or `import`.

@@ -1,0 +1,250 @@
+# The line that an expression leaves is that of the part which the VM evaluates last there,
+# not that of its last word. A comprehension goes back to its `[`, a lambda has the line
+# where it begins, a pipe evaluates the function first, `report of x` is one instruction,
+# and so are `a[0]`, `a.f` and `a[0].f` for a parameter `a`: they have the line of the
+# bracket or of the field. Not so if `a` is the variable of a comprehension or a handler
+# there, or belongs to the function around. `[:]` adds nothing to the line that its target
+# left. A question about a variable ends with its `at`. A piece of an f-string counts as
+# well, and so does the side of an `and` that decides. The compiled program named the line
+# of the last word.
+define shown(f, x) as:
+    try:
+        print of (f of x)
+    catch e:
+        print of [e["line"], e["message"]]
+define comprehension(a) as:
+    return -("x" + (str of [k for k in [a]
+        if k]))
+shown of [comprehension, 1]
+define pipe(a) as:
+    return -("x" + (a
+        |> str))
+shown of [pipe, 1]
+define with_lambda(a) as:
+    return -("x" == (sort_by of [[a], (q) =>
+        q]))
+shown of [with_lambda, 1]
+define question(a) as:
+    return -("x" + (str of (report of
+        a)))
+shown of [question, 1]
+define of_predicate(a) as:
+    return -("x" == (converged of
+        a))
+shown of [of_predicate, 1]
+define index(a) as:
+    return -("x" == a[
+        0])
+shown of [index, ([1])]
+define index_computed(a) as:
+    return -("x" == a[
+        0 + 0])
+shown of [index_computed, ([1])]
+define index_twice(a) as:
+    return -("x" == a[0][
+        0])
+shown of [index_twice, ([[1]])]
+define no_argument(a) as:
+    return -("x" == (unknown_time of
+        []))
+define unknown_time() as:
+    return 5
+shown of [no_argument, 1]
+define whole(a) as:
+    return -("x" + (str of (([1, 2] or
+        a)[:])))
+shown of [whole, 1]
+shown of [whole, 0]
+define from_start(a) as:
+    return -("x" == (a or
+        [1, 2])[:
+        1])
+shown of [from_start, ([3])]
+define at_place(a) as:
+    b is 5
+    return -("x" + (str of (what is b at (a or
+        13))))
+shown of [at_place, 2]
+shown of [at_place, 0]
+define when_equal(a) as:
+    b is 5
+    return -("x" == (what is b when (a or
+        1)))
+shown of [when_equal, 1]
+define pieces(a) as:
+    return -("x" ==
+        f"<{a}>")
+shown of [pieces, 1]
+define pieces_added(a) as:
+    return -("x" +
+        f"<{a}>")
+shown of [pieces_added, 1]
+define pieces_in_default(a, b is (-("x" ==
+        f"<{a}>"))) as:
+    return b
+shown of [pieces_in_default, 1]
+define builtin(xs) as:
+    return min of ("bad: " + (str of [x for x in xs
+        if x < 0]))
+shown of [builtin, ([1, -2])]
+n is 0
+loop while (n < (len of [k for k in [1, 2]
+        if k])):
+    n is n + 1
+print of [n, when is __loop_exit__ at 91, when is __loop_exit__ at 92]
+xs is [7]
+print of (xs[
+    0] < 9)
+try:
+    print of -("x" == xs[
+        0])
+catch e:
+    print of [e["line"], e["message"]]
+define field(a) as:
+    return -("x" == (a
+        .f))
+shown of [field, {"f": 1}]
+define field_of_index(a) as:
+    return -("x" == (a[0]
+        .f))
+shown of [field_of_index, ([{"f": 1}])]
+define field_of_field(a) as:
+    return -("x" == (a.f
+        .f))
+shown of [field_of_field, {"f": {"f": 1}}]
+define field_of_local(a) as:
+    b is a
+    return -("x" == (b
+        .f))
+shown of [field_of_local, {"f": 1}]
+define field_in_lambda(a) as:
+    f is (q) => -("x" == (q
+        .f))
+    return f of a
+shown of [field_in_lambda, {"f": 1}]
+record is {"f": 1}
+try:
+    print of -("x" == (record
+        .f))
+catch e:
+    print of [e["line"], e["message"]]
+define element_minus(a) as:
+    b is [1]
+    b[0] -= (a and
+        "x")
+shown of [element_minus, 2]
+shown of [element_minus, ([])]
+define field_minus(a) as:
+    b is {"f": 1}
+    b.f -= (a and
+        "x")
+shown of [field_minus, 2]
+shown of [field_minus, ([])]
+define slice_without_start(a) as:
+    return (a + 1)[:
+        1]
+shown of [slice_without_start, 1]
+define slice_with_start(a) as:
+    return (a + 1)[
+        0:1]
+shown of [slice_with_start, 1]
+define slice_bound(a) as:
+    return ([1, 2])[a + 1:
+        "x"]
+shown of [slice_bound, 0]
+define element(a) as:
+    return (a + 1)[
+        0]
+shown of [element, 1]
+define element_of_pass(a) as:
+    return [-("x" == a[
+        0]) for a in [a]]
+shown of [element_of_pass, ([[1]])]
+define field_of_pass(a) as:
+    return [-("x" == (a
+        .f)) for a in [a]]
+shown of [field_of_pass, {"f": 1}]
+define source_of_passes(a) as:
+    return [a for a in [-("x" == a[
+        0])]]
+shown of [source_of_passes, ([1])]
+define caught(a) as:
+    try:
+        throw of a
+    catch a:
+        return -("x" == a[
+            0])
+shown of [caught, ([1])]
+define field_of_caught(a) as:
+    try:
+        throw of a
+    catch a:
+        return -("x" == (a
+            .f))
+shown of [field_of_caught, {"f": 1}]
+define after_both(a) as:
+    b is [a for a in [1]]
+    try:
+        throw of 1
+    catch a:
+        b is a
+    return -("x" == a[
+        0])
+shown of [after_both, ([1])]
+define of_outer(a) as:
+    define inner(b) as:
+        return -("x" == (a
+            .f))
+    return inner of 1
+shown of [of_outer, {"f": 1}]
+define own_local(a) as:
+    define inner(b) as:
+        local a is b
+        return -("x" == (a
+            .f))
+    return inner of a
+shown of [own_local, {"f": 1}]
+define pass_in_default(a, b is [-("x" == a[
+        0]) for a in [a]]) as:
+    return b
+shown of [pass_in_default, ([[1]])]
+define text_decides(a) as:
+    return -((
+        f"<{a}>" or
+            a))
+shown of [text_decides, 1]
+define text_with_a_sum(a) as:
+    return -((
+        f"<{(a +
+            1)}>" or
+                a))
+shown of [text_with_a_sum, 1]
+define text_in_condition(a) as:
+    if (
+            f"<{a}>" or
+                a) and (-"b"):
+        return 1
+    return 2
+shown of [text_in_condition, 1]
+define text_in_default(a, b is (-((
+        f"<{a}>" or
+            a)))) as:
+    return b
+shown of [text_in_default, 1]
+define own_parameter(a) as:
+    define inner(a) as:
+        return -("x" == (a
+            .f))
+    return inner of a
+shown of [own_parameter, {"f": 1}]
+define own_loop(a) as:
+    define inner(rows) as:
+        for a in rows:
+            return -("x" == (a
+                .f))
+    return inner of ([a])
+shown of [own_loop, {"f": 1}]
+define pass_in_pass(a) as:
+    return [[-("x" == (a
+        .f)) for q in [1]] for a in [a]]
+shown of [pass_in_pass, {"f": 1}]

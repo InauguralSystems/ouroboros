@@ -1,0 +1,62 @@
+# Every question about a variable, with and without a record of it: module
+# variables, parameters, locals, loop variables, caught values and functions.
+x is 1
+x is 5
+print of (observe of x)
+define f(p, q) as:
+    local before is [(observe of p), (trajectory of p).values, (trajectory of p).window]
+    p is p + 1
+    p is p + 3
+    local l is null
+    print of [(report of l), (stable of l), (observe of l)]
+    l is 4
+    print of [(report of l), (stable of l), (observe of l)]
+    return [before, (observe of p), (trajectory of p).values, (report of q), (observe of q), (stable of q)]
+print of (f of [3, print])
+print of (f of [3.5, 7])
+n is null
+print of [(report of n), (observe of n), (trajectory of n).values]
+for i in [1, 2, 3]:
+    print of [(report of i), (report_value of i), (observe of i), (improving of i)]
+    i is i + 1
+    print of [(report of i), (report_value of i), (observe of i), (improving of i)]
+try:
+    print of (report of nowhere)
+catch e:
+    print of [e.message, e.line, (report of e), (observe of e)]
+try:
+    print of (stable of nowhere)
+catch e:
+    print of [e.message, e.kind]
+print of [(report of f), (report of print), (converged of f), (observe of f)]
+define g(v) as:
+    return stable of v
+try:
+    eval of "unobserved:\n    print of (g of 3)"
+catch e:
+    print of [e.message, e.kind]
+print of (g of 3)
+print of [(report of w) for w in [1, 2]]
+observe is 5
+print of [observe, (observe of x)]
+
+# where, why and how, too.
+define h(p, q is 3) as:
+    local out is [[(how is p), (why is p), (where is p)], [(how is q), (when is q)]]
+    p is p * 2
+    append of [out, [(how is p), (why is p), (where is p)]]
+    for i in [p]:
+        append of [out, [(how is i), (why is i), (where is i)]]
+        i is i + 1
+        append of [out, [(how is i), (why is i), (where is i)]]
+    try:
+        throw of "a"
+    catch e:
+        append of [out, [how is e, why is e, where is e, where is h]]
+    return out
+print of (h of 8)
+print of [how is u for u in [1, 2]]
+try:
+    print of (how is nowhere)
+catch e:
+    print of [e.message, e.line]

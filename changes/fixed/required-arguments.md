@@ -1,1 +1,2 @@
 - Compiled calls with missing required arguments now raise the same catchable value error as EigenScript, while omitted defaults, explicit nulls and single-parameter list calls keep their distinct behavior.
+- `spawn` raises for a wrong number of arguments in compiled programs too, before it starts a thread. Extra ones were ignored: `spawn of [two, 1, 2, 3]` ran `two of [1, 2]`.

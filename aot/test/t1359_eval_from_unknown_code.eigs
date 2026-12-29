@@ -1,0 +1,55 @@
+# A program can get `eval` itself from code that the compiler doesn't know: a text put
+# together at run time, a module or a file. A text that runs through this value finds the
+# variable of the loop, comprehension or `catch` around it, as one that `eval` runs by
+# its name. It found the program's variable of that name, and a function that ran one
+# stopped the program.
+import _t1359_tools
+q is 100
+run is eval of ("ev" + "al")
+for q in [1, 2]:
+    print of (run of "q")
+    print of [run of "q + 1" for q in [5, 6]]
+    run of "extra is q * 10\nlocal inner is 7"
+    print of (run of "[extra, inner]")
+try:
+    throw of 7
+catch q:
+    print of (run of "q")
+    run of "q is 8"
+    print of q
+print of [q, extra]
+define plain(n) as:
+    local k is n + 1
+    return [k, run of "1 + 1"]
+print of (plain of 3)
+define given(f, n) as:
+    local out is []
+    for q in [n, n + 1]:
+        append of [out, f of "q"]
+    f of "local own is 5"
+    append of [out, f of "own"]
+    return out
+print of (given of [run, 3])
+print of (given of [_t1359_tools.run, 4])
+box is eval of ("[ev" + "al, 1]")
+for q in [box, box]:
+    print of (box[0] of "q[1]")
+print of (sort_by of [["3", "1", "2"], box[0]])
+print of (_t1359_tools.each of 5)
+i is 0
+loop while i < 3:
+    i is i + 1
+for x in [1]:
+    k is 0
+    loop while k < 2:
+        k is k + 1
+    print of (run of "__loop_iterations__")
+print of (run of "__loop_iterations__")
+define load(n) as:
+    if n > 0:
+        load_file of "_t1359_loads.eigs"
+    return n
+load of 1
+for q in [1, 2]:
+    print of [loaded of "q", tools.run of "q"]
+print of ([f of "q" for f in [run, loaded]])

@@ -1,0 +1,8 @@
+side is 3
+define area(n) as:
+    side is n + 10
+    define inner(k) as:
+        if k > 1:
+            local side is 5
+        return side * side
+    return [inner of n, side]

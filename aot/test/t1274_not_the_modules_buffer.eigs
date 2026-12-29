@@ -1,0 +1,76 @@
+# As t1251: a file that is loaded while the program runs sees each new buffer and
+# matrix of a module variable. It must not see one that a function's own variable
+# of the name gets, or a `local` in the body of a loop or handler at the top level.
+buf is buffer of 2
+w is add of [zeros of [2, 2], 3]
+v is zeros of [2, 2]
+one is [[1, 1], [1, 1]]
+if 1 == 1:
+    load_file of "data/t1274/seen.eigs"
+define a_local(n) as:
+    local buf is null
+    buf is buffer of n
+    local w is add of [one, one]
+    before is seen of 1
+    buf[0] is 5
+    buf is buffer of (n + 1)
+    w is add of [w, w]
+    return [before, seen of 1, len of buf, w[0]]
+define a_nested_one(n) as:
+    local buf is buffer of n
+    define inner(k) as:
+        local buf is buffer of k
+        return seen of 1
+    return [inner of 9, len of buf]
+define a_loop_variable(n) as:
+    local out is []
+    for buf in [buffer of 5, 6]:
+        append of [out, seen of 1]
+        buf is buffer of 11
+        append of [out, seen of 1]
+    for w in [one, 5]:
+        w is add of [one, one]
+        append of [out, seen of 1]
+    return out
+define a_caught_one(n) as:
+    try:
+        throw of (buffer of 4)
+    catch buf:
+        before is seen of 1
+        buf is buffer of 12
+        return [before, seen of 1, len of buf]
+define a_parameter(w, buf is (buffer of 3)) as:
+    w is add of [w, w]
+    buf is buffer of 4
+    return [seen of 1, w[0], len of buf]
+define the_modules(n) as:
+    buf is buffer of n
+    v is add of [one, v]
+    return [seen of 1, last of v]
+print of [a_local of 7, a_nested_one of 7]
+print of [a_loop_variable of 7, a_caught_one of 7]
+print of [a_parameter of ([one]), a_parameter of [one, buffer of 6]]
+print of [((buf) => [seen of 1, len of buf]) of (buffer of 6), [[seen of 1, buf] for buf in [1, 2]]]
+print of [the_modules of 9, seen of 1, last of v]
+buf is buffer of 2
+if 1 == 1:
+    local buf is buffer of 8
+    print of (seen of 1)
+i is 0
+loop while i < 2:
+    local buf is buffer of (i + 3)
+    i is i + 1
+    print of (seen of 1)
+# After these the compiled program's own `buf` and `w` are wrong (#491). The file
+# would see that too if the program asked the observer something at the top level.
+for i in range of 2:
+    local buf is buffer of (i + 5)
+    local w is add of [one, one]
+    print of (seen of 1)
+try:
+    throw of 5
+catch e:
+    local buf is buffer of 8
+    local w is add of [one, one]
+    print of (seen of 1)
+print of (seen of 1)

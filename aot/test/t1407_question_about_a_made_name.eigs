@@ -1,0 +1,70 @@
+# A function asks about a variable that a branch, a loop, a pattern or a handler
+# may not have assigned. Until then the name means the variable outside, which
+# only a text or a loaded file makes, and the question is about that one. The
+# program stopped with "undefined variable".
+define ask(n) as:
+    if n > 1:
+        x is n * 1.5
+        x is x + 1
+    return [x, what is x, who is x, when is x, where is x, why is x, how is x, report of x, stable of x]
+define past(n) as:
+    if n > 1:
+        x is n
+        x is x + 1
+    return [x, prev of x]
+define path(n) as:
+    if n > 1:
+        for k in range of 5:
+            x is k * 2
+    return [x, report_value of x, trajectory of x, observe of x]
+define counted(n) as:
+    for i in range of n:
+        if i > 1:
+            x is i
+    return [x, when is x, converged of x]
+define matched(n) as:
+    match n:
+        case 2:
+            x is "two"
+        case _:
+            n is n + 1
+    return [x, n, when is x]
+define caught(n) as:
+    try:
+        if n < 2:
+            throw of "no"
+        x is n
+    catch e:
+        n is 0
+    return [n, x, when is x]
+define again(n) as:
+    if n > 1:
+        x is n
+        again of (n - 1)
+    print of [n, x, when is x]
+    return x
+define last(n) as:
+    if n > 1:
+        x is n
+    return [x, when is x, equilibrium]
+define show(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of e.message
+define show_all(numbers) as:
+    for f in [ask, past, path, counted, matched, caught, again, last]:
+        for n in numbers:
+            show of [f, n]
+show_all of ([1, 3])
+eval of "x is 10"
+show_all of ([1, 3, 2, 1])
+code is "x is x + 0.5"
+eval of code
+show_all of ([1, 3])
+print of [x, when is x]
+import _t1407_module
+print of (_t1407_module.started of 1)
+print of (_t1407_module.started of 3)
+print of (_t1407_module.in_branch of 2)
+print of (_t1407_module.in_pattern of 0)

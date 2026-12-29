@@ -1,0 +1,1 @@
+- `xs[i] is value` in a function compiles when `i` is a number variable of the module and the value is something other than a number (#501). It was refused with an internal message.

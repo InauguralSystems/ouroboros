@@ -1,0 +1,32 @@
+# EigenScript#3322: the second of two defaults on one line has no line of its
+# own when the caller gives the first one: its value and its errors belong to
+# the line of the call. Once that is fixed upstream, this program differs:
+# then drop the exception in cg_func (`filed`, `due`) and in aot/compile.eigs
+# (note_line_in).
+define history(n, a is 1, b is 2) as:
+    return [(what is a at 6), (what is b at 6)]
+print of (history of [5, 9])
+print of (history of 5)
+define fails(n, a is 1, b is nosuch) as:
+    return b
+try:
+    fails of 5
+catch e:
+    print of e.line
+try:
+    fails of [5, 9]
+catch e:
+    print of e.line
+define after_a_call(n, a is 1, b is (abs of n) + nosuch) as:
+    return b
+try:
+    after_a_call of [5, 9]
+catch e:
+    print of e.line
+define on_its_own_line(n, a is 1,
+        b is nosuch) as:
+    return b
+try:
+    on_its_own_line of [5, 9]
+catch e:
+    print of e.line

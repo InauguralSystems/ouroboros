@@ -1,0 +1,15 @@
+v is 1
+define itself(x) as:
+    try:
+        return eval of "import t1235_mod\nt1235_mod.v"
+    catch e:
+        return (split of [e.message, "'"])[0]
+define back(x) as:
+    try:
+        load_file of "uses.eigs"
+        return "loaded again"
+    catch e:
+        return (split of [e.message, "'"])[0]
+print of (itself of 1)
+print of (back of 1)
+v is 2

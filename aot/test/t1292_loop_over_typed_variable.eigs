@@ -1,0 +1,34 @@
+# A loop, handler or comprehension whose variable has the name of one that the
+# function keeps in a C variable of its own type: inside, the name means the loop's.
+# With a buffer the loop printed the buffer each time (#472).
+define with_buffer(k) as:
+    local v is (buffer of 3)
+    for v in [1, 2]:
+        print of v
+    return v
+print of (with_buffer of 0)
+define with_others(k) as:
+    local a is [7]
+    for a in [1, 2]:
+        print of a
+    local b is {"x": 1}
+    for b in [1, 2]:
+        print of b
+    local c is add of [[1, 2], [3, 4]]
+    for c in [1, 2]:
+        print of c
+    local d is 5
+    for d in ["x", "y"]:
+        print of d
+    return [a, b.x, c, d]
+print of (with_others of 0)
+define other_binders(k) as:
+    local v is (buffer of 3)
+    local w is [v * 2 for v in [1, 2]]
+    local m is add of [[1, 2], [3, 4]]
+    try:
+        throw of "caught"
+    catch m:
+        print of m
+    return [w, len of v, m]
+print of (other_binders of 0)

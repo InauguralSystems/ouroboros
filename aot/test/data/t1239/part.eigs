@@ -1,0 +1,6 @@
+# Nobody loads this file: t1239 to t1242 give its name to functions of their own.
+print of "part runs"
+define helper(x) as:
+    return 5
+print of (later of 5)
+_secret is 6

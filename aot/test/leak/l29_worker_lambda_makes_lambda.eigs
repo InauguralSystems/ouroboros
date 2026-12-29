@@ -1,0 +1,10 @@
+# A lambda on a worker makes another lambda that captures a loop's variable, while the
+# loop gives the variable a new function each time. Making one looks how many captured
+# functions are behind it, so it looks into the variable: without the lock it read a
+# function that the loop had just freed.
+for g in [str]:
+    made is (x) => len of [((y) => g) of 1 for k in range of x]
+    workers is [spawn of [made, 30000] for k in range of 3]
+    for k in range of 150000:
+        g is (q) => q + k
+    print of [thread_join of worker for worker in workers]

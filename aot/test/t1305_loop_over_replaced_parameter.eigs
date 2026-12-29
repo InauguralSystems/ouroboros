@@ -1,0 +1,52 @@
+# A parameter that can be anything stays that when the function also gives it a
+# buffer. A `for` over it took every element for a float: whole numbers got a
+# fraction, and anything else stopped the program.
+define total_of(xs) as:
+    if xs == null:
+        xs is buffer of 3
+    total is 0
+    for x in xs:
+        total += x
+    return total
+print of [total_of of ([1, 2, 3]), total_of of null, total_of of ([0.5, 1])]
+print of (total_of of (buffer of 2))
+define names(xs, use_default) as:
+    if use_default:
+        xs is buffer of 2
+    out is []
+    for x in xs:
+        append of [out, [x, type of x]]
+    return out
+print of (names of [["a", 1, null, [2]], 0])
+print of (names of [["a", 1, null, [2]], 1])
+define replaced(xs) as:
+    out is []
+    for x in xs:
+        xs is buffer of (len of xs)
+        append of [out, x]
+    return [out, xs[0]]
+print of (replaced of ([1, "b"]))
+define first(xs is null) as:
+    if xs == null:
+        xs is buffer of [4]
+    for x in xs:
+        return x
+print of [first of ([7, 8]), first of []]
+define pairs(xs, n) as:
+    define each(ys) as:
+        if n > 2:
+            ys is buffer of n
+        out is []
+        for y in ys:
+            append of [out, y]
+        return out
+    try:
+        for x in xs:
+            if x == "stop":
+                throw of x
+            last is x
+    catch e:
+        last is [e, xs]
+    xs is buffer of 1
+    return [last, each of ([1, 2]), xs[0]]
+print of [pairs of [[1, "stop"], 1], pairs of [[5, 6], 3]]

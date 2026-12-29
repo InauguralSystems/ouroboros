@@ -1,0 +1,63 @@
+# A loop or `catch` that assigns the variable of a loop around it has a variable of its
+# own (EigenScript#3317). It starts with the outer value, but that is no assignment, and it
+# is gone when the pass ends. A bare predicate in a function that is called there asked
+# about both: about the start value, and about the variable after the end.
+define ask(at) as:
+    return [at, improving, diverging, stable, converged]
+row is 100
+size is 1
+define in_loop(rows, sizes) as:
+    local out is []
+    for row in rows:
+        for size in sizes:
+            append of [out, ask of "starts"]
+            row is size
+            append of [out, ask of row]
+            row is row * 0.5
+            append of [out, ask of row]
+        append of [out, ask of "after"]
+        append of [out, row]
+    return out
+for line in in_loop of [[5, 2], [800, 100, 3]]:
+    print of line
+define in_catch(rows) as:
+    local out is []
+    for row in rows:
+        try:
+            throw of "big"
+        catch e:
+            for size in [900, 300]:
+                row is size
+                append of [out, ask of size]
+            row is 0
+            append of [out, ask of row]
+            row is row - 3
+            append of [out, ask of row]
+        append of [out, ask of "after"]
+    return out
+for line in in_catch of ([5, 2]):
+    print of line
+define leaves(rows) as:
+    for row in rows:
+        for size in [40, 20, 10]:
+            row is size
+            if size == 20:
+                break
+        print of (ask of row)
+        for size in [40, 20, 10]:
+            row is size
+            if size == 10:
+                return ask of row
+print of (leaves of ([1]))
+define fails(rows) as:
+    for row in rows:
+        for size in [40, 20, 10]:
+            row is size
+        for size in [40, 20, 10]:
+            row is size
+            if size == 20:
+                throw of "stop"
+try:
+    fails of ([1, 2])
+catch e:
+    print of [str of e, ask of "caught"]

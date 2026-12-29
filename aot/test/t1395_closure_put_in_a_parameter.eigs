@@ -1,0 +1,148 @@
+# In the VM a parameter is a variable of the call's scope like any other. A closure
+# that is put into a list or dict given as an argument holds that scope, and the scope
+# holds the list. So a bare predicate can ask about a variable of the call after the
+# caller has let go of the list. (The runtime can keep that a little longer, until
+# another list is given back, as `idle` does.) Compiled code has parameters in C
+# variables, see F-OURO-48.
+define ask(what) as:
+    return [what, converged, stable, improving, oscillating, diverging, equilibrium]
+define idle(a, b) as:
+    return a
+
+define with_text(n, items) as:
+    append of [items, (x) => x + 1]
+    eval of "local t is 0\nloop while t < 8:\n    t is t + 1"
+    return n
+with_text of [3, []]
+print of (ask of "text")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "text")
+
+define to_list(n, items) as:
+    append of [items, (x) => x + 1]
+    local v is n
+    v is v / 2
+    return v
+to_list of [8, []]
+print of (ask of "list")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "list")
+
+define to_dict(n, box) as:
+    local v is n
+    box.f is (x) => x + 1
+    v is v / 2
+    return v
+to_dict of [8, {}]
+print of (ask of "dict")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "dict")
+define to_key(n, box) as:
+    box["f"] is [(x) => x + 1]
+    local v is n
+    v is v + 3
+    return v
+to_key of [8, {}]
+print of (ask of "key")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "key")
+
+define store(items, f) as:
+    append of [items, f]
+    return 1
+define through_a_call(n, items) as:
+    local v is n
+    store of [items, (x) => (y) => y]
+    v is v / 2
+    return v
+through_a_call of [8, []]
+print of (ask of "through a call")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "through a call")
+
+define in_a_loop(n, items) as:
+    for v in [8, 4]:
+        v is v / n
+        append of [items, (x) => x + 1]
+    return n
+in_a_loop of [2, []]
+print of (ask of "in a loop")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "in a loop")
+define over_its_name(n, items) as:
+    local v is n
+    for items in [[1], [2]]:
+        append of [items, (x) => x + 1]
+        v is v / 2
+    return v
+over_its_name of [8, [0]]
+print of (ask of "a loop over its name")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "a loop over its name")
+
+define with_default(n, items is []) as:
+    local v is n
+    v is v / 2
+    append of [items, (x) => x + 1]
+    return v
+with_default of 8
+print of (ask of "default")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "default")
+
+define ends_in_error(n, items) as:
+    local v is n
+    append of [items, (x) => x + 1]
+    v is v / 2
+    throw of "stop"
+define catches(n) as:
+    try:
+        ends_in_error of [n, []]
+    catch e:
+        return e
+print of (catches of 8)
+print of (ask of "error")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "error")
+
+# Nothing holds these scopes once the call is over.
+define takes_it_out(n, items) as:
+    local v is n
+    items[0] is (x) => x + 1
+    items[0] is null
+    v is v / 2
+    return v
+takes_it_out of [8, [1]]
+print of (ask of "taken out again")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "taken out again")
+define only_calls_it(n, items) as:
+    local v is n
+    print of (sort_by of [items, (x) => 0 - x])
+    v is v / 2
+    return v
+only_calls_it of [8, [1, 3, 2]]
+print of (ask of "only called")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "only called")
+define no_parameter() as:
+    for v in [8, 4]:
+        v is v / 2
+        store of [[0], (x) => x + 1]
+    return 1
+no_parameter of null
+print of (ask of "no parameter")
+idle of [[3], "text"]
+idle of [[4], [5]]
+print of (ask of "no parameter")

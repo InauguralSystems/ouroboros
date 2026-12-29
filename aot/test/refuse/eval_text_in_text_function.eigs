@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'f' names 't', which belongs to that function
+# So it is in a function of the text, whose own `u` doesn't hide `t`. Compiled
+# code read the module's.
+# VM: 35
+t is 100
+define f(t) as:
+    return eval of "define g(u) as:\n    return eval of \"t + u\"\ng of 30"
+print of (f of 5)

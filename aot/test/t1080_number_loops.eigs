@@ -1,0 +1,188 @@
+# Loops over numbers: every shape of `range`, short lists, buffers, and what is
+# left of the variable after the loop.
+out is []
+define note(x) as:
+    append of [out, x]
+    return x
+for i in range of 4:
+    i is i * 2
+    note of i
+for i in range of [2, 5]:
+    note of i
+for i in range of [10, 0, -3]:
+    note of i
+for i in range of [0, 5, 0]:
+    note of i
+for i in range of [5, 0]:
+    note of i
+print of out
+define f(n) as:
+    local t is []
+    local i is 99
+    for i in range of n:
+        append of [t, i]
+        if i == 3:
+            break
+    append of [t, i]
+    for k in [1, 2, 3]:
+        if k == 2:
+            continue
+        append of [t, k]
+    for x in [0.5, 1.5, n * 1.0]:
+        append of [t, x]
+    for v in [n, n + 1, n - 1]:
+        v is v + 1
+        append of [t, v]
+    return t
+print of [f of 3, f of 6]
+j is 7
+define g(n) as:
+    local t is j
+    for j in range of n:
+        t is t + j
+    return [t, j]
+print of (g of 5)
+for j in range of 3:
+    note of j
+print of [j, len of out]
+define h(b) as:
+    local t is 0
+    for x in b:
+        t is t + x
+    return t
+b is buffer of 3
+b[0] is 1.5
+b[1] is 2
+print of (h of b)
+bb is byte_buffer of 4
+bb[1] is 200
+define hh(b) as:
+    local t is 0
+    for x in b:
+        t is t + x
+    return t
+print of (hh of bb)
+for bad in [0, 1, 2, 3]:
+    try:
+        if bad == 0:
+            for q in range of 1000001:
+                note of q
+        if bad == 1:
+            for q in range of 3000000000:
+                note of q
+        if bad == 2:
+            for q in range of [0, 2147483647, 2]:
+                note of q
+        if bad == 3:
+            for q in range of [0, 5, 4294967296]:
+                note of q
+    catch e:
+        print of [e.kind, e.message, e.line]
+define after(n) as:
+    for z in range of n:
+        note of z
+    return z
+try:
+    print of (after of 2)
+catch e:
+    print of e.message
+define nested(n) as:
+    local t is 0
+    for i in range of n:
+        for i in range of i:
+            t is t + i
+        t is t + i * 100
+    return t
+print of (nested of 5)
+
+# A loop without a variable of its own uses the one outside: a parameter, or the
+# variable of a loop around it. The old value is back after the loop.
+define back(p) as:
+    for p in [9007199254740993, 9007199254740995]:
+        print of p
+    return p
+print of (back of 9007199254740997)
+define floats(p) as:
+    for p in [0.5, 1.5]:
+        p is p + 1
+        print of p
+    return p
+print of (floats of 2.5)
+define twice(q) as:
+    local i is q
+    local out is []
+    for i in [9007199254740993, 2]:
+        append of [out, i]
+        for i in range of [5, 7]:
+            i is i * 2
+            append of [out, i]
+        append of [out, i]
+        i is i + 1
+        append of [out, i]
+    append of [out, i]
+    return out
+print of (twice of 9007199254740999)
+define leave(p, n) as:
+    for p in [10, 20, 30]:
+        if p == n:
+            break
+        if p == n + 1:
+            return p
+    return [p, "after"]
+print of [leave of [1, 20], leave of [1, 19], leave of [1, 5]]
+define caught(p) as:
+    try:
+        for p in [9007199254740993, 7]:
+            if p == 7:
+                throw of "seven"
+    catch e:
+        print of [p, e]
+    return p
+print of (caught of 9007199254740995)
+define inner_error(n) as:
+    local i is n
+    for i in [3, 4]:
+        try:
+            for i in [5, 6]:
+                if i == 6:
+                    throw of "six"
+        catch e:
+            print of [i, e]
+        print of i
+    return i
+print of (inner_error of 1)
+define counted(p) as:
+    print of (when is p)
+    for p in [4, 5, 6]:
+        print of [when is p, p, prev of p]
+        p is p + 1
+        print of [when is p, p, prev of p]
+    print of [when is p, p, prev of p]
+    return p
+print of (counted of 1)
+define skipping(p) as:
+    local total is 0
+    for p in range of 6:
+        if p % 2 == 0:
+            continue
+        total is total + p
+    return [total, p]
+print of (skipping of 40)
+define walks_itself(n) as:
+    for n in range of n:
+        print of n
+    return n
+print of (walks_itself of 3)
+define buffer_in(p, b) as:
+    for p in b:
+        p is p * 2
+        print of p
+    return p
+halves is buffer of 2
+halves[1] is 0.75
+print of (buffer_in of [1.5, halves])
+define mixed(p) as:
+    for p in [1, 2.5]:
+        print of p
+    return p
+print of (mixed of 3)

@@ -1,0 +1,9 @@
+# The interpreter runs a file or text of an imported module's function. It finds
+# the module's private names too.
+import _t1262_m
+print of (_t1262_m.raise_count of 0)
+print of (_t1262_m.compiled of 0)
+print of (_t1262_m.by_text of 0)
+print of (_t1262_m.raise_count of 0)
+print of (_t1262_m.compiled of 0)
+print of (keys of _t1262_m)

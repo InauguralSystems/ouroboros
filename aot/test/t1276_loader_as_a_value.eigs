@@ -1,0 +1,39 @@
+# A program can keep `load_file` and `eval` in a variable, a dict or a parameter
+# and call them there. Which files and texts they get isn't known at build time, so
+# every function of the program itself is bound where its `define` stands. The buffer
+# is assigned again before the second load.
+import _t1276_m
+define helper(x) as:
+    return [x, "the program's"]
+notes is buffer of 2
+notes[0] is 7
+passes is 1
+tools is {"load": load_file, "run": eval}
+load_it is tools.load
+load_it of "data/t1276/part.eigs"
+print of passes
+notes is buffer of 3
+load_it of "data/t1276/part.eigs"
+print of [passes, len of notes]
+run_it is tools["run"]
+print of (run_it of "helper of 5")
+
+# In a module they find the module's functions, not the program's.
+_t1276_m.load of "data/t1276/inner.eigs"
+print of (_t1276_m.run of "helper of 3")
+print of (_t1276_m.run of "_hidden of 3")
+
+# As an argument.
+define with_loader(loader) as:
+    return loader of "data/t1276/inner.eigs"
+with_loader of load_file
+print of [with_loader of (path) => path]
+
+# A function that is defined further down isn't there yet.
+try:
+    print of (run_it of "later of 2")
+catch problem:
+    print of problem.message
+define later(x) as:
+    return x * 10
+print of (run_it of "later of 2")

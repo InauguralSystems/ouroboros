@@ -1,0 +1,25 @@
+# In strict mode a loop in the body of a packed loop fails in its second pass. The
+# lanes notice that later, but not only when all 100000 passes are done.
+define grows(out, xs, n, m) as:
+    i is 0
+    loop while i < n:
+        s is xs[i]
+        d is 0
+        loop while d < m:
+            s is s * 1.0e200
+            d is d + 1
+        out[i] is s
+        i is i + 1
+    return s
+xs is buffer of 8
+xs[0] is 1.5
+out is buffer of 8
+failed is 0
+file_exists of "/call-cost/begin"
+for k in range of 4:
+    try:
+        grows of [out, xs, 8, 100000]
+    catch e:
+        failed is failed + 1
+file_exists of "/call-cost/end"
+print of failed

@@ -1,0 +1,2 @@
+- Compiled integers and floats stay out of the heap where the program only ever puts one of the two kinds: parameters, results, variables and `for` loops over a `range`, a buffer or a list of numbers (#422). `fib of 27` takes 53 million instructions instead of 922 million.
+- What a call and a loop over numbers cost is declared in `aot/call_budget.txt`, and the AOT suite counts the instructions.

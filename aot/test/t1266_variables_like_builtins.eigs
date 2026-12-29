@@ -1,0 +1,43 @@
+# As t1214, for variables: one that a module assigns at its top level, and a
+# function's `local`, also in a branch or loop. The program has no other use of
+# these builtins, except `eval`: the imported module runs text with it.
+import _t1266_m
+spawn is (t) => ["own", t]
+define spawns(x) as:
+    return spawn of x
+print of [spawn of [len, "abc"], spawns of 5]
+state_at is (n) => n * 2
+x is 5
+x is 6
+print of [state_at of 3, x]
+[sandbox_run, k] is [(t) => "own " + t, 3]
+print of [sandbox_run of "a", k]
+load_file is (t) => "first " + t
+print of (load_file of "a")
+load_file is (t) => "second " + t
+print of [load_file of "a", _t1266_m.run of "a", _t1266_m.text of 1]
+f is load_file
+print of [load_file of "a", f of "b", [load_file of v for v in ["c", "d"]]]
+define in_branch(x) as:
+    if x > 1:
+        local get_observer_thresholds is (t) => "own " + t
+        return get_observer_thresholds of "a"
+    return x
+define in_loop(x) as:
+    local out is []
+    for i in range of 2:
+        local get_observer_thresholds is (t) => t + 1
+        append of [out, get_observer_thresholds of i]
+    return out
+print of [in_branch of 1, in_branch of 2, in_loop of 1]
+define captures(x) as:
+    define inner(y) as:
+        return load_file of y
+    return inner of x
+print of (captures of "q")
+for vm_run_bytecode in range of 2:
+    print of vm_run_bytecode
+try:
+    throw of "x"
+catch task_spawn:
+    print of task_spawn

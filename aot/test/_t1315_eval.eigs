@@ -1,0 +1,24 @@
+# Imported by t1315. `eval` is the builtin until the `define` below has run, and
+# so is `load_file` until its assignment has.
+define direct(t) as:
+    return eval of t
+define through(t) as:
+    return direct of t
+define loads(n) as:
+    return load_file of "_t1053_total.eigs"
+x is 1
+through of "x is x + 1"
+print of x
+define eval(t) as:
+    return ["own", t]
+print of [eval of "x is 9", through of "x is 9", x]
+loads of 1
+print of total
+load_file is direct
+print of [loads of 1, total]
+for i in [1, 2]:
+    i is i + 1
+try:
+    print of (prev of i)
+catch e:
+    print of (contains of [e.message, "undefined variable 'i' in imported module '"])

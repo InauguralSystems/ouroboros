@@ -11,6 +11,8 @@
 # buffers stay vectorized (per-statement emission preserves same-lane
 # ordering both directions), and offset reads of UNWRITTEN buffers keep
 # the stencil path (t13 pins that half).
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 0
 n is 12
 b is buffer of n
 i is 0

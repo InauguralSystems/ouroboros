@@ -1,0 +1,53 @@
+# `when is x` in a closure or a default, in a program that also asks about the
+# past of a variable called x. Only a question for the number of assignments to
+# the variable of the function around it is refused (see refused_by_name).
+define at_line(p, n is (when is p at 9)) as:
+    p is 2
+    return n
+define nth(p, n is (when is p when 1)) as:
+    p is 2
+    return n
+print of [at_line of 3, nth of 3]
+define own_parameter(p) as:
+    p is p + 1
+    g is (p) => when is p
+    define h(p) as:
+        p is p + 1
+        return when is p
+    return [g of 1, h of 1, p]
+print of (own_parameter of 3)
+define own_local(p) as:
+    p is p + 1
+    define h() as:
+        local p is 7
+        p is 8
+        return when is p
+    return [h of [], p]
+print of (own_local of 3)
+define own_loop(p) as:
+    p is p + 1
+    define h(n) as:
+        local out is []
+        for p in range of n:
+            append of [out, when is p]
+        append of [out, [when is p for p in range of n]]
+        try:
+            throw of "x"
+        catch p:
+            append of [out, when is p]
+        return out
+    return [h of 3, p]
+print of (own_loop of 3)
+define own_function(p) as:
+    p is p + 1
+    define h() as:
+        define p(x) as:
+            return x
+        return [when is p, p of 2]
+    return [h of [], p]
+print of (own_function of 3)
+define past(p) as:
+    p is p * 2
+    p is p * 3
+    return [prev of p, what is p at 55, state_at of 55]
+print of (past of 5)[0:2]

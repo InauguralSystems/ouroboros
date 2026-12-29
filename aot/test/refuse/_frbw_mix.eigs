@@ -1,7 +1,0 @@
-# Explicit configuration is available on the executed path.
-define f(initial) as:
-    if initial != null:
-        gx is initial
-    print of gx
-    gx is 5
-    return gx

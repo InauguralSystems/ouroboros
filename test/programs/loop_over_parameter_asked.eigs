@@ -1,0 +1,27 @@
+# A loop over a parameter that the function asks about, whose body has a scope of
+# its own because of the closure: an assignment in it goes to the parameter, by name.
+define assigned(u) as:
+    for u in [1]:
+        u is 5
+        g is (x) => u
+    return [where is u, u, when is u]
+print of (assigned of 1)
+define asked_in_loop(u) as:
+    for u in [1, 2]:
+        u is u + 5
+        g is (x) => u
+        print of [where is u, u, when is u]
+    return [where is u, u]
+print of (asked_in_loop of 1)
+define own_variable(n) as:
+    v is n
+    for v in [1, 2]:
+        v is v + 5
+        g is (x) => v
+    return [where is v, v, when is v]
+print of (own_variable of 9)
+define no_closure(u) as:
+    for u in [1, 2]:
+        u is u + 5
+    return [where is u, u, when is u]
+print of (no_closure of 1)

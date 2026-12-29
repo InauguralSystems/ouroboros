@@ -1,0 +1,70 @@
+# Questions about a variable of the function whose assignment has not run. The
+# question words raise; the observer's functions answer for a variable that was
+# never observed.
+define q_what(n) as:
+    for i in range of n:
+        x is i
+    return what is x
+define q_who(n) as:
+    for i in range of n:
+        x is i
+    return who is x
+define q_when(n) as:
+    for i in range of n:
+        x is i
+    return when is x
+define q_where(n) as:
+    for i in range of n:
+        x is i
+    return where is x
+define q_why(n) as:
+    for i in range of n:
+        x is i
+    return why is x
+define q_how(n) as:
+    for i in range of n:
+        x is i
+    return how is x
+define q_prev(n) as:
+    for i in range of n:
+        x is i
+    return prev of x
+define q_first(n) as:
+    for i in range of n:
+        x is i
+    return what is x when 1
+define q_report(n) as:
+    for i in range of n:
+        x is i
+    return report of x
+define q_value(n) as:
+    for i in range of n:
+        x is i
+    return report_value of x
+define q_trajectory(n) as:
+    for i in range of n:
+        x is i
+    return trajectory of x
+define q_observe(n) as:
+    for i in range of n:
+        x is i
+    return [observe of x]
+for f in [q_what, q_who, q_when, q_where, q_why, q_how, q_prev, q_first, q_report, q_value, q_trajectory, q_observe]:
+    for n in [0, 2]:
+        try:
+            print of ([n, f of n])
+        catch e:
+            print of [n, e.message]
+
+# `since` is null as long as nothing around the variable was observed.
+define alone(n) as:
+    x is null
+    return (trajectory of x).since
+print of (alone of 0)
+define beside(n) as:
+    for i in range of n:
+        x is i
+    y is 4
+    return [(trajectory of x).since, (trajectory of y).since]
+print of (beside of 0)
+print of (beside of 4)

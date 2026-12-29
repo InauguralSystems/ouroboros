@@ -1,0 +1,60 @@
+# A bare predicate asks about the variable that was assigned last, and is false when
+# the function that had it has returned. So it is for the variable of a function's
+# loop, too, if the module has one of the same name: the answer was about the
+# variable before that.
+define settle() as:
+    for i in range of 12:
+        x is 5
+    return 0
+define counts(n) as:
+    for steps in range of 3:         # whole numbers only: a C number
+        steps is steps + 1
+    return 1
+define halves(n) as:
+    for part in range of 3:
+        part is part / 2
+    return 1
+define texts(n) as:
+    for word in ["a", "b"]:
+        word is word + "c"
+    return 1
+define nothing(n) as:
+    for none in range of 3:
+        none is null
+    return 1
+define catches(n) as:
+    try:
+        throw of "a"
+    catch code:
+        code is 7
+    return 1
+define only_walks(n) as:
+    for steps in range of 3:
+        settled is 0
+    return 1
+x is 100
+steps is 1
+part is 0.5
+word is "w"
+none is null
+code is 3
+settled is 1
+settle of null
+counts of 1
+print of ["counts", converged, stable, equilibrium]
+settle of null
+halves of 1
+print of ["halves", converged, stable, equilibrium]
+settle of null
+texts of 1
+print of ["texts", converged, stable, equilibrium]
+settle of null
+nothing of 1
+print of ["nothing", converged, stable, equilibrium]
+settle of null
+catches of 1
+print of ["catches", converged, stable, equilibrium]
+settle of null
+only_walks of 1
+print of ["only walks", converged, stable, equilibrium]
+print of [steps, part, word, none, code, settled]

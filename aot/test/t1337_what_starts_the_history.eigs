@@ -1,0 +1,20 @@
+# The history of a name shows what a `define` binds, also to texts that are put together at
+# run time, from the moment on when it starts. That can be the start of the program, a
+# text, a file, `record_history of 1` or a `spawn`: see the comment at
+# records_definition in compile.eigs.
+define early(x) as:
+    return x
+define ask(kind, name, line) as:
+    return type of (eval of f"{kind} is {name} at {line}")
+record_history of 1
+define half(x) as:
+    return x / 2
+define double(x) as:
+    return x * 2
+xs is buffer of 3
+for i in range of 3:
+    xs[i] is half of i
+print of [ask of ["what", "early", 40], ask of ["what", "half", 12], ask of ["what", "half", 11]]
+print of [ask of ["what", "double", 13], ask of ["what", "xs", 40]]
+print of (keys of (eval of ("state_at of " + "13")))
+print of [xs, double of 1.5]

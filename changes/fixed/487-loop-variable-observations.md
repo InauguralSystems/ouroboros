@@ -1,0 +1,2 @@
+- `report of`, `observe of` and `trajectory of` a loop variable in a compiled function no longer go on from the variable that had the name before the loop, and after the loop they answer for that variable again (#487).
+- In a loop over the name of a parameter that the observer knows, `where is x`, `observe of x` and `trajectory of x` give the entropy of the element. They gave that of the value before the loop.

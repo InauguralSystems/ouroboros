@@ -1,0 +1,20 @@
+# A default that asks the observer something, after another one on the same line
+# that the caller has given: its value and its errors are filed where the VM
+# files them (EigenScript#3322).
+define asks(a, b is 1, c is (report of a), d is (where is a)) as:
+    return [what is c at 4, what is c at 6, what is d at 4, what is d at 6]
+print of (asks of 1)
+print of (asks of [1, 2])
+define failing(a, b is 1, c is [report of a, stable of a, how is a, bad]) as:
+    return c
+define line(call) as:
+    try:
+        call of []
+    catch e:
+        return e.line
+print of (line of (() => failing of 1))
+print of (line of (() => failing of [1, 2]))
+define of_past(a, b is 1, c is [where is a at 4, why is a when 1, bad]) as:
+    return c
+print of (line of (() => of_past of 1))
+print of (line of (() => of_past of [1, 2]))

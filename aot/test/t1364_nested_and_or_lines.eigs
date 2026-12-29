@@ -1,0 +1,88 @@
+# An `and` or `or` inside another one, over several lines. Which line is in force after
+# it depends on the part that decided, and an error that follows is filed under it: the
+# compiler took the line where the whole expression ends, although an inner left side had
+# decided on an earlier line.
+define text_number(a, b) as:
+    return num of (0 or (""
+        and
+        (a or b)))
+define inverted(a, b) as:
+    x is ~((a < b)
+        or
+            (null and
+            b))
+    return x
+define counted(a, b) as:
+    return len of (not (1
+        and
+        (a
+        and (b - 2))))
+define negated(a, b) as:
+    print of (-((not ((a < b) and
+        1)) and
+        ("s" or
+            a)))
+define picked(a, b) as:
+    local xs is [1, 2, 3]
+    if (xs[(a
+        or ((a > b)
+        and (b - 2)))]):
+        return "found"
+    return "nothing"
+define cut(a, b) as:
+    return [1, 2, 3][((not (a
+        or
+        b)) or (b and
+        (a > b))):2]
+define root(a, b) as:
+    local xs is [4]
+    local y is [sqrt of (xs
+        and ("" and
+            (a > b))),
+        b]
+    return y
+# With another part after the inner one, its line counts.
+define followed(a, b) as:
+    return (0 or ("s" and
+        (a or
+        b))) - 1
+define both_sides(a, b) as:
+    return ((a or
+        b) and
+        (null or
+        b)) + [
+        1]
+define try_all(name, f) as:
+    for pair in [[1, 2], [2, 1], [0, 2], [null, 3], ["", 0], ["s", "t"], [true, false]]:
+        try:
+            print of [name, (f of [pair[0], pair[1]])]
+        catch e:
+            if (type of e) == "str":
+                print of [name, e]
+            else:
+                print of [name, e["line"], e["message"]]
+try_all of ["text_number", text_number]
+try_all of ["inverted", inverted]
+try_all of ["counted", counted]
+try_all of ["negated", negated]
+try_all of ["picked", picked]
+try_all of ["cut", cut]
+try_all of ["root", root]
+try_all of ["followed", followed]
+try_all of ["both_sides", both_sides]
+# The same at the top level, where the variables are the module's.
+a is ""
+b is 7
+try:
+    print of (-(1 and ("s"
+        and
+        (b or
+        a))))
+catch e:
+    print of [e["line"], e["message"]]
+try:
+    print of (1 + ((a or
+        (not b)) and (a
+        or b)))
+catch e:
+    print of [e["line"], e["message"]]

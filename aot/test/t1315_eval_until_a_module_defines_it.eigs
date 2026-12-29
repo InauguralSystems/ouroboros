@@ -1,0 +1,6 @@
+# An imported module that has a function or variable called like a builtin uses
+# the builtin until its own has been bound. The compiler took the names for the
+# module's from the start, and the text couldn't see the module's variables.
+import _t1315_eval
+print of _t1315_eval.x
+print of (_t1315_eval.through of "x is 3")

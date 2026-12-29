@@ -1,0 +1,2 @@
+define table_go(x) as:
+    return dispatch of [[(y) => y + 1], 0, x]

@@ -1,8 +1,0 @@
-# EXPECT: READS 'gx' on a path that can run before the module's own first write
-
-# Each executed iteration receives the caller's explicit initial value. The
-# conditional still leaves a path with an uninitialized loop-local read.
-gx is 42
-import _frbw_loop
-print of (_frbw_loop.f of gx)
-print of gx

@@ -1,0 +1,62 @@
+# In each function a nested one declares `max` on some paths only. On the others
+# the name is the builtin: the loop's and the handler's variables are gone.
+define after_loop(n) as:
+    for max in ["a"]:
+        q is max
+    define inner(q) as:
+        if q > 1:
+            local max is [q]
+        return type of max
+    return [inner of 1, inner of 2]
+define after_handler(n) as:
+    try:
+        throw of "x"
+    catch max:
+        q is max
+    define inner(q) as:
+        if q > 1:
+            local max is [q]
+        return type of max
+    return [inner of 1, inner of 2]
+define in_loop(n) as:
+    local out is []
+    for max in ["a", 2]:
+        define inner(q) as:
+            if q > 1:
+                local max is [q]
+            return type of max
+        append of [out, [inner of 1, inner of 2]]
+    return out
+define declared(n) as:
+    local max is "s"
+    define inner(q) as:
+        if q > 1:
+            local max is [q]
+        return type of max
+    return [inner of 1, inner of 2]
+define after_loop_top(n) as:
+    for top in ["a", 2]:
+        q is top
+    define inner(q) as:
+        if q > 1:
+            local top is [q]
+        return type of top
+    return [inner of 1, inner of 2, q]
+define certain_top(n) as:
+    for top in ["a", 2]:
+        q is top
+    define inner(q) as:
+        local top is [q]
+        return type of top
+    return [inner of 1, inner of 2, q]
+define after_handler_top(n) as:
+    try:
+        throw of "x"
+    catch top:
+        q is top
+    define inner(q) as:
+        if q > 1:
+            local top is [q]
+        return type of top
+    return [inner of 1, inner of 2, q]
+top is 0.5

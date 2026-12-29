@@ -1,0 +1,35 @@
+# A program keeps what a variable was before only for names that it asks about,
+# and only from when it has compiled the question. A file that the program loads
+# or imports is compiled when that statement runs, so its questions don't know
+# what was assigned before (EigenScript#3318; if a pin changes that, this test
+# shows it). `when is` counts the assignments in any case.
+score is 1
+score is 2
+print of (prev of score)
+other is 5
+other is 6
+level is 1
+level is 4
+load_file of "_t1061_asks.eigs"
+print of [before of null, others of null, changes of 12]
+score is 3
+other is 7
+level is 9
+print of [before of null, others of null, changes of 17]
+other is 8
+print of (others of null)
+import _t1061_module
+print of (_t1061_module.asks of 1)
+first is 1
+first is 2
+second is "a"
+load_file of "_t1061_all.eigs"
+first is 3
+print of [all_of of 24, all_of of 27, all_of of 40]
+second is "b"
+print of [all_of of 24, all_of of 27, all_of of 40]
+late is 4
+late is 5
+define of_late() as:
+    return [prev of late, what is late at 31]
+print of (of_late of null)

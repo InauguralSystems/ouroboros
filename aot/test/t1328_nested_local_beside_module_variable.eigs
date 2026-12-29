@@ -1,0 +1,69 @@
+# A nested function with a `local` that may not have run, in a function that
+# assigns the program's variable of that name. The variable is the program's, not
+# one of the function around, so the `local` is another one. Compiled programs
+# assigned both, without an error.
+import _t1328_shapes
+count is 7
+define tally(n) as:
+    count is n
+    define inner(k) as:
+        if k > 1:
+            local count is 50 + k
+        return count
+    return inner of n
+print of [tally of 2, count]
+print of [tally of 1, count]
+
+parts is [1]
+define collect(n) as:
+    parts is [n, 2]
+    define inner(k) as:
+        for i in range of k:
+            local parts is [i]
+        return parts
+    return inner of n
+print of [collect of 3, parts]
+print of [collect of 0, parts]
+
+define label(n) as:
+    name is "outside " + (str of n)
+    define inner(k) as:
+        try:
+            if k > 1:
+                throw of "no"
+            local name is "inside"
+        catch e:
+            k is 0
+        return name
+    return inner of n
+name is "start"
+print of [label of 1, name]
+print of [label of 2, name]
+
+# The nested function assigns the program's variable, too.
+level is 1
+define raise_level(n) as:
+    level is n
+    define inner(k) as:
+        level is level + 100
+        if k > 1:
+            local level is 5
+        return level
+    return inner of n
+print of [raise_level of 1, level]
+print of [raise_level of 2, level]
+
+# Here the variable is the function's own, and the nested one shows it.
+size is 3
+define own_size(n) as:
+    local size is n * 10
+    define inner(k) as:
+        if k > 1:
+            local size is 5
+        return size
+    return [inner of n, size]
+print of [own_size of 1, own_size of 2, size]
+
+print of (_t1328_shapes.area of 1)
+print of (_t1328_shapes.area of 2)
+print of _t1328_shapes.side

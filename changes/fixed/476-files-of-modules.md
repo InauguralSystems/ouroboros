@@ -1,0 +1,2 @@
+- An imported module that loads a file at its top has the file's names, as in the interpreter, so `import ui`, `lab`, `chemistry` and others of the standard library work in compiled programs (#476). The names went to the main program and replaced its variables.
+- A file that a loaded file loads can assign the program's numbers and buffers (#506). The assignment was lost.

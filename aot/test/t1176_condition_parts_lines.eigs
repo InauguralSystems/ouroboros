@@ -1,0 +1,88 @@
+# Conditions, comparisons and `not` over several lines, and what comes after
+# them: each error names the line that the VM has noted last.
+define show(name, start, f) as:
+    try:
+        print of [name, f of 0]
+    catch e:
+        print of [name, e.line - start, e.message]
+# A comparison of boxed values can raise after its right side.
+define boxed_or(xs, a, b) as:
+    if xs < (a +
+        b) or a > b:
+        return 1
+    return 2
+define boxed_filter(xs, a, b) as:
+    return [q for q in [xs] if a > 0 and q < (a +
+        b)]
+define boxed_loop(xs, a, b) as:
+    loop while a > 0 and (xs < (a +
+        b)):
+        a is a - 1
+    return a
+show of ["or", 9, ((q) => boxed_or of [[5], 1, 2])]
+show of ["filter", 14, ((q) => boxed_filter of [[5], 1, 2])]
+show of ["loop", 17, ((q) => boxed_loop of [[5], 1, 2])]
+show of ["numbers", 9, ((q) => boxed_or of [1, 1, 2])]
+# After a `not` over an `and` or `or`.
+define not_and(a, b) as:
+    return num of (not (a and
+        b > a))
+define not_or(a, b) as:
+    return [(not (a > b or
+        b < a)), missing]
+define not_not(a, b, xs) as:
+    return [not (not (a < b and
+        a > 0)), xs[9]]
+define not_in_condition(a, b, xs) as:
+    if (not (a > b or
+        b > a)) == num of xs:
+        return 1
+    return 2
+define not_one_line(a, b, xs) as:
+    return [not (a < b and a > 0),
+        xs[9]]
+define not_of_comparison(a, b, xs) as:
+    return [not (a <
+        b), xs[9]]
+show of ["not and", 27, ((q) => not_and of [1, 2])]
+show of ["not or", 30, ((q) => not_or of [1, 2])]
+show of ["not or", 30, ((q) => not_or of [2, 1])]
+show of ["not not", 33, ((q) => not_not of [1, 2, [5]])]
+show of ["condition", 36, ((q) => not_in_condition of [1, 2, [5]])]
+show of ["one line", 41, ((q) => not_one_line of [1, 2, [5]])]
+show of ["comparison", 44, ((q) => not_of_comparison of [1, 2, [5]])]
+# The pattern of an assignment is matched on the statement's line.
+define pattern(a, b) as:
+    [p, q] is [(a >
+        b)]
+    return p
+define pattern_sum(a, b) as:
+    [p, q] is (a +
+        b)
+    return p
+show of ["pattern", 54, ((q) => pattern of [1, 2])]
+show of ["pattern sum", 58, ((q) => pattern_sum of [1, 2])]
+try:
+    [first, second] is (1 >
+        2)
+catch e:
+    print of ["module", e.line - 64, e.message]
+# A `local` that hasn't run may not have a value.
+define unset_or(a) as:
+    if a > 5:
+        local v is 1
+    return (a > 5 or
+        not v)
+define unset_and(a) as:
+    if a > 5:
+        local v is 1
+    return (a > 0 and
+        v + "y")
+define unset_filter(a) as:
+    if a > 5:
+        local v is 1
+    return [q for q in [1, 2]
+        if v]
+show of ["unset or", 72, unset_or]
+show of ["unset and", 77, (q) => unset_and of 1]
+show of ["unset filter", 82, unset_filter]

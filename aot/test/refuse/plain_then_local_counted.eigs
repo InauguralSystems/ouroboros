@@ -1,0 +1,12 @@
+# EXPECT: declares `local words`, but can use the name before that has run. In the VM it then means the variable outside the function. Compiled code cannot decide that here (the function asks about it)
+# VM: [["a", "a"], 2, ["a"]]
+# The module hasn't bound `words`, so both assignments are to one variable of the
+# call. If it had, they would be to two (t1310).
+ready is 0
+if ready == 1:
+    words is ["late"]
+define add_word(w) as:
+    words is [w]
+    local words is [w, w]
+    return [words, when is words, prev of words]
+print of (add_word of "a")

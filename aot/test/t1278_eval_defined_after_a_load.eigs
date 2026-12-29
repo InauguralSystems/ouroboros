@@ -1,0 +1,11 @@
+# The program's own `eval` comes after a load. A function that uses the name and
+# that the loaded file calls runs the builtin, so what the text assigns stays in
+# that call.
+x is 1
+define helper(text) as:
+    r is eval of text
+    return r
+if x == 1:
+    load_file of "data/t1278/part.eigs"
+eval is (t) => ["own", t]
+print of [x, helper of "x is 3"]

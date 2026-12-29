@@ -1,0 +1,85 @@
+# In a function, what a loop or `catch` assigns to the variable of a loop around it is a
+# variable of the inner scope, if both have a scope of their own: it shows the outer one
+# until then, and is gone when the scope ends. `eval` text in the inner scope finds that
+# variable too, and can change it.
+define in_catch(xs) as:
+    local out is []
+    for x in xs:
+        try:
+            throw of "stop"
+        catch e:
+            append of [out, eval of "x"]
+            x is 5
+            append of [out, eval of "[x, e]"]
+            eval of "x is x + 1"
+            append of [out, x]
+        append of [out, x]
+    return out
+print of (in_catch of [1, 2])
+define in_loop(xs, code) as:
+    local out is []
+    for x in xs:
+        for i in [10, 20]:
+            append of [out, x]
+            x is x + i
+            append of [out, eval of code]
+            [x, i] is [i, x]
+            append of [out, eval of "[x, i]"]
+            x += 1
+            append of [out, eval of code]
+        append of [out, x]
+    return out
+print of (in_loop of [[1, 2], "x + 1000"])
+define from_text(xs) as:
+    local out is []
+    for x in xs:
+        for i in [10, 20]:
+            eval of "x is x + i"
+            append of [out, x]
+            if i == 20:
+                x is 0
+                eval of ("x is " + "x - 1")
+                append of [out, x]
+        append of [out, x]
+    return out
+print of (from_text of [1, 2])
+define closures(xs) as:
+    local made is []
+    for x in xs:
+        append of [made, (k) => [k, x]]
+        for i in [10, 20]:
+            x is [x, i]
+            append of [made, (k) => [k, x, i, eval of "x"]]
+    return [f of 0 for f in made]
+print of (closures of [1, 2])
+define deeper(xs) as:
+    local out is []
+    for x in xs:
+        for i in [10, 20]:
+            x is x + i
+            try:
+                throw of i
+            catch e:
+                x is [e, x]
+                append of [out, eval of "x"]
+                for k in [7]:
+                    x is k
+                    append of [out, x]
+                append of [out, [n + (eval of "x") for n in [0, 1]]]
+            append of [out, eval of "x"]
+        append of [out, x]
+    return out
+print of (deeper of [1, 2])
+define outer(n) as:
+    define inner(m) as:
+        local out is []
+        for x in [m, m + 1]:
+            for i in [1, 2]:
+                x is x * 10
+                append of [out, eval of "[x, i]"]
+            append of [out, x]
+        return out
+    return inner of n
+print of (outer of 3)
+x is "program"
+i is "program"

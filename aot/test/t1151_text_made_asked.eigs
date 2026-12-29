@@ -1,0 +1,104 @@
+# A nested function assigns a variable that `eval` text around it may have made,
+# and asks about it. The variable's past belongs to the environment that has it.
+define counts(t) as:
+    eval of t
+    define step(k) as:
+        x is k
+        x is x + 1
+        return when is x
+    return [step of 1, step of 1]
+print of (counts of "y is 1")
+print of (counts of "x is 1")
+define past(t) as:
+    eval of t
+    define step(k) as:
+        x is k
+        x is x + 1
+        return [x, prev of x]
+    return step of 1
+print of (past of "y is 1")
+print of (past of "x is 1")
+define trend(t) as:
+    eval of t
+    define step(k) as:
+        x is k * 1.5
+        x is x + 1
+        return [x, report of x, how is x, what is x]
+    return [step of 1, step of 1]
+print of (trend of "y is 1")
+print of (trend of "x is 1")
+define settle(t) as:
+    eval of t
+    define step(k) as:
+        x is 0
+        loop while not converged:
+            x is x + 1
+            if x > 20:
+                break
+        return x
+    return step of 1
+print of (settle of "y is 1")
+print of (settle of "x is 1")
+define bare(t) as:
+    eval of t
+    define inner(n) as:
+        seen is 1.0
+        for i in range of n:
+            seen is seen * 0.5
+        return [converged, seen]
+    return [inner, () => seen]
+b is bare of "seen is 100"
+print of ((b[0]) of 60)
+print of ((b[1]) of [])
+# A `local` that runs later, or in one branch only.
+define late(t) as:
+    eval of t
+    define g(k) as:
+        a is k
+        local a is k + 1
+        return a
+    return [g of 3, eval of "a"]
+print of (late of "a is 100")
+define branch(t) as:
+    eval of t
+    define g(k) as:
+        if k > 2:
+            local a is k
+        a is k * 2
+        return [a, when is a]
+    return [g of 1, g of 5, eval of "a"]
+print of (branch of "a is 100")
+# Loops bind the name as well.
+define looped(t) as:
+    eval of t
+    define inner(k) as:
+        c is k
+        for c in range of 2:
+            z is [c, report of c]
+        c is c + 1
+        for d in range of 2:
+            c is c + d
+            z is [z, prev of c, when is c]
+        try:
+            throw of "x"
+        catch c:
+            z is [z, c]
+        return [z, c, when is c]
+    return [inner of 4, inner of 5, () => c]
+l is looped of "c is 139"
+print of [l[0], l[1], (l[2]) of []]
+print of (looped of "y is 1")[0]
+# Only a loop binds it, and it is read outside.
+define outside(t) as:
+    eval of t
+    define inner(k) as:
+        before is q
+        for q in range of 1:
+            z is [q, what is q, why is q]
+        return [before, z, q, how is q]
+    return inner of 0
+print of (outside of "q is 115")
+try:
+    print of (outside of "y is 1")
+catch e:
+    print of e.message

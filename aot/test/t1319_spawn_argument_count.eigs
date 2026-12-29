@@ -1,0 +1,47 @@
+# `spawn` raises if the function can't take that many arguments. Compiled code left
+# the check to the worker: the program got the error from `thread_join`, and a line
+# about a thread that ended with an error. A function that `load_file` or `import`
+# brings along is checked like the program's own.
+define two(a, b) as:
+    return a + b
+define some(a, b is 5) as:
+    return [a, b]
+define outer(k) as:
+    define add(a, b) as:
+        return a + b + k
+    return add
+nested is outer of 10
+pair is (x, y) => [x, y]
+
+define attempt(what) as:
+    local started is 0
+    try:
+        local worker is spawn of what
+        started is 1
+        return thread_join of worker
+    catch e:
+        return [started, e.kind, e.message]
+
+for f in [two, nested, pair]:
+    print of [attempt of ([f, 1, 2]), attempt of ([f, 1, 2, 3])]
+    print of [attempt of ([f, 1]), attempt of ([f]), attempt of f]
+print of [attempt of ([some, 1]), attempt of ([some, 1, 2]), attempt of ([some, 1, 2, 3]), attempt of some]
+print of [attempt of ([max, 4]), attempt of ([7, 1]), attempt of ([]), attempt of null]
+
+start is spawn
+try:
+    start of [two, 1]
+catch e:
+    print of e.message
+
+functions is [two]
+try:
+    eval of "spawn of [functions[0], 1, 2, 3]"
+catch e:
+    print of [e.message, e.line]
+print of (thread_join of (eval of "spawn of [functions[0], 1, 2]"))
+
+import _t1319_module
+print of (_t1319_module.attempt of ([_t1319_module.three, 1, 2]))
+print of (_t1319_module.attempt of ([two, 1, 2, 3]))
+print of (_t1319_module.attempt of ([_t1319_module.three, 1, 2, 3]))

@@ -1,0 +1,12 @@
+total is 0
+other is 5
+define count() as:
+    return [when is total, total, when is other, other]
+define bump() as:
+    total is total + 1
+    return total
+define third() as:
+    other += 2
+    return prev of other
+define past() as:
+    return [(what is total at 1), (what is other at 9), prev of other]

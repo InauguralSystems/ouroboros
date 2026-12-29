@@ -1,0 +1,38 @@
+# A program with a function that has the name of a builtin. Until the `define` has
+# run, the name means the builtin, also in functions that are called earlier.
+define ask(xs) as:
+    return max of xs
+print of [ask of ([1, 5, 3]), max of [1, 5, 3], (max of [2, 9]) + 1]
+define as_value(xs) as:
+    f is max
+    return f of xs
+print of (as_value of ([4, 8]))
+print of [when is max, type of max, type of ask]
+define max(xs) as:
+    return ["mine", len of xs]
+print of [ask of ([1, 5, 3]), max of ([1, 5, 3]), as_value of ([4, 8])]
+print of [when is max, type of max]
+define total(xs) as:
+    if (len of xs) > 2:
+        return sum of xs
+    return 0
+print of [total of ([1, 2]), total of ([1, 2, 3])]
+define sum(xs) as:
+    return "my sum"
+print of [total of ([1, 2]), total of ([1, 2, 3])]
+table is [ask, total]
+print of [f of ([1, 2, 3]) for f in table]
+define local_name(n) as:
+    if n > 1:
+        local floor is n
+        return floor
+    return floor of 2.5
+print of [local_name of 1, local_name of 2]
+define floor(x) as:
+    return "my floor"
+print of [local_name of 1, local_name of 2, floor of 2.5]
+print of [when is sum, when is ask]
+print of (abs of (0 - 3))
+define abs(x) as:
+    return 0.5
+print of (abs of 1)

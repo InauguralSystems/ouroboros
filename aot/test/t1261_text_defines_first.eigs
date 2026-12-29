@@ -1,0 +1,15 @@
+# So it is for a function that a text defines first, also if the compiler doesn't
+# know what the text says.
+define early(x) as:
+    try:
+        return step of x
+    catch e:
+        return e.message
+print of (early of 2)
+body is "    return x * 100"
+if 1 == 1:
+    eval of ("define step(x) as:\n" + body)
+print of [early of 2, step of 3]
+define step(x) as:
+    return x + 1
+print of [early of 2, step of 3]

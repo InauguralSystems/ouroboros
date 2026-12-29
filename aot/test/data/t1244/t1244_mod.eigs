@@ -1,0 +1,4 @@
+eval of "load_file is (p) => print of (\"of the module: \" + p)"
+load_file of "part.eigs"
+define more(x) as:
+    return load_file of "part.eigs"

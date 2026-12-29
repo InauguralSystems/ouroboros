@@ -1,0 +1,13 @@
+for text in ["total", "len of grid", "later of 3", "read_total of 3", "taken of 0", "refill of 3", "outer of 3", "average of [4, 6]", "chosen of 3", "asks of 0"]:
+    try:
+        print of [text, (eval of text)]
+    catch e:
+        print of [text, e.message]
+# What the functions assigned was theirs, not the program's.
+for text in ["total", "len of grid", "count", "mode"]:
+    try:
+        print of [text, (eval of text)]
+    catch e:
+        print of [text, e.message]
+if ready == 1:
+    print of [(asks of 4), (walks of 5)]

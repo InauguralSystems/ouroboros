@@ -1,0 +1,6 @@
+# EXPECT: AOT: eval code in 'call_it' names 'k', a variable of that function
+# The function gets `eval` itself from a text that the compiler doesn't know.
+k is "outside"
+define call_it(run, k) as:
+    return run of "k"
+print of (call_it of [eval of ("ev" + "al"), 2])

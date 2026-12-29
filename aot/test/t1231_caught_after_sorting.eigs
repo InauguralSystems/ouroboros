@@ -1,0 +1,70 @@
+# A key function that `sort_by` calls, and a handler that `dispatch` calls, call
+# functions that text has made. After that, an error in such a function that is
+# caught prints nothing, and it lists the right calls (#482).
+eval of "define plus1(x) as:\n    return x + 1\ndefine raises(x) as:\n    return x.no"
+define key_of(x, off) as:
+    local y is plus1 of x
+    if off == 1:
+        return "text"
+    return 0 - y
+define sorted(list, how) as:
+    define key(x) as:
+        return key_of of [x, how]
+    return sort_by of [list, key]
+define calls(x) as:
+    return raises of x
+define show(e) as:
+    return [e.message, e.line, [[f.function, f.line] for f in e.frames]]
+
+print of (sorted of [[1, 2, 3], 0])
+for i in range of 2:
+    try:
+        sorted of [[1, 2, 3], 1]
+    catch e:
+        print of (show of e)
+try:
+    calls of 5
+catch e:
+    print of (show of e)
+
+define first(x) as:
+    return plus1 of x
+define both(k) as:
+    return (plus1 of k) + (raises of k)
+define second(x) as:
+    return dispatch of [[first, both], 1, x]
+table is [first, calls, second]
+define run(k, x) as:
+    local one is dispatch of [table, 0, x]
+    local two is plus1 of one
+    return [two, dispatch of [table, k, x]]
+define outer(k, x) as:
+    return run of [k, x]
+for k in range of 3:
+    try:
+        print of (outer of [k, 5])
+    catch e:
+        print of (show of e)
+for a in [[table, 1, 7], [table, 2, 7]]:
+    try:
+        print of (dispatch of a)
+    catch e:
+        print of (show of e)
+
+# From a deep recursion, and again on the way back.
+define down(n) as:
+    if n == 0:
+        return calls of 1
+    local here is plus1 of n
+    if n % 7 == 0:
+        try:
+            return down of (n - 1)
+        catch e:
+            local rows is e.frames
+            return [here, len of rows, rows[0].function, (rows[(len of rows) - 1]).function, sorted of [[n, 1], 0]]
+    return down of (n - 1)
+print of (down of 30)
+try:
+    down of 5
+catch e:
+    print of (show of e)

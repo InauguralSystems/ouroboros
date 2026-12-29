@@ -1,0 +1,19 @@
+# What a file loaded inside a function binds belongs to the module, and `import`
+# in `eval` text binds the module's name where the text runs.
+define outer(n) as:
+    load_file of "_text_level.eigs"
+    define put(k) as:
+        level is k
+        return level
+    return put
+g is outer of 0
+print of (g of 5)
+print of (level_get of 0)
+define nested(n) as:
+    eval of "import _text_imported"
+    define put(k) as:
+        _text_imported is k
+        return k
+    put of 5
+    return _text_imported
+print of (nested of 0)

@@ -7,6 +7,8 @@
 # increment in final position; every other interleaving demotes to
 # the scalar path, byte-exact by construction. The axis no fixture
 # had varied in 28 rounds (invariants 16/19).
+# (The recognizers named here are gone: packed_loop in compile.eigs does this.)
+# packed loops: 0
 b is buffer of 4
 i is 0
 loop while i < 3:

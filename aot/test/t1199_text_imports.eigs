@@ -1,0 +1,36 @@
+# `eval` text and a file that is loaded while the program runs import modules, and
+# these import others. What they ask is answered from the whole program, so the
+# compiled code has to keep it.
+z is 4
+print of (eval of "import _t1199_outer\nkeys of _t1199_outer")
+for i in range of 20:
+    z is 4 + i * 0
+print of (eval of "_t1199_outer.last of 0")
+define more(k) as:
+    local z is k
+    z is z + 1
+    z is z * 2
+    return z
+print of (more of 3)
+print of (eval of "[_t1199_outer.last of 0, _t1199_outer.past of 0]")
+z is z + 100
+print of (eval of "[_t1199_outer.last of 0, _t1199_outer.past of 0]")
+define scale(out, xs, by, n) as:
+    local i is 0
+    loop while i < n:
+        out[i] is xs[i] * by
+        i is i + 1
+    return i
+a is buffer of 6
+b is buffer of 6
+for k in range of 6:
+    a[k] is 1e-200
+print of (eval of "_t1199_outer.flags of 0")
+print of (scale of [b, a, 1e-200, 6])
+print of (eval of "_t1199_outer.flags of 0")
+define run(q) as:
+    load_file of "_t1199_file.eigs"
+    return got
+print of (run of 0)
+z is 7
+print of (run of 0)

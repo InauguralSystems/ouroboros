@@ -1,0 +1,2 @@
+- A variable called like a builtin (`max`, `sum`) works as in the interpreter in more places. Before the program has assigned it, and outside a loop or a nested function that has it as its variable, the name is the builtin. Such programs were refused or stopped with `undefined variable`. So does `local sqrt is sqrt`, also in a module: a program with `import math` can be compiled (#473, #485).
+- `when is max` counts the builtin as the name's first value, as the interpreter does, also when `max` is a function of the program (#512).

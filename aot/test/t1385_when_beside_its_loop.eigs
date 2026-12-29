@@ -1,0 +1,67 @@
+# `when is i` in a function where `i` is only the variable of a loop, asked outside the
+# loop. gcc refused the C code if the question came first, or came after a loop that
+# runs a text which declares a name.
+k is 5
+define raised(ask) as:
+    try:
+        return ask of 1
+    catch e:
+        return e.message
+define before(n) as:
+    local out is []
+    try:
+        append of [out, when is i]
+    catch e:
+        append of [out, e.message]
+    for i in [10, 20]:
+        append of [out, when is i]
+    return out
+print of (before of 1)
+define before_lambda(n) as:
+    local out is []
+    try:
+        append of [out, when is i]
+    catch e:
+        append of [out, e.message]
+    for i in range of 2:
+        append of [out, ((d) => d + k) of n]
+    return out
+print of (before_lambda of 1)
+define after_text(n) as:
+    local out is []
+    for i in [10, 20]:
+        eval of "local extra is 7"
+        append of [out, eval of "extra"]
+    try:
+        append of [out, when is i]
+    catch e:
+        append of [out, e.message]
+    return out
+print of (after_text of 1)
+define after_own_text(n) as:
+    local out is []
+    for i in [10, 20]:
+        append of [out, eval of "i + 1"]
+    append of [out, when is i]
+    return out
+print of (raised of after_own_text)
+define each_pass(n) as:
+    local out is []
+    for word in ["a", "b"]:
+        try:
+            append of [out, when is i]
+        catch e:
+            append of [out, e.message]
+        for i in [n]:
+            eval of "local extra is 8"
+            append of [out, eval of "extra"]
+    return out
+print of (each_pass of 1)
+# The count of a builtin's name is 1 where the loop's variable doesn't have it.
+define builtin_name(n) as:
+    local out is [when is max]
+    for max in [n, n]:
+        append of [out, max]
+    append of [out, when is max]
+    return out
+print of (builtin_name of 3)

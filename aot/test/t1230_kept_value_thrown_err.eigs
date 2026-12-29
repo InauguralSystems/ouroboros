@@ -1,0 +1,20 @@
+# Compiled code throws a value that was caught before, in functions that builtins
+# and interpreted code call. The report has the calls of now.
+eval of "define tries(f, x) as:\n    try:\n        return f of x\n    catch e:\n        return e\ndefine bad(x) as:\n    throw of x\ndefine call1(f, x) as:\n    return f of x"
+define fails(k) as:
+    throw of [k, "first"]
+kept is tries of [fails, 3]
+define again(k) as:
+    throw of kept
+define picks(k) as:
+    return dispatch of [[again, bad], k, kept]
+define around(k) as:
+    return call1 of [picks, k]
+for k in [0, 1]:
+    try:
+        around of k
+    catch e:
+        print of e
+print of (tries of [(x) => sort_by of [[x, x], bad], kept])
+print of "before"
+sort_by of [[1, 0], around]

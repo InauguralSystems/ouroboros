@@ -1,0 +1,14 @@
+# Only texts load files here. A function that only such a file calls can run before
+# the variables that it reads have values.
+define first(k) as:
+    return late[k]
+define sums(n) as:
+    return amount + n
+define early() as:
+    eval of "load_file of \"data/t1255/early.eigs\""
+early of []
+late is buffer of 3
+late[1] is 7
+amount is 5
+early of []
+print of (len of late)

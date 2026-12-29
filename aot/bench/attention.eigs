@@ -4,6 +4,7 @@
 # d_model=32, seq_len=8, 4000 passes. AOT-compiles to native (needs exp);
 # matmul-dominated so it goes native+unboxed (no SIMD), byte-exact vs VM.
 # Measured (dev box): VM 54.0s vs AOT 3.6s = ~15x, byte-identical.
+# packed loops: 3
 define matmul(out, X, W, S, Din, Dout) as:
     i is 0
     loop while i < S:

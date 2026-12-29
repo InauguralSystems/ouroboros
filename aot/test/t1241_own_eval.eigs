@@ -1,0 +1,30 @@
+# A program's own function called `eval` runs no code, so the texts that its calls
+# give to it don't matter: what they name, or whether they are code at all.
+define eval(src) as:
+    local s is 0
+    for t in split of [src, "+"]:
+        s is s + (num of (trim of t))
+    return s
+define check(src, want) as:
+    local got is eval of src
+    print of [src, got, got == want]
+check of ["1 + 2", 3]
+define twice(n) as:
+    return n * (eval of "1 + 1")
+print of (twice of 4)
+define names(x) as:
+    local y is x + 1
+    try:
+        return eval of "x + 1"
+    catch e:
+        return e.message
+print of (names of 2)
+print of (eval of "3 + 4")
+print of (eval of ("3" + " + " + "5"))
+define outer(x) as:
+    define inner(y) as:
+        return eval of "2 + 2"
+    return [inner of 1, x]
+print of (outer of 3)
+each is [eval of t for t in ["1", "2 + 3"]]
+print of each

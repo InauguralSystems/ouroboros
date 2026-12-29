@@ -1,0 +1,65 @@
+# A field that starts as a number and gets a value whose kind the compiler
+# doesn't know in the end is an ordinary field. That is no reason to refuse the
+# program ("a dict field is a number on the early module maps, but ...").
+rec is {"x": 0, "y": 0}
+a is 0
+b is 1.5
+define keep(d, k) as:
+    a is a
+    d[k] is a
+    return 0
+define keep_field(d) as:
+    a is a
+    d.x is a
+    return d.x
+a is (7 - rec.x)
+keep of [rec, "z"]
+print of [a, rec]
+print of (keep_field of rec)
+print of [a, rec, rec.x * 2, rec.x == 7]
+define from_argument(d, v) as:
+    b is v
+    d.y is b
+    return d.y
+print of (from_argument of [rec, 2])
+print of (rec.y + 0.5)
+print of (from_argument of [rec, "text"])
+print of (rec.y + "!")
+print of (from_argument of [rec, null])
+print of [b, rec]
+try:
+    print of (rec.y * 2)
+catch e:
+    print of e.message
+c is 0
+define swap(d) as:
+    local old is d.x
+    d.x is c
+    c is old
+    return c
+print of (swap of rec)
+print of [c, rec]
+first is 3
+second is 1.5
+define pass_on(d) as:
+    d.x is first
+    first is second
+    return first
+second is 7
+print of (pass_on of rec)
+print of [first, rec.x / 2]
+define own_later(d, skip) as:
+    if skip:
+        return "skipped"
+    d.x is later
+    later is second
+    return d.x
+print of (own_later of [rec, true])
+try:
+    print of (own_later of [rec, false])
+catch e:
+    print of e.message
+print of rec
+c is "word"
+print of (swap of rec)
+print of [c, rec]

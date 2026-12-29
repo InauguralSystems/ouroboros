@@ -1,0 +1,60 @@
+# The common operators on two integers don't call the runtime. They must not
+# change a value somebody else holds, must notice when the result doesn't fit,
+# and must give a plain number for a task's number.
+define same(a, b) as:
+    return [a + b, a - b, a * b, a == b, a != b, a < b, a <= b, a > b, a >= b]
+define attempt(f, a, b) as:
+    try:
+        return f of [a, b]
+    catch e:
+        return e.message
+plus is (a, b) => a + b
+minus is (a, b) => a - b
+times is (a, b) => a * b
+
+print of (same of [7, 3])
+print of (same of [3, 7])
+print of (same of [0 - 5, 0 - 5])
+print of (same of [9007199254740993, 9007199254740992.0])
+print of (same of [2, 0.5])
+
+big is 9223372036854775807
+low is 0 - big - 1
+print of [attempt of [plus, big, 0], attempt of [plus, big, 1]]
+print of [attempt of [minus, low, 0], attempt of [minus, low, 1]]
+print of [attempt of [times, low, 1], attempt of [times, low, 0 - 1]]
+print of [attempt of [times, 4294967296, 2147483647], attempt of [times, 4294967296, 2147483648]]
+print of [attempt of [plus, 1, "a"], attempt of [minus, 1, null], attempt of [times, true, 2]]
+
+# A value that a list, a dict and another variable hold as well.
+define shared(xs, d) as:
+    first is xs[0]
+    kept is first
+    first is first + 1
+    d.total is d.total + first
+    d.total is d.total * 2
+    seen is d.total
+    d.total is d.total - 1
+    return [first, kept, xs[0], d.total, seen]
+numbers is [1000000, 2]
+sums is {"total": 5}
+print of (shared of [numbers, sums])
+print of (shared of [numbers, sums])
+print of [numbers, sums]
+
+define power(base, n) as:
+    result is 1
+    loop while n > 0:
+        if n % 2 == 1:
+            result is result * base
+        n is n // 2
+        if n > 0:
+            base is base * base
+    return result
+print of [power of [3, 39], power of [0 - 2, 31]]
+
+# The number of a task is marked as one; what an operator makes of it isn't.
+me is task_self of null
+other is me + 0
+print of [type of me, type of other, me == other, me == 0, me <= other]
+print of [str of (me + 1), str of (me * 5), str of (me - 1)]

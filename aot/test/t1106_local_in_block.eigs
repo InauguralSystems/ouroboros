@@ -1,0 +1,36 @@
+# A `local` in a loop or a handler is the function's variable from then on. If it
+# may not have run, the assignment before it means the module's variable, so the
+# module's variable can hold what the function gives it.
+define in_handler(z) as:
+    try:
+        throw of 1
+    catch e:
+        a is "handler"
+        if z == 0:
+            local a is 1
+    return z
+a is "some " + "text"
+print of [in_handler of a, a]
+print of [in_handler of 0, a]
+define in_loop(z) as:
+    for i in range of 3:
+        b is "pass " + (str of i)
+        if z == i:
+            local b is 10
+            b is b + 1
+    return z
+b is "more " + "text"
+print of [in_loop of b, b]
+b is "again"
+print of [in_loop of 1, b]
+define deeper(z) as:
+    for i in range of 2:
+        try:
+            throw of i
+        catch e:
+            if z == e:
+                local c is 5
+            c is c + 1
+    return c
+c is 50 + 50
+print of [(deeper of 0), c, (deeper of 1), c, (deeper of 9), c]

@@ -1,0 +1,13 @@
+# Only the file that this module loads while it runs makes `size` and `label`.
+define in_branch(n) as:
+    if n > 2:
+        size is n
+    return [size, when is size, prev of size, report of size]
+define in_pattern(n) as:
+    if n > 2:
+        [label, size] is ["own", n]
+    return [label, who is label, when is label, size]
+define started(n) as:
+    if 1 == 1:
+        load_file of "_t1407_values.eigs"
+    return [in_branch of n, in_pattern of n]

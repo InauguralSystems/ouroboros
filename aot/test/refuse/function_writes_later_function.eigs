@@ -1,0 +1,21 @@
+# EXPECT: `floor is ...` inside function 'sets' assigns the name of a compiled module function
+# VM: 2
+# VM: 0
+# VM: num
+# VM: my floor
+# VM: 0
+# VM: num
+# The name is used before its `define`, so what can run by then looks it up (t1126).
+# `sets` runs after the `define` as well: there it replaces the function, which the
+# calls further down would not notice.
+define sets(n) as:
+    floor is n
+    return 0
+print of (floor of 2.5)
+print of (sets of 1)
+print of (type of floor)
+define floor(x) as:
+    return "my floor"
+print of (floor of 2.5)
+print of (sets of 2)
+print of (type of floor)

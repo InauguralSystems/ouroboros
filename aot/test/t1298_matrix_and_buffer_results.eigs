@@ -1,0 +1,131 @@
+# A matrix that a function returns: its variable gives it away. It must not be
+# the caller's twice, nor be gone for something else that has it.
+kept is []
+define step(a, b) as:
+    local r is add of [a, b]
+    local q is matmul of [r, b]
+    return q
+define early(a, k) as:
+    local q is add of [a, a]
+    if k == 0:
+        return q
+    q is matmul of [q, a]
+    for i in range of 3:
+        q is add of [q, a]
+        if i == k:
+            return q
+    try:
+        if k == 5:
+            return q
+        throw of "again"
+    catch e:
+        q is relu of q
+        return q
+define shared(a) as:
+    local q is add of [a, a]
+    local p is q
+    append of [kept, q]
+    if (len of kept) > 1:
+        return p
+    return q
+define maybe(a, k) as:
+    if k > 1:
+        local q is add of [a, a]
+        a is q
+    return a
+define not_yet(a, k) as:
+    if k > 1:
+        local q is add of [a, a]
+    return q
+m is [[1, 2], [3, 4]]
+u is [[0.5, 0], [0, 0.5]]
+x is m
+for i in range of 4:
+    x is step of [x, u]
+print of x
+for k in [0, 1, 2, 5, 6]:
+    print of (early of [m, k])
+one is shared of m
+two is shared of m
+(one[0])[0] is 99
+print of [one, two, kept]
+print of [(maybe of [m, 1]), (maybe of [m, 2]), (not_yet of [m, 2])]
+try:
+    print of (not_yet of [m, 1])
+catch e:
+    print of e.message
+print of (step of [(step of [m, u]), (early of [u, 0])])
+# In a loop over the name, or a handler, the name isn't the matrix.
+define other(a, xs, k) as:
+    local q is add of [a, a]
+    if k == 1:
+        try:
+            throw of (["caught", 2])
+        catch q:
+            return q
+    for q in xs:
+        return q
+    return q
+print of [(other of [m, ["first", 8], 0]), (other of [m, [], 0]), (other of [m, [], 1])]
+# Brackets around one size pass that size (EigenScript#405).
+define sized(n) as:
+    local b is buffer of [n]
+    local c is buffer of ([n, 2])
+    b[0] is n
+    return [(len of b), b[0], (len of c)]
+define wrong(n) as:
+    local b is buffer of [n]
+    return len of b
+print of (sized of 3)
+for n in [2, null, "abc", buffer of 2]:
+    try:
+        print of (wrong of n)
+    catch e:
+        print of e.message
+# What computes a new buffer can assign the variable too.
+store is buffer of 2
+define fill_store(n) as:
+    store is buffer of n
+    store[0] is 7
+    return n + 1
+define again(n) as:
+    store is buffer of [(fill_store of n)]
+    return [(len of store), store[0]]
+store is buffer of [(fill_store of 3)]
+print of [(len of store), store[0]]
+store is buffer of (fill_store of 6)
+print of [(len of store), store[0], (again of 9)]
+define new_buffer(b, n) as:
+    b is buffer of [(replace of n)]
+    return len of b
+define replace(n) as:
+    store is buffer of (n + 1)
+    return n
+print of [(new_buffer of [store, 3]), (len of store)]
+# The name of another function's matrix is free in this one.
+define matrix_r(a) as:
+    local r is add of [a, a]
+    return r
+define loop_r(k) as:
+    for r in range of 5:
+        r is r
+        if r == k:
+            return r
+    return 0 - 1
+define float_r(k) as:
+    for r in [1.5, 2.5]:
+        r is r
+        if r > k:
+            return r
+    return 0 - 1
+print of [(loop_r of 2), (float_r of 2), (matrix_r of m)]
+# In parentheses, `[3]` is one argument, a list, and that is no size.
+define not_a_size(b, n) as:
+    b[0] is n
+    try:
+        b is buffer of ([3])
+    catch e:
+        print of e.message
+    b[1] is n + 1
+    return b
+print of (sum of (not_a_size of [buffer of 3, 5]))

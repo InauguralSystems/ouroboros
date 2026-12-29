@@ -1,0 +1,4 @@
+define gain_history(x) as:
+    return [when is gain, gain]
+define rate_now(x) as:
+    return rate

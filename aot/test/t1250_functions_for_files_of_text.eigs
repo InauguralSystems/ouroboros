@@ -1,0 +1,29 @@
+# A file that is loaded while the program runs calls a function of the program by
+# its name, also when a text loads the file, or another such file does.
+define helper(x) as:
+    return x + 1
+total is 5
+result is 0
+define by_text(x) as:
+    eval of "load_file of \"data/t1250/reads.eigs\""
+    return result
+print of (by_text of 1)
+total is total * 2
+print of (by_text of 1)
+eval of "load_file of \"data/t1250/loads.eigs\""
+print of [total, result]
+if total > 2:
+    load_file of "data/t1250/loads.eigs"
+define later(x) as:
+    load_file of "data/t1250/texts.eigs"
+    return result
+total is 7
+print of (later of 1)
+once is (k) => load_file of "data/t1250/reads.eigs"
+total is 8
+once of 1
+print of result
+if 1 == 2:
+    eval of "load_file is 5"
+load_file of "data/t1250/reads.eigs"
+print of [helper of 1, result]

@@ -1,0 +1,63 @@
+# The module binds these names only in blocks that haven't run. A function that
+# assigns one makes a variable of its own then, also for a buffer: that became the
+# module's, so other calls and the module itself found it.
+ready is 0
+if ready == 1:
+    row is buffer of 2
+for i in range of ready:
+    marks is buffer of 2
+try:
+    throw of "too early"
+    sums is zeros of 2
+catch e:
+    print of e
+define make_row(n) as:
+    row is buffer of n
+    row[0] is n
+    if n > 1:
+        make_row of (n - 1)
+    return row[0]
+define read_row() as:
+    return row[0]
+define make_marks(n) as:
+    define mark(k) as:
+        marks is buffer of k
+        for i in range of k:
+            marks[i] is i * 2
+        return marks
+    return [mark of n, mark of (n + 1)]
+define add_up(n) as:
+    sums is zeros of n
+    i is 0
+    loop while i < n:
+        sums[i] is i / 2
+        i is i + 1
+    total is 0
+    for x in sums:
+        total is total + x
+    return total
+define try_each() as:
+    for check in [read_row, () => len of marks, () => sums]:
+        try:
+            print of (check of [])
+        catch e:
+            print of e.message
+print of (make_row of 3)
+print of (make_marks of 1)
+print of (add_up of 4)
+try_each of []
+try:
+    print of row
+catch e:
+    print of e.message
+if ready == 0:
+    row is buffer of 5
+    row[0] is 50
+    marks is buffer of 6
+    sums is zeros of 7
+try_each of []
+print of (make_row of 3)
+print of (make_marks of 1)
+print of (add_up of 4)
+try_each of []
+print of [row, marks, sums]

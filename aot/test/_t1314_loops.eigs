@@ -1,0 +1,46 @@
+# Imported by t1314. The loop below assigns its own variable, and the VM counts
+# `i` among the names of this file because of it. So each loop over `i` in a
+# function has a variable of its own, also one inside another.
+for i in range of 4:
+    i is i * 2
+define inner_error(n) as:
+    local i is n
+    for i in [3, 4]:
+        try:
+            for i in [5, 6]:
+                if i == 6:
+                    throw of "six"
+        catch e:
+            print of [i, e]
+        print of i
+    return i
+# No loop at module level assigns `k`: an error leaves the last value in it.
+for k in range of 2:
+    print of k
+define inner_error_kept(n) as:
+    local k is n
+    for k in [3, 4]:
+        try:
+            for k in [5, 6]:
+                if k == 6:
+                    throw of "six"
+        catch e:
+            print of [k, e]
+        print of k
+    return k
+# A handler counts too.
+try:
+    throw of ([1])
+catch h:
+    append of [h, 2]
+    print of h
+define loop_in_handler(n) as:
+    local seen is []
+    try:
+        throw of n
+    catch h:
+        for h in [7, 8]:
+            append of [seen, h]
+        append of [seen, h]
+    return seen
+print of [inner_error of 1, inner_error_kept of 1, loop_in_handler of 5]

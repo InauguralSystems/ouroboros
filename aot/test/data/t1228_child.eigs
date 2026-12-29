@@ -1,0 +1,14 @@
+try:
+    load_file of "t1228_no_such_file.eigs"
+catch e:
+    print of (start_of of e)
+if 1 == 1:
+    try:
+        load_file of "lib/t1228_no_such_file.eigs"
+    catch e:
+        print of e.message[0:46]
+define in_function(k) as:
+    try:
+        load_file of "t1228_no_such_file.eigs"
+    catch e:
+        return start_of of e

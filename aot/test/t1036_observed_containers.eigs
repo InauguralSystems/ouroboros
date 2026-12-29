@@ -1,0 +1,99 @@
+# Assigning a buffer or a matrix is an assignment like any other: the observer
+# sees it and the history has it, for a parameter, too. Assigning null isn't
+# observed.
+define scale(xs) as:
+    xs is [q * 2 for q in xs]
+    xs is [q * 2 for q in xs]
+    return [prev of xs, xs[0] + 1]
+data is [1, 2, 3]
+print of (scale of data)
+
+define f1(m) as:
+    a is report of m
+    m is matmul of [[[1.0, 2.0]], [[1.0], [3.0]]]
+    b is report of m
+    m is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+    c is report of m
+    return [a, b, c, how is m, where is m, improving of m]
+print of (f1 of ([[1.0, 2.0], [3.0, 4.0]]))
+define g1(b) as:
+    x is report of b
+    s is b[0] + 0.0
+    b is buffer of 3
+    y is report of b
+    b[1] is 4.0
+    b is buffer of 2
+    z is report of b
+    return [x, y, z, s, how is b, trajectory of b]
+print of (g1 of (buffer of 4))
+define h1(k) as:
+    grid is matmul of [[[1.0, 2.0]], [[1.0], [3.0]]]
+    grid is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+    r is report_value of grid
+    return [r, observe of grid, trajectory of grid, where is grid, why is grid, how is grid, stable of grid]
+print of (h1 of 1)
+
+w is matmul of [[[1.0, 2.0]], [[1.0], [3.0]]]
+print of (report of w)
+w is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+print of [report of w, observe of w, trajectory of w, where is w, why is w, how is w, stable of w, converged]
+print of [prev of w, when is w, what is w at 1]
+define f2(n) as:
+    w is matmul of [[[1.0, 2.0]], [[1.0], [n]]]
+    return report of w
+print of (f2 of 4.0)
+print of [prev of w, when is w, report of w]
+unobserved:
+    w is matmul of [[[1.0, 2.0]], [[1.0], [9.0]]]
+print of [prev of w, when is w, report of w]
+
+define norm2(m, k) as:
+    r is relu of m
+    m is matmul of [r, [[1.0], [2.0]]]
+    a is report of m
+    m is matmul of [m, [[k]]]
+    return [a, report of m, how is m, moving_ of m]
+define moving_(x) as:
+    return type of x
+print of (norm2 of [[[1.0, 2.0], [3.0, 4.0]], 2.0])
+define asks(b) as:
+    b[0] is 3.0
+    q is stable of b
+    b is buffer of 2
+    w is equilibrium of b
+    b is buffer of 5
+    return [q, w, stable of b, prev of b, when is b]
+print of (asks of (buffer of 3))
+define loops(b) as:
+    n is 0
+    for i in range of 4:
+        b is buffer of (i + 1)
+        n is n + (when is b)
+    return [n, report of b, trajectory of b]
+print of (loops of (buffer of 3))
+
+x4 is 8
+x4 is 4
+c4 is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+print of improving
+define f4(n) as:
+    local c is matmul of [[[1.0, 2.0]], [[1.0], [2.0]]]
+    c is matmul of [[[1.0, 2.0]], [[1.0], [3.0]]]
+    return report of c
+print of (f4 of 1)
+
+define f5(n) as:
+    local x is n
+    x is n / 2
+    local seen is null
+    return improving
+print of (f5 of 8)
+x5 is 8
+x5 is 4
+x5 is null
+print of (report of x5)
+define f6(n) as:
+    local x is [1, 2]
+    x is null
+    return report of x
+print of (f6 of 1)

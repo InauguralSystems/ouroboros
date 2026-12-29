@@ -1,0 +1,7 @@
+# EXPECT: function 'last_of' has two parameters called 'a'
+#
+# The VM accepts this, and the last parameter hides the others (EigenScript#3328).
+# In C the two are one name, so the build ended with gcc's error.
+define last_of(a, b, a) as:
+    return [a, b]
+print of (last_of of [1, 2, 3])

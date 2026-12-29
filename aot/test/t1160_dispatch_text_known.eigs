@@ -1,0 +1,8 @@
+# As t1141, but the text that gives `dispatch` its new value stands in the program,
+# and it is the only place that names it.
+define rebind(z) as:
+    eval of "dispatch is (x) => \"rebound\""
+handlers is [(x) => ["handler", x]]
+rebind of 0
+load_file of "_dispatch_late.eigs"
+print of (late_go of ([handlers][0]))

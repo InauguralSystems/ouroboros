@@ -1,0 +1,156 @@
+# Inside eight `try` a question about a variable of the function has no error
+# handler left. It gets the same answer there, whatever kind of variable it is.
+define assigned() as:
+    level is 1
+    level is level * 3
+    level is level * 3
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    return [report of level, report_value of level, observe of level, stable of level, improving of level, level]
+                                catch e:
+                                    return ["wrong", e.message]
+                            catch e:
+                                return ["wrong", e.message]
+                        catch e:
+                            return ["wrong", e.message]
+                    catch e:
+                        return ["wrong", e.message]
+                catch e:
+                    return ["wrong", e.message]
+            catch e:
+                return ["wrong", e.message]
+        catch e:
+            return ["wrong", e.message]
+    catch e:
+        return ["wrong", e.message]
+print of (assigned of [])
+define changed() as:
+    local out is []
+    level is 8.0
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    for k in range of 5:
+                                        level is level * 0.5
+                                        append of [out, [report of level, improving of level, level]]
+                                    throw of "out"
+                                catch e:
+                                    append of [out, [report of level, level]]
+                            catch e:
+                                append of [out, [report of level, level]]
+                        catch e:
+                            append of [out, [report of level, level]]
+                    catch e:
+                        append of [out, [report of level, level]]
+                catch e:
+                    append of [out, [report of level, level]]
+            catch e:
+                append of [out, [report of level, level]]
+        catch e:
+            append of [out, [report of level, level]]
+    catch e:
+        append of [out, [report of level, level]]
+    return out
+for row in changed of []:
+    print of row
+define from_pattern(xs) as:
+    [first, second] is xs
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    return [report of first, observe of second, equilibrium of first, first, second]
+                                catch e:
+                                    return ["wrong", e.message]
+                            catch e:
+                                return ["wrong", e.message]
+                        catch e:
+                            return ["wrong", e.message]
+                    catch e:
+                        return ["wrong", e.message]
+                catch e:
+                    return ["wrong", e.message]
+            catch e:
+                return ["wrong", e.message]
+        catch e:
+            return ["wrong", e.message]
+    catch e:
+        return ["wrong", e.message]
+print of (from_pattern of ([4, 5]))
+define never_assigned(xs) as:
+    level is null
+    try:
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    return [report of level, stable of level, observe of level]
+                                catch e:
+                                    return ["wrong", e.message]
+                            catch e:
+                                return ["wrong", e.message]
+                        catch e:
+                            return ["wrong", e.message]
+                    catch e:
+                        return ["wrong", e.message]
+                catch e:
+                    return ["wrong", e.message]
+            catch e:
+                return ["wrong", e.message]
+        catch e:
+            return ["wrong", e.message]
+    catch e:
+        return ["wrong", e.message]
+print of (never_assigned of ([4, 5]))
+define in_loop(xs) as:
+    local out is []
+    local tell is null
+    for item in xs:
+        item is item + 1
+        tell is () => item
+        try:
+            try:
+                try:
+                    try:
+                        try:
+                            try:
+                                try:
+                                    try:
+                                        append of [out, [report of item, converged of item, (trajectory of item).values]]
+                                    catch e:
+                                        append of [out, e.message]
+                                catch e:
+                                    append of [out, e.message]
+                            catch e:
+                                append of [out, e.message]
+                        catch e:
+                            append of [out, e.message]
+                    catch e:
+                        append of [out, e.message]
+                catch e:
+                    append of [out, e.message]
+            catch e:
+                append of [out, e.message]
+        catch e:
+            append of [out, e.message]
+    return out
+for row in in_loop of ([1, 5, 9]):
+    print of row

@@ -1,0 +1,18 @@
+# Imported by _import_depth_outer.eigs: how deep can calls nest here, and which
+# frames does an error have?
+define down(n) as:
+    if n == 0:
+        return 0
+    return 1 + (down of (n - 1))
+define reach(n) as:
+    try:
+        return down of n
+    catch e:
+        return e.message
+define frames(n) as:
+    try:
+        return [1][n]
+    catch e:
+        return [f["function"] for f in e.frames]
+depths is [reach of 4091, reach of 4092, reach of 4093]
+names is frames of 3

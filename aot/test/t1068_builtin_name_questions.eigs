@@ -1,0 +1,39 @@
+# Questions about a variable with a builtin's name: in the loop or handler that
+# has it they are about that variable, elsewhere about the builtin.
+import _t1068_shapes
+load_file of "_t1068_shapes.eigs"
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.kind, e.message, e.line]
+define here(n) as:
+    out is [max of [n, 2]]
+    try:
+        throw of "caught"
+    catch max:
+        for max in [3, 4]:
+            append of [out, [max, report of max, when is max]]
+        append of [out, [max, prev of max]]
+    append of [out, [max of [n, 0], when is max]]
+    return out
+run of [here, 1]
+run of [here, 2]
+for f in [asks_words, asks_report, loop_assigns]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [caught_in_loop, loop_in_loop, in_nested]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [quiet_loop, matches, calls_it]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1068_shapes.asks_words, _t1068_shapes.asks_report, _t1068_shapes.loop_assigns]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1068_shapes.caught_in_loop, _t1068_shapes.loop_in_loop, _t1068_shapes.in_nested]:
+    run of [f, 1]
+    run of [f, 2]
+for f in [_t1068_shapes.quiet_loop, _t1068_shapes.matches, _t1068_shapes.calls_it]:
+    run of [f, 1]
+    run of [f, 2]

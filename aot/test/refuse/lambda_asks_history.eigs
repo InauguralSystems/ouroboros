@@ -1,0 +1,9 @@
+# EXPECT: a lambda asks about the history of 'e', which belongs to the code around it
+# VM: null
+# The compiled lambda holds the caught value, not its past. The same goes for a
+# loop variable.
+try:
+    throw of "a"
+catch e:
+    f is () => prev of e
+    print of (f of [])

@@ -1,0 +1,18 @@
+define go(v) as:
+    if v > 5:
+        state is v
+    return 0
+define start() as:
+    return go of 1
+first is go of 2
+state is 3
+define ask() as:
+    return [state, prev of state, when is state, report of state, how is state]
+
+level is 3
+define change(v) as:
+    if v > 5:
+        level is v
+    return 0
+define ask_level() as:
+    return [level, prev of level, when is level, report of level, how is level]

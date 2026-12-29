@@ -1,19 +1,22 @@
 #!/bin/bash
 # Current trace tapes put a stream id in every L/A record. Prove the audit
 # finds the planted name, and that an interleaved stream cannot donate its line.
-set -u
+set -eu
 cd "$(dirname "$0")/.."
 EIG="${EIGS:-../../EigenScript/src/eigenscript}"
 
 check() {
-    tool="$1"
-    out=$("$EIG" "$tool" test/t460_spec_audit.tape test/t460_spec_audit.dump 2>&1) || return 1
-    printf '%s\n' "$out" | grep -q '^CONFIRMED module planted kind=double line=7 assigns=1$' || return 1
-    printf '%s\n' "$out" | grep -q '^# tape: .* (1 A-records, 1 names)$' || return 1
-    ! printf '%s\n' "$out" | grep -q '^NOTAPE module planted '
+    local tool=$1 expected=$2 unexpected=$3 out
+    if ! out=$("$EIG" "$tool" test/t460_spec_audit.tape test/t460_spec_audit.dump 2>&1); then
+        printf 'FAIL: %s did not run successfully\n%s\n' "$tool" "$out" >&2
+        return 1
+    fi
+    grep -q '^# tape: .* (1 A-records, 1 names)$' <<< "$out" || return 1
+    grep -Fxq "$expected" <<< "$out" || return 1
+    ! grep -q "^$unexpected module planted " <<< "$out"
 }
 
-if check tools/spec_audit.eigs; then
+if check tools/spec_audit.eigs 'CONFIRMED module planted kind=double line=7 assigns=1' NOTAPE; then
     echo 'PASS: spec_audit reads v5+ stream-qualified A/L records'
 else
     echo 'FAIL: spec_audit did not find the planted current-format name on its own stream line'
@@ -30,8 +33,8 @@ import sys
 p = Path(sys.argv[1]).read_text()
 old = '''            asp is index_of of [arest, " "]
             if asp > 0:
-                astream is substr of [arest, 0, asp]
-                apayload is substr of [arest, asp + 1, (len of arest) - asp - 1]
+                astream is arest[:asp]
+                apayload is arest[asp + 1:]
                 eqp is index_of of [apayload, "="]
             else:
                 eqp is 0 - 1'''
@@ -42,9 +45,11 @@ if p.count(old) != 1:
     raise SystemExit('fault anchor did not hit exactly one parser site')
 Path(sys.argv[2]).write_text(p.replace(old, new))
 PY
-if check "$tmp/spec_audit.eigs"; then
-    echo 'FAIL: spec_audit gate accepted the planted pre-v5 parser'
-    exit 1
-else
+# The old parser reads "0 planted" as the name. A missing or broken
+# program cannot establish that the planted name lost its tape record.
+if check "$tmp/spec_audit.eigs" 'NOTAPE module planted kind=double (never assigned in the traced run)' CONFIRMED; then
     echo 'PASS: spec_audit gate rejects planted pre-v5 parser'
+else
+    echo 'FAIL: expected the pre-v5 parser to report NOTAPE for planted'
+    exit 1
 fi

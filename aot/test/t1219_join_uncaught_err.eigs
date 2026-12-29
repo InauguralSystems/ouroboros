@@ -1,0 +1,31 @@
+# An error that ends a thread is printed there, and thread_join raises it again.
+# Interpreted code in between makes no difference. If nobody catches it, it is
+# printed once more, with the line of the join.
+eval of "define call1(f, x) as:\n    return f of x\ndefine join1(t) as:\n    return thread_join of t\ndefine catch_join(f, t) as:\n    try:\n        f of null\n    catch e:\n        return thread_join of t"
+define fails(x) as:
+    return x.no
+define throws(x) as:
+    throw of x
+define short(e) as:
+    if (type of e) != "dict":
+        return e
+    if e.frames == null:            # a dict that the program threw
+        return e
+    return [e.kind, e.message, e.line, [[f.function, f.line] for f in e.frames]]
+define joins(p) as:
+    return thread_join of (spawn of [p[0], p[1]])
+define joins_in_text(p) as:
+    return join1 of (spawn of [p[0], p[1]])
+for run in [joins, joins_in_text, (p) => call1 of [joins, p]]:
+    for given in [[fails, 1], [throws, 5], [throws, {"kind": "own", "message": "mine"}]]:
+        try:
+            run of [given]
+        catch e:
+            print of (short of e)
+# The value null, which is caught once and then comes out of thread_join.
+try:
+    catch_join of [throws, spawn of [throws, null]]
+catch e:
+    print of ["null:", e]
+print of "before"
+call1 of [joins, [throws, {"kind": "own", "message": "mine", "x": 5}]]

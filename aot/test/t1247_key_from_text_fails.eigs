@@ -1,0 +1,16 @@
+# The key of a `sort_by` is a function that text has made, and it fails: the error
+# lists it, and the calls around the `sort_by`.
+define names(e) as:
+    return [[f.function, f.line, (split of [f.file, "/"])[-1]] for f in e.frames]
+key is eval of "(x) => x.no"
+named is eval of "define by_no(x) as:\n    local y is x\n    return y.no\nby_no"
+define run(k) as:
+    return sort_by of [[3, 1], k]
+define outer(k) as:
+    try:
+        return run of k
+    catch e:
+        return [e.message, e.line, names of e]
+print of (outer of key)
+print of (outer of named)
+print of (outer of ((x) => x.no))

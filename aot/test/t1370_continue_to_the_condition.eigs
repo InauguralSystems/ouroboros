@@ -1,0 +1,29 @@
+# After a `continue` the condition of a `loop while` is on the loop's line again, for an
+# error in it and for the entry that the loop's end makes in the history. Both were filed
+# under the line of the `continue`.
+n is 0
+loop while ((n < 2) and
+        1):
+    n is n + 1
+    continue
+print of [when is __loop_exit__ at 5, when is __loop_exit__ at 8]
+define stops(n) as:
+    loop while n < 2:
+        n is n + 1
+        if n == 1:
+            n is null
+            continue
+    return __loop_iterations__
+define settles(n) as:
+    loop while (n < 2) and (not converged):
+        n is n + 1
+        if n == 1:
+            n is null
+            continue
+    return n
+for f in [stops, settles]:
+    try:
+        print of (f of 0)
+    catch e:
+        print of [e["line"], e["message"]]
+    print of (f of 1)

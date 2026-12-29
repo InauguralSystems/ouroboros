@@ -1,0 +1,9 @@
+# Loaded by t1099 as the last thing it does.
+xs is [1, 2]
+print of (eval of "xs")
+define late(n) as:
+    known is n
+    return known
+print of (late of 1)
+known is "bound"
+print of [late of 2, known]

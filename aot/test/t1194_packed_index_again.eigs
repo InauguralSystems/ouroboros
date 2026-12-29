@@ -1,0 +1,93 @@
+# Loops over buffers in which the variable of a store's index gets another value
+# after that store: the store keeps the place it had when it ran.
+# packed loops: 4
+define fresh(n, step) as:
+    local b is buffer of n
+    for k in range of n:
+        b[k] is k * step - 1.5
+    return b
+define show(name, b) as:
+    print of [name, [b[k] for k in range of (len of b)]]
+define two_parts(a, b, n) as:
+    local i is 0
+    loop while i < n:
+        local p is i
+        a[p] is i + 1
+        p is i + 4
+        b[p] is i + 1
+        i is i + 1
+    return [i, p]
+define swapped(out, more, xs, n) as:
+    local i is 0
+    local a is 1
+    local b is 2
+    loop while i < n:
+        a is i
+        b is a + 1
+        out[a] is xs[b]
+        a is b
+        b is a + 1
+        more[a] is xs[b] - b
+        i is i + 1
+    return [i, a, b]
+define after_inner(out, more, xs, n, m) as:
+    local i is 0
+    local d is 0
+    local s is 0.0
+    loop while i < n:
+        s is 0.0
+        d is 0
+        loop while d < m:
+            s is s + xs[i + d]
+            d is d + 1
+        out[i + d] is s
+        d is 1
+        more[i + d] is s * 2.0
+        i is i + 1
+    return [i, d, s]
+# Reads what it has stored in the same pass, so it isn't packed.
+define read_again(out, xs, n) as:
+    local i is 0
+    local p is 0
+    loop while i < n:
+        p is i + 2
+        out[p] is xs[p] * 2.0
+        p is i
+        out[p + 2] += xs[p]
+        i is i + 1
+    return [i, p]
+# The second place would be outside the smaller buffer.
+define far_part(a, b, n) as:
+    local i is 0
+    loop while i < n:
+        local p is i
+        a[p] is i + 1
+        p is i + 100
+        b[p] is i + 1
+        i is i + 1
+    return p
+xs is fresh of [24, 0.75]
+for n in [0, 1, 3, 4, 5, 8, 11]:
+    a is fresh of [16, 0.0]
+    b is fresh of [16, 0.0]
+    print of [n, two_parts of [a, b, n]]
+    show of ["a", a]
+    show of ["b", b]
+    a is fresh of [16, 0.0]
+    b is fresh of [16, 0.0]
+    print of [n, swapped of [a, b, xs, n]]
+    show of ["a", a]
+    show of ["b", b]
+    a is fresh of [16, 0.0]
+    b is fresh of [16, 0.0]
+    print of [n, after_inner of [a, b, xs, n, 4]]
+    show of ["a", a]
+    show of ["b", b]
+    a is fresh of [16, 0.0]
+    print of [n, read_again of [a, xs, n]]
+    show of ["a", a]
+small is fresh of [4, 0.0]
+wide is fresh of [104, 0.0]
+print of (far_part of [small, wide, 4])
+show of ["small", small]
+print of [wide[99], wide[100], wide[101], wide[102], wide[103]]

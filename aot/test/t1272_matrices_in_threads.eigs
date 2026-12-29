@@ -1,0 +1,33 @@
+# Threads that compute matrices at the same time. In compiled code they shared
+# one list of results, which crashed.
+define work(k) as:
+    local z is zeros of [16, 16]
+    local a is add of [z, [[k + i * j for j in range of 16] for i in range of 16]]
+    local c is a
+    for i in range of 300:
+        b is add of [a, a]
+        c is matmul of [b, z]
+        d is relu of (add of [c, a])
+    return [len of d, d[1][2], d[15][15]]
+started is []
+for i in range of 4:
+    append of [started, spawn of [work, i + 1]]
+print of [thread_join of t for t in started]
+# What a thread computes belongs to it, a slice too. Compiled code took the results of
+# buffers for the main thread's: "buffer belongs to owner thread 0".
+define look(m) as:
+    return [report of m, m[0], len of m]
+define own_results(k) as:
+    local v is buffer of 4
+    v[0] is k
+    local s is add of [v, v]
+    define element(i) as:
+        return s[i]
+    local square is buffer of [2, 2]
+    square[0] is k
+    local p is matmul of [square, square]
+    return [look of s, look of p, look of (relu of v), look of v[0:2], element of 0, when is s, {"r": relu of s}]
+started is [spawn of [own_results, k] for k in range of 3]
+for t in started:
+    r is thread_join of t
+    print of [r[0:6], len of r[6].r, r[6].r[0]]

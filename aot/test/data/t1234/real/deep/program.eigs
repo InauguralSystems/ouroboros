@@ -1,0 +1,17 @@
+# The program is called through a link to a link (../../../../t1234_linked_program.eigs).
+# Its files are beside the real program.
+define part(x) as:
+    return load_file of "t1234_part.eigs"
+define package(x) as:
+    return load_file of "pk1234.eigs"
+part of 1
+package of 1
+load_file of "t1234_part.eigs"
+load_file of "pk1234.eigs"
+import t1234_near
+print of t1234_near.v
+eval of "load_file of \"t1234_part.eigs\"\nimport t1234_near\nprint of t1234_near.v"
+try:
+    load_file of "t1234_missing.eigs"
+catch e:
+    print of (contains of [e.message, "data/t1234/real/deep'"])

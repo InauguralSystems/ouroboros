@@ -1,0 +1,19 @@
+# What `loop while` leaves at the top level is a variable that a file finds which is loaded
+# while the program runs. The compiler hadn't looked for the names in such files.
+define work(n) as:
+    local i is 0
+    loop while i < n:
+        i is i + 1
+    return i
+if (work of 1) == 1:
+    load_file of "_t1357_asks.eigs"
+i is 0
+loop while i < 4:
+    i is i + 1
+if (work of 1) == 1:
+    load_file of "_t1357_reads.eigs"
+work of 6
+work of 7
+if (work of 1) == 1:
+    load_file of "_t1357_asks.eigs"
+    load_file of "_t1357_reads.eigs"

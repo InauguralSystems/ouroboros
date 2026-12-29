@@ -1,0 +1,59 @@
+# A parameter's default runs in the callee, before the body and one after the
+# other. Its own parameter and the later ones are null until then, whatever the
+# default does with them. The value is filed under the line of the default, not
+# under that of the `define`.
+define shown(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.message, e.line]
+define by_index(a, b is b[a]) as:
+    return b
+define by_later_index(a is b[0], b is [1]) as:
+    return [a, b]
+define by_field(a, b is c.k, c is {"k": 1}) as:
+    return [b, c]
+define by_length(a, b is (len of c), c is [1]) as:
+    return [b, c]
+define by_sum(a, b is c + 1, c is 2) as:
+    return [b, c]
+define by_slice(a, b is c[0:1], c is "abc") as:
+    return [b, c]
+define all_of(xs) as:
+    return [x for x in xs]
+define by_loop(a, b is (all_of of c), c is [2]) as:
+    return [b, c]
+for f in [by_index, by_later_index, by_field, by_length, by_sum, by_slice, by_loop]:
+    print of [(shown of [f, 1]), (shown of [f, 1])]
+
+define nothing(x) as:
+    if x > 5:
+        return x
+define chain(a, b is nothing of a, c is [b, a], d is [e, 1], e is (nothing of 9)) as:
+    return [a, b, c, d, e]
+print of [chain of 1, chain of 7, chain of [1, 2]]
+define backwards(a is b, b is 3, c is [b, a, c]) as:
+    return [a, b, c]
+print of [backwards of [], backwards of [1], backwards of [1, 2]]
+define kinds(a is (b == null), b is {"k": 1}, c is [x for x in [d, 1]], d is buffer of 2) as:
+    d[0] is 5
+    return [a, b, c, d]
+print of [kinds of [], kinds of []]
+
+define spread(p,
+        q is 5,
+        r is (p +
+            1),
+        s is (
+            [p,
+             9]),
+        t is
+            -p,
+        u is len of
+            "abc") as:
+    local out is []
+    for line in range of [43, 55]:
+        append of [out, [line - 43, (what is q at line), (what is r at line), (what is s at line), (what is t at line), (what is u at line)]]
+    return out
+for row in spread of 1:
+    print of row

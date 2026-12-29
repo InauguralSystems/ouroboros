@@ -8,6 +8,7 @@
 # content, not position (the round-81 lesson, sibling recognizers).
 # All four now demote to the scalar path via exact-content checks
 # (is_plain_step1 / is_zero_init) and must stay byte-exact.
+# packed loops: 10
 n is 8
 dn is 4
 x is buffer of dn

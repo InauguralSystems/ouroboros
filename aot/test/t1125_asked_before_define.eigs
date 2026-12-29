@@ -1,0 +1,20 @@
+# Before its `define` has run, a question about a function finds nothing, just as a
+# call does.
+define message(f) as:
+    try:
+        return f of []
+    catch e:
+        return e.message
+for ask in [() => report of f, () => observe of f, () => stable of f, () => trajectory of f, () => prev of f, () => report_value of f]:
+    print of (message of ask)
+define ask_in_function(n) as:
+    return [report of f, equilibrium of f]
+print of (message of (() => ask_in_function of 1))
+try:
+    print of (report of f)
+catch e:
+    print of [e.line, e.message]
+define f(x) as:
+    return x
+print of [report of f, stable of f, f of 3]
+print of (ask_in_function of 1)

@@ -1,0 +1,88 @@
+# A function can use a buffer or a matrix of the module before the module has
+# made it. The name is undefined then, whatever the function does with it.
+define show(xs) as:
+    return len of xs
+define first(xs) as:
+    return xs[0]
+define total(xs) as:
+    t is 0
+    for x in xs:
+        t is t + x
+    return t
+define a1(n) as:
+    return show of a
+define a2(n) as:
+    return first of a
+define a3(n) as:
+    return total of a
+define a4(n) as:
+    return [a, 1]
+define a5(n) as:
+    b is a
+    return len of b
+define a6(n) as:
+    return a[1:2]
+define a7(n) as:
+    return sum of a
+define a8(n) as:
+    return type of a
+define a9(n) as:
+    a[0] += 1
+    return a[0]
+define b1(n) as:
+    return copy_into of [a, 0, a, 0, 1]
+define b2(n) as:
+    return a == a
+fs is [a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2]
+for i in range of (len of fs):
+    try:
+        print of [i, (fs[i]) of 0]
+    catch e:
+        print of [i, e.message, e.line]
+a is buffer of 2
+a[1] is 4
+for i in range of (len of fs):
+    try:
+        print of [i, (fs[i]) of 0]
+    catch e:
+        print of [i, e.message, e.line]
+
+define try_it(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+define matrix(n) as:
+    return m
+define squared(n) as:
+    return matmul of [m, m]
+define shape_of(n) as:
+    return shape of m
+for f in [matrix, squared, shape_of]:
+    try_it of [f, 0]
+if 1 < 2:
+    m is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, 1]]]
+for f in [matrix, squared, shape_of]:
+    try_it of [f, 0]
+# Each pass makes a new one.
+for i in range of 2:
+    m is matmul of [[[1, 2], [3, 4]], [[1, 0], [0, i]]]
+    try_it of [matrix, 0]
+
+# The module itself can come to an assignment that did not run.
+if 1 < 1:
+    never is buffer of 1
+for i in range of 0:
+    neither is buffer of 3
+try:
+    print of never
+catch e:
+    print of [e.message, e.line]
+try:
+    print of (len of never)
+catch e:
+    print of [e.message, e.line]
+try:
+    neither[0] is 5
+catch e:
+    print of [e.message, e.line]

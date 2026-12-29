@@ -1,0 +1,7 @@
+# EXPECT: eval code in 'pick' names 'k', a variable of that function
+# The text makes a function that runs a text. That one finds what the first text finds.
+k is "outside"
+define pick(k) as:
+    local run is eval of "(code) => eval of code"
+    return run of "k"
+print of (pick of 2)

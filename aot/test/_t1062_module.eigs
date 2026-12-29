@@ -1,0 +1,17 @@
+# `top` is this module's variable, `none` nobody's.
+top is "top"
+define maybe_own(n, z is none) as:
+    if n > 1:
+        none is n
+    return [z, none]
+define local_top(n, z is top) as:
+    if n > 1:
+        local top is n
+    return [z, top]
+define store_top(n, z is top) as:
+    top is n
+    return [z, top]
+define shifted(n, z is n, w is [n, z]) as:
+    n is 3
+    z is w
+    return [n, z, w]

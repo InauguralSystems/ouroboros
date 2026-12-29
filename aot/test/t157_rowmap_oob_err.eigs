@@ -6,6 +6,7 @@
 # the store reach and every O-dependent read site (base evaluated at the
 # inner counter endpoints -- affine bases) and demotes to a faithful
 # scalar while, which dies byte-exactly.
+# packed loops: 2
 n is 8
 x is buffer of 8
 out is buffer of 4

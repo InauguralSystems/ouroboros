@@ -1,0 +1,32 @@
+# A loop or a `catch` can have the name of a function, which is then renamed. What the
+# compiler knows about the function stays with it: here, that it looks for a name that a
+# text makes.
+define ask(n) as:
+    if n > 1:
+        x is n
+    return [x, when is x]
+define look(n) as:
+    if n > 1:
+        y is n
+    return [y, stable of y]
+define local_loop(n) as:
+    define ask2(k) as:
+        if k > 1:
+            x is k
+        return [x, what is x]
+    return ask2 of n
+eval of "x is 10"
+eval of "y is 20"
+print of (ask of 3)
+print of (ask of 0)
+print of (look of 3)
+print of (look of 0)
+print of (local_loop of 0)
+for ask in [1]:
+    print of ask
+for local_loop in [2]:
+    print of local_loop
+try:
+    throw of "stop"
+catch look:
+    print of look

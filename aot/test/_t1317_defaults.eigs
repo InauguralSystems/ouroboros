@@ -1,0 +1,17 @@
+# Loaded by t1317 while it runs, so these functions are interpreted.
+define one(k is 7) as:
+    return k
+define two(a, b is 8) as:
+    return [a, b]
+define both(a is 1, b is 2) as:
+    return [a, b]
+define none() as:
+    return "none"
+define plain(k) as:
+    return k
+define counted(k is (len of made)) as:
+    append of [made, k]
+    return made
+made is []
+table is [one, plain]
+tools is {"one": one, "plain": plain}

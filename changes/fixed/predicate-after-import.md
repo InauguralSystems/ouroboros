@@ -1,0 +1,1 @@
+- In a compiled program, a bare predicate like `converged` after an `import` asks about the variable that was observed last, as in the interpreter. It asked about the module, and in a module after a `define` about that function.

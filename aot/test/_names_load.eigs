@@ -1,0 +1,4 @@
+x is 5
+define go(n) as:
+    load_file of "_names_load_part.eigs"
+    return x

@@ -1,0 +1,77 @@
+define early() as:
+    try:
+        return _limit + 1
+    catch e:
+        return [e.message, e.line]
+define set_it(v) as:
+    _limit is v
+    return _limit
+print of (early of [])
+print of (set_it of 4)
+print of (early of [])
+_limit is 7
+print of (early of [])
+print of (set_it of 9)
+print of (early of [])
+define shade(flag) as:
+    if flag:
+        local _limit is 100
+    return _limit
+define peek() as:
+    return [shade of true, shade of false]
+
+# Every way to use one that isn't bound yet.
+define tryit(f) as:
+    try:
+        return f of []
+    catch e:
+        return [e.message, e.line]
+define a() as:
+    return report of _st
+define b() as:
+    return _st
+define c() as:
+    return trajectory of _st
+define d() as:
+    return observe of _st
+define e1() as:
+    return prev of _st
+define f() as:
+    return when is _st
+define g() as:
+    return how is _st
+define h() as:
+    return converged of _st
+define i() as:
+    return report_value of _st
+define j() as:
+    _st.x is 3
+    return 1
+define k() as:
+    _st[0] is 3
+    return 1
+define l() as:
+    return _st + 1
+define m() as:
+    return _st.x
+define n1() as:
+    return what is _st at 3
+define o() as:
+    return _st of 3
+define p() as:
+    return pub
+define q() as:
+    return report of pub
+for fn in [a, b, c, d, e1, f, g, h, i, j, k, l, m, n1, o, p, q]:
+    print of (tryit of fn)
+_st is 4
+pub is 5
+define shade_elsewhere(flag) as:
+    if flag:
+        elsewhere is 100
+    return elsewhere
+define elsewhere_peek() as:
+    try:
+        return [shade_elsewhere of true, shade_elsewhere of false]
+    catch e:
+        return [e.message, e.line]

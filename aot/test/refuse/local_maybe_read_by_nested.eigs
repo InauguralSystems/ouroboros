@@ -1,0 +1,12 @@
+# EXPECT: function 'f' declares `local total`, but can use the name before that has run. In the VM it then means the variable outside the function. Compiled code cannot decide that here (the name is referenced by a nested define/lambda)
+# VM: [[6, 2], 1]
+# Whether `add` reads the function's variable or the module's depends on the
+# branch that ran. t1007 has the `local`s that are sure to have run.
+total is 1
+define f(n) as:
+    if n > 2:
+        local total is n
+    define add(x) as:
+        return total + x
+    return add of 1
+print of [[f of 5, f of 1], total]

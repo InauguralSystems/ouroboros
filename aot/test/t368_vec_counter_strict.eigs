@@ -1,11 +1,12 @@
 # (#1361) The vector map reads NaN at c[5]. Check its counter, failing line
 # and previously committed output lanes.
+# packed loops: 1
 load_file of "data/strict_nan_seed.eigs"
 define f(c, o, n) as:
     i is 0
     try:
         loop while i < n:
-            o[i] is (c[i] - c[i]) + 1  # strict-site: aot_index_get aot_sub
+            o[i] is (c[i] - c[i]) + 1  # strict-site: aot_buf_get_i_at num_guard
             i is i + 1
     catch e:
         print of e.message

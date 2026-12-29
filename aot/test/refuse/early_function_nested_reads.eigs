@@ -1,0 +1,14 @@
+# EXPECT: nested define 'g' reads 'x', which 'f' assigns without `local`
+# VM: 2
+# VM: 6
+# VM: 5
+# As early_function_asks, with a nested function that reads the name.
+define f(n) as:
+    x is n
+    define g(q) as:
+        return x + q
+    return g of 1
+print of (f of 1)
+x is 0
+print of (f of 5)
+print of x

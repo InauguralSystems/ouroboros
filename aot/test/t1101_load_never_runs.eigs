@@ -1,0 +1,20 @@
+# These loads would replace a function that the program uses afterwards (t1264),
+# but the program never comes to them.
+define setup() as:
+    return "main"
+flag is 0
+if flag == 1:
+    load_file of "_load_never_runs.eigs"
+print of (setup of [])
+define maybe(n) as:
+    if n > 5:
+        try:
+            load_file of "_load_never_runs.eigs"
+        catch e:
+            print of e.message
+    return setup of []
+print of (maybe of 1)
+for i in range of 2:
+    if i > 5:
+        load_file of "_load_never_runs.eigs"
+    print of [i, setup of []]

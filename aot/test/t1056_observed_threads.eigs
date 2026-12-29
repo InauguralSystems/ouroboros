@@ -1,0 +1,29 @@
+# Many passes of observing loops, one after the other and on two threads.
+define reader(n) as:
+    local seen is 0
+    for i in range of n:
+        seen is seen + 1
+        r is report of seen
+    return seen
+print of (reader of 4)
+print of (reader of 4)
+
+define in_thread() as:
+    local seen is 0
+    for i in range of 4000:
+        seen is seen + 1
+        r is report of seen
+    return seen
+define bump(k) as:
+    local v is k
+    r is report of v
+    return v + 1
+define caller() as:
+    local seen is 0
+    for i in range of 4000:
+        seen is bump of seen
+    return seen
+for body in [in_thread, caller]:
+    h1 is spawn of body
+    h2 is spawn of body
+    print of [thread_join of h1, thread_join of h2]

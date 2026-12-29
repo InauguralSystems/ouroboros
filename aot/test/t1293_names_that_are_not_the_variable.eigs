@@ -1,0 +1,37 @@
+# Three places where a name isn't the variable that it looks like. A lambda's
+# parameter has nothing to do with a module variable of its name (#493). A
+# parameter's default means the name outside, not the variable that the body
+# assigns (#505). And each pass of a loop has a new variable (#427).
+items is [3, 1, 2]
+print of (sort_by of [items, (n) => 0 - n])
+try:
+    print of (sort_by of [items, (k) => k * n])
+catch e:
+    print of [e.message, e.line]
+n is len of items
+print of [n, sort_by of [items, (k) => k * n]]
+
+define number(a, b is limit) as:
+    limit is a * 2
+    return [b, limit]
+define words(a, b is limit) as:
+    limit is "text " + a
+    return [b, limit]
+define listed(a, b is limit) as:
+    limit is [a]
+    return [b, limit]
+print of [number of [3, 4], words of ["x", 4], listed of [3, 4]]
+define caught(f, x) as:
+    try:
+        return f of x
+    catch e:
+        return [e.message, e.line]
+print of [caught of [number, 3], caught of [words, "x"], caught of [listed, 3]]
+load_file of "_t1293_limit.eigs"
+print of [number of 3, words of "x", listed of 3, limit]
+
+define passes(n) as:
+    for x in [1, "a", 2.5]:
+        print of [x, when is x]
+    return n
+print of (passes of 1)

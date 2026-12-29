@@ -1,0 +1,31 @@
+# A loop in the body with few passes that are far apart, and an element counted from
+# the end of its buffer. The packed loop gave up on both: it took the distance for
+# the number of passes, and a negative index for one outside.
+define sums(out, xs, n) as:
+    i is 0
+    loop while i < n:
+        s is 0
+        t is 0
+        loop while t < 500000000:
+            s is s + xs[i]
+            t is t + 100000000
+        out[i] is s
+        i is i + 1
+    return s
+define last_weight(out, xs, w, n) as:
+    i is 0
+    loop while i < n:
+        out[i] is xs[i] * w[-1]
+        i is i + 1
+    return out[n - 1]
+xs is buffer of 2000
+for k in range of 2000:
+    xs[k] is k * 0.25
+w is buffer of 4
+w[3] is 0.5
+out is buffer of 2000
+file_exists of "/call-cost/begin"
+a is sums of [out, xs, 400]
+b is last_weight of [out, xs, w, 2000]
+file_exists of "/call-cost/end"
+print of [a, b, out[0], out[17]]

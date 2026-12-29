@@ -1,11 +1,12 @@
 # (#1361) Element zero's finite first store must precede its second statement's
 # NaN read. Its two output rows expose chunk-order errors.
+# packed loops: 1
 load_file of "data/strict_nan_seed.eigs"
 define f(z, c, o1, o2, n) as:
     i is 0
     loop while i < n:
         o1[i] is 1 / z[i]
-        o2[i] is c[i] - c[i]  # strict-site: aot_index_get aot_sub
+        o2[i] is c[i] - c[i]  # strict-site: aot_buf_get_i_at num_guard
         i is i + 1
     return 0
 z is buffer of 4

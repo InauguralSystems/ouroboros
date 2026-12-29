@@ -1,2 +1,3 @@
 - `when is x` counts only the assignments of the variable it asks about. Assignments to a parameter, loop variable or comprehension variable with the same name counted for the module's `x` as well.
+- The variable that a function makes while the module's `x` isn't bound has a count of its own too. The two were counted together.
 - Assigning a parameter is no longer refused because the module binds a variable of that name later.

@@ -1,0 +1,27 @@
+# The innermost loop runs up to the outermost counter: the first row adds
+# nothing, the second one overflows.
+# packed loops: 1
+define last_row(a, b, out) as:
+    i is 0
+    loop while i < 2:
+        x is 0
+        loop while x < 4:
+            acc is 0.0
+            d is 0
+            loop while d < i:
+                acc is acc + a[d] * b[d + x]  # strict-site: num_guard aot_mul_uf
+                d is d + 1
+            out[x] is acc
+            x is x + 1
+        i is i + 1
+    return i
+a is buffer of 8
+b is buffer of 8
+out is buffer of 8
+a[0] is 1e200
+b[1] is 1e200
+try:
+    print of (last_row of [a, b, out])
+catch e:
+    print of [e.line, e.message]
+print of [out[0], out[1], out[2], out[3]]

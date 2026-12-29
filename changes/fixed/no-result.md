@@ -1,0 +1,1 @@
+- In compiled programs a function that ends without `return` gives `null` wherever its result goes. Stored in a variable or passed on, it crashed the program.

@@ -1,0 +1,14 @@
+# The buffer comes from a field, so nothing tells the compiler that `xs` is one. The loop
+# looks at the value once and then runs without a box.
+define energy(xs) as:
+    local t is xs[0] * 0.5
+    for v in xs:
+        t is t + v * v
+    return t
+bag is {"xs": buffer of 200}
+for i in range of 200:
+    bag.xs[i] is (i * 37) % 101
+file_exists of "/call-cost/begin"
+x is energy of (bag.xs)
+file_exists of "/call-cost/end"
+print of x

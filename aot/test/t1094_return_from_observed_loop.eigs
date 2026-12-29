@@ -1,0 +1,8 @@
+# `return` at the end of the program's main file, from a loop whose variable the
+# program asks about.
+for x in ["a", "b"]:
+    print of [x, (report of x)]
+    for y in [1, 2]:
+        if y > 1:
+            return
+print of "not reached"

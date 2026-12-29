@@ -1,0 +1,108 @@
+# Loops over buffers in which only one lane, or only one pass of the inner loop,
+# makes an infinite number or a nan. With EIGS_STRICT=1 that raises on the same
+# pass as on the VM, and everything before it has been stored. A copied nan is
+# no arithmetic and raises nothing.
+# packed loops: 7
+define shown(f) as:
+    try:
+        return f of 0
+    catch e:
+        return [e.line, e.message]
+define triangle(a, b, out) as:
+    local i is 0
+    loop while i < 3:
+        local x is 0
+        loop while x < 4:
+            local acc is 0.0
+            local d is 0
+            loop while d < i:
+                acc is acc + a[d] * b[d + x]  # strict-site: num_guard aot_mul_uf
+                d is d + 1
+            out[i * 4 + x] is acc
+            x is x + 1
+        i is i + 1
+    return [out[k] for k in range of 12]
+define scaled(a, by, out) as:
+    local x is 0
+    loop while x < 9:
+        out[x] is a[x] * by  # strict-site: aot_mul_uf
+        x is x + 1
+    return x
+define sums(a, b, out, n) as:
+    local x is 0
+    local acc is "none"
+    loop while x < 9:
+        acc is 0
+        local d is 0
+        loop while d < n:
+            acc is acc + a[d + x] / b[d]
+            d is d + 1
+        out[x] is acc
+        x is x + 1
+    return [x, acc]
+define copied(a, out) as:
+    local x is 0
+    local seen is 0
+    loop while x < 9:
+        seen is a[x]
+        out[x] is seen
+        x is x + 1
+    return [x, seen]
+define negated(a, out) as:
+    local x is 0
+    loop while x < 9:
+        out[x] is -a[x]
+        x is x + 1
+    return x
+define difference(a, out, n) as:
+    local x is 0
+    loop while x < 9:
+        out[x] is (a[x] - n) - (a[x] - n)
+        x is x + 1
+    return x
+define divided(a, out, by) as:
+    local x is 0
+    loop while x < 9:
+        out[x] is a[x] / by
+        x is x + 1
+    return x
+define some(b) as:
+    return [b[k] for k in range of 9]
+a is buffer of 12
+b is buffer of 12
+a[0] is 1e200
+a[1] is 0 - 1e200
+b[1] is 1e200
+b[2] is 1e200
+out is buffer of 12
+print of (shown of ((q) => triangle of [a, b, out]))
+print of some of out
+for at in range of 10:
+    local v is buffer of 12
+    for k in range of 12:
+        v[k] is k + 0.5
+    v[at] is 1e308
+    out is buffer of 12
+    print of [at, shown of ((q) => scaled of [v, 100.0, out]), some of out]
+    out is buffer of 12
+    print of [shown of ((q) => sums of [v, v, out, 0]), some of out]
+    print of [shown of ((q) => sums of [v, v, out, 2]), some of out]
+    v[at] is 0
+    out is buffer of 12
+    print of [shown of ((q) => sums of [v, v, out, 2]), some of out]
+    print of (shown of ((q) => divided of [v, out, v[3]]))
+    print of some of out
+infinite is null
+try:
+    infinite is 1e308 * 10.0
+catch e:
+    print of e.message
+if infinite != null:
+    for at in [0, 1, 4, 7, 8]:
+        local v is buffer of 12
+        v[at] is infinite
+        out is buffer of 12
+        print of [at, copied of [v, out], some of out]
+        print of [negated of [v, out], some of out]
+        print of [shown of ((q) => difference of [v, out, 1]), some of out]
+        print of [shown of ((q) => copied of [out, v]), some of v]

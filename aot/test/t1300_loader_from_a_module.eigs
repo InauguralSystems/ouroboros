@@ -1,0 +1,23 @@
+# An imported module can give `load_file` and `eval` to the program. What they run
+# then is the program's code. It can ask about any variable, and call functions
+# before the program has given `total` a value or defined `late`.
+import _t1300_tools
+define early(n) as:
+    total is n
+    total is total + 1
+    return total
+define needs_late(n) as:
+    return late of n
+level is 1.0
+for i in range of 40:
+    level is level * 0.5
+_t1300_tools.kept of "data/t1300/asks.eigs"
+run is _t1300_tools.runner of 1
+print of (run of "[early of 1, (report of level)]")
+total is 10
+level is 3
+define late(n) as:
+    return [n, "late"]
+print of [early of 3, total]
+_t1300_tools.kept of "data/t1300/asks.eigs"
+print of (run of "[early of 1, total, (report of level), (prev of level)]")

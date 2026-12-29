@@ -1,0 +1,52 @@
+# `xs[0] * 2` doesn't make `xs` a buffer. A loop over a list gives its elements as
+# they are.
+define twice_the_first(xs) as:
+    for v in xs:
+        print of v
+    return xs[0] * 2
+print of (twice_the_first of ([1, 2]))
+print of (twice_the_first of ([9007199254740993, 2.5]))
+print of (twice_the_first of ([3, "text", null, [4, 5], {"a": 1}, true]))
+print of (twice_the_first of (buffer of 2))
+b is byte_buffer of 2
+b[1] is 200
+print of (twice_the_first of b)
+define span(xs) as:
+    local lo is xs[0]
+    local hi is xs[0] - 1
+    for v in xs:
+        if v > hi:
+            hi is v
+        if v < lo:
+            lo is v
+    return [lo, hi]
+print of (span of ([3, 7, 5]))
+define counted(xs) as:
+    local seen is {}
+    for v in xs:
+        seen[(str of v)] is 1
+    if xs[0] / 2 > 100:
+        return null
+    return keys of seen
+print of (counted of ([3, 4, 3]))
+define handed_on(xs) as:
+    if xs[0] - 1 > 5:
+        return xs
+    return xs
+define walked(ys) as:
+    local got is handed_on of ys
+    for g in got:
+        print of g
+    for ys in got:
+        print of ys
+    return got[0] + 1
+print of (walked of ([8, 9]))
+define only_buffers(xs) as:
+    local sum is 0
+    for v in xs:
+        sum is sum + v
+    return sum + xs[0] * 2
+w is buffer of 3
+w[0] is 1.5
+w[2] is 4
+print of (only_buffers of w)

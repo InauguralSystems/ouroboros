@@ -1,0 +1,8 @@
+# EXPECT: eval code in 'f' names 't', which belongs to that function
+# A text that another text runs also finds the function's variables. Only the
+# outer one was looked at, so this printed 5.
+# VM: 7
+define f(t) as:
+    eval of "eval of \"t is 7\""
+    return t
+print of (f of 5)

@@ -1,0 +1,6 @@
+t1224_seen is 0
+load_file of "data/t1224_part.eigs"
+got is t1224_seen
+define later(k) as:
+    load_file of "data/t1224_part.eigs"
+    return t1224_seen + k

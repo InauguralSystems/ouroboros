@@ -1,0 +1,97 @@
+# The variable of a `for`: where the loop keeps it, what its body and closures
+# read and assign, and what the history knows about it.
+j is 5
+k is 1
+define over_module_name(n) as:
+    for j in [2]:
+        local j is 1
+    return j
+print of (over_module_name of 4)
+define nested_same_name(n) as:
+    for j in [2]:
+        for j in range of 3:
+            local w is j
+        local j is 1
+    return j
+print of (nested_same_name of 4)
+
+# With a closure in its body the loop has a scope of its own. The body goes on
+# reading a parameter of that name (EigenScript#3311).
+define closure_reads_other(i) as:
+    for i in [3]:
+        g is (q) => q + k
+        print of [i, 0]
+    return i
+print of (closure_reads_other of 4)
+define closure_reads_it(i) as:
+    local out is []
+    for i in [1, 2, 3]:
+        local i is 10 - 27
+        g is (q) => q + i
+        append of [out, g of 5]
+    return [out, i]
+print of (closure_reads_it of 0)
+define closure_before(i) as:
+    g is (q) => q + i
+    local out is [g of 1]
+    for i in [4, 5]:
+        append of [out, i]
+    append of [out, g of 1]
+    return out
+print of (closure_before of 3)
+
+# Every pass files the variable under the line of the `for`; giving it its old
+# value back is no assignment.
+define filed(i) as:
+    local out is []
+    for i in range of 3:
+        append of [out, [(what is i at 47), (what is i at 48), (when is i), (prev of i)]]
+        k is k + 1
+    append of [out, [i, (when is i), (prev of i), (what is i at 47)]]
+    i is 9
+    append of [out, [i, (when is i), (prev of i)]]
+    return out
+for row in filed of 7:
+    print of row
+for z in [5, 6, 7]:
+    print of [(what is z at 56), (what is z at 57), (prev of z)]
+    if z == 5:
+        continue
+    k is z
+
+# A variable that a function keeps to itself is not in the history of the
+# program's variable of that name, unless the function asks about it.
+define keeps(a) as:
+    a is a + 1
+    local b is a
+    for q in [1, 2]:
+        b is b + q
+    return b
+define asks(a) as:
+    a is a + 1
+    a is a * 2
+    return [prev of a, (what is a at 72), when is a]
+a is 9
+b is 3
+q is 1
+print of (keeps of 4)
+print of [prev of a, prev of b, (what is a at 71), (what is b at 66)]
+print of (asks of 4)
+print of [prev of a, (what is a at 72), (what is a at 74)]
+
+# An error in the condition of a loop names the loop, also after a pass.
+n is 0
+try:
+    loop while n < 2 or n < nowhere:
+        n is n + 1
+        k is 0
+catch e:
+    print of [e.message, e.line]
+define list_first(p) as:                    # the list, then the old value is kept
+    define change(z) as:
+        p is z
+        return [8, 9]
+    for p in change of 3:
+        print of p
+    return p
+print of (list_first of 1)

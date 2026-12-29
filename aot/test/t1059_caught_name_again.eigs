@@ -1,0 +1,93 @@
+# A loop, a handler or a `local` that uses the name of the handler or loop it
+# is in. `local v` in the body of `for v` or `catch v` assigns to that one's
+# variable: the function has no variable `v` because of it. A loop over the
+# caught name still sees the caught value where the VM does (EigenScript#3305),
+# also when the function's own variable has to be looked up.
+define run(f, n) as:
+    try:
+        print of (f of n)
+    catch e:
+        print of [e.message, e.line]
+seen is []
+load_file of "_t1059_bound.eigs"
+define loop_over_caught(n) as:
+    local out is []
+    try:
+        a is n
+        throw of "bad"
+    catch a:
+        for a in ["p", 2.5]:
+            append of [out, a]
+    return [out, a]
+define loop_over_caught_later(n) as:
+    local out is []
+    try:
+        a is n
+        throw of "bad"
+    catch a:
+        for a in ["p", 2.5]:
+            append of [out, a]
+        append of [out, a]
+    return out
+define loop_only(n) as:
+    local out is []
+    try:
+        throw of "bad"
+    catch a:
+        for a in ["p", 2.5]:
+            append of [out, a]
+        append of [out, a]
+    return [out, a]
+define nested_loops(n) as:
+    local out is []
+    for b in [7, 8]:
+        for c in range of n:
+            b is [b, c]
+        append of [out, b]
+    try:
+        append of [out, c]
+    catch e:
+        try:
+            local b is null
+            append of [out, b]
+        catch e:
+            append of [out, 0]
+    return [out, b]
+define own_after_loop(n) as:
+    local out is []
+    for d in [7, 8]:
+        try:
+            throw of d
+        catch a:
+            local d is [a, d]
+        append of [out, d]
+    try:
+        d is 2500.0
+        throw of "x"
+    catch e:
+        local d is [n, d]
+    return [out, d]
+define handler_in_loop(n) as:
+    for d in ["p", 2.5]:
+        try:
+            throw of d
+        catch e:
+            d is [1, 2]
+        append of [seen, d]
+    d is [n, seen]
+    return d
+for f in [loop_over_caught, loop_over_caught_later, loop_only, nested_loops, own_after_loop]:
+    run of [f, 0]
+    run of [f, 2]
+for f in [own_in_handler, own_in_loop, asks_own, handler_in_loop]:
+    seen is []
+    run of [f, 0]
+    run of [f, 2]
+    print of seen
+c is buffer of 2
+d is -9
+for f in [nested_loops, own_after_loop, handler_in_loop]:
+    seen is []
+    run of [f, 0]
+    run of [f, 2]
+print of [a, b, c, d]

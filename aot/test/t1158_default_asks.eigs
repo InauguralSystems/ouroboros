@@ -1,0 +1,63 @@
+# A parameter's default asks how a variable changed. About a variable of the
+# module it's the question that the body would ask. A parameter hasn't been
+# observed yet when the defaults run, and a default isn't an observation either.
+import _default_asks
+n is 1
+n is 2
+define outside(p, u is (report of n), v is (how is n), w is (prev of n), x is (when is n)) as:
+    return [p, u, v, w, x]
+print of (outside of 1)
+n is 2
+print of (outside of 1)
+print of (outside of [3, "given"])
+define asks(p, a is (report of p), b is (report_value of p), c is (observe of p), d is (converged of p), e is (how is p), f is (why is p), g is (where is p), h is (what is p)) as:
+    return [a, b, c, d, e, f, g, h]
+print of (asks of 1)
+print of (asks of 1.5)
+print of (asks of "text")
+print of (asks of null)
+print of (asks of print)
+print of (asks of asks)
+print of (asks of [1, "given"])
+define past(p, a is (trajectory of p).observed, b is (when is p), c is (prev of p)) as:
+    return [a, b, c]
+print of (past of 1)
+# About another default, a later parameter and itself.
+define chain(p, q is 7, a is (report of q), b is (how is a), c is (report of d), d is (why is c), e is (observe of e)) as:
+    return [q, a, b, c, d, e]
+print of (chain of 1)
+print of (chain of [1, 2])
+print of (chain of [1, 2, 3])
+# A bare predicate asks about the variable observed last.
+m is 5
+for i in range of 12:
+    m is 5
+define bare(p, a is equilibrium, b is stable) as:
+    return [a, b, a == equilibrium]
+print of (bare of 1)
+m is 90
+print of (bare of 1)
+# The module's variable of that name, which the body hides or changes.
+define hides(p, u is (report of n)) as:
+    local n is p
+    return [u, n]
+print of (hides of 1)
+define changes(p, u is (report of n), v is (prev of n)) as:
+    n is n + p
+    return [u, v, n]
+print of (changes of 1)
+print of (changes of 5)
+define named(n, u is (report of n)) as:
+    n is n + 1
+    n is n + 1
+    return [u, report of n]
+print of (named of 1)
+print of (report of n)
+define nested(k) as:
+    v is k
+    define f(p, a is (report of p), b is (how is p), c is (report of n)) as:
+        return [p, a, b, c, v]
+    return f of (k + 1)
+print of (nested of 1)
+print of (_default_asks.ask of 1)
+print of (_default_asks.ask of asks)

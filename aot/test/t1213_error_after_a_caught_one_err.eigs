@@ -1,0 +1,10 @@
+# Interpreted code catches an error of compiled code and then raises its own: the
+# list is the one of the second error (#482).
+eval of "define instead(f, x) as:\n    try:\n        return f of x\n    catch e:\n        print of [r.function for r in e.frames]\n    return x.no"
+define fails(x) as:
+    return x[0]
+define asks(x) as:
+    return instead of [fails, x]
+define around(x) as:
+    return asks of x
+around of 7

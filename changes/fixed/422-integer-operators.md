@@ -1,0 +1,1 @@
+- Compiled `+`, `-`, `*` and comparisons of two integers no longer go through the runtime's general operator.

@@ -1,0 +1,76 @@
+# While the module's variable isn't bound, a function that assigns the name makes a
+# variable of its own. `when is z` counts the assignments of the one it means; they
+# were counted together. Where both were floats, `prev of z` was null as well.
+ready is 0
+if ready == 1:
+    level is 7.5                    # only floats written out: a C double
+    z is 1.5
+    words is ["late"]
+    size is 7
+define raise(n) as:
+    level is 0.5
+    if n > 1:
+        raise of (n - 1)
+        level is 2.5
+    level is 1.25
+    return [level, when is level, prev of level, what is level at 13]
+define half(n) as:
+    z is n / 2
+    z += 0.25
+    return [z, when is z, prev of z]
+define add_word(w) as:
+    words is [w]
+    words is [w, w]
+    return [words, when is words, prev of words]
+define grown(n) as:
+    for i in range of n:
+        size is i
+    if n == 0:
+        return "none"
+    return [size, when is size, prev of size]
+define inside(n) as:
+    define inner(k) as:
+        [z, size] is [k / 4, k]
+        return [when is z, when is size, prev of z]
+    return [inner of n, inner of (n + 1)]
+define seen(n) as:
+    z is n / 8
+    return [when is z, z]
+# The module binds its variable while the call has one.
+define meanwhile(ends) as:
+    level is 0.5
+    level is 0.75
+    words is ["mine"]
+    send of [ends[0], when is level]
+    recv of ends[1]
+    level is 0.25
+    words is ["mine", 2]
+    send of [ends[0], [level, when is level, words, when is words]]
+define show() as:
+    print of [raise of 1, raise of 3]
+    print of [half of 1, half of 2]
+    print of [add_word of "a", add_word of "b"]
+    print of [grown of 3, grown of 1, grown of 0]
+    print of [inside of 1, seen of 4]
+show of []
+try:
+    print of z
+catch e:
+    print of e.message
+ends is [channel of 2, channel of 2]
+other is spawn of [meanwhile, ends]
+print of (recv of ends[0])
+if ready == 0:
+    level is 1.5
+    z is 9.5
+    words is ["module"]
+    size is 100
+send of [ends[1], "bound"]
+print of (recv of ends[0])
+thread_join of other
+print of [when is level, when is z, when is words, when is size]
+show of []
+print of [level, when is level, prev of level]
+print of [z, when is z, prev of z]
+print of [words, when is words, prev of words]
+print of [size, when is size, prev of size]

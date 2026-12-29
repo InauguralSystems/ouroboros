@@ -1,0 +1,1 @@
+- A compiled function releases the buffers in its variables when it returns (#452). Each call leaked them, unless it returned the buffer itself.

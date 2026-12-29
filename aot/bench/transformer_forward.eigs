@@ -7,6 +7,7 @@
 # Measured (dev box, 1000 forward passes): VM 0.94s vs AOT 0.049s = ~19x,
 # byte-identical. Dominated by the native-scalar matvec; vectorizing the
 # dot-product (horizontal-sum SIMD) is the next step for full transformer speed.
+# packed loops: 3
 define matvec(out, inp, W, nin, nout) as:
     j is 0
     loop while j < nout:

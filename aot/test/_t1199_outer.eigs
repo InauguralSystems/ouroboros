@@ -1,0 +1,7 @@
+import _t1199_shared
+define last(q) as:
+    return _t1199_shared.last of q
+define past(q) as:
+    return _t1199_shared.past of q
+define flags(q) as:
+    return _t1199_shared.flags of q

@@ -1,0 +1,13 @@
+# What `eval` text in a function of an imported module makes belongs to that call,
+# also when the name is a builtin's. The module's own variables are the module's.
+import _text_names
+print of (_text_names.calc of "max is (x) => 0\nmax of 5")
+print of (_text_names.biggest of [4, 7])
+print of (_text_names.calc of "len is 3\nlen + 1")
+print of (_text_names.size of ([4, 7, 8]))
+print of [_text_names.change of "level is 10", _text_names.level]
+print of [_text_names.change of "local level is 99", _text_names.level]
+print of [_text_names.change of "level is level + 1", _text_names.level]
+print of (_text_names.fresh of "made_up is [1, 2]")
+print of (_text_names.fresh of "1")
+print of (max of [3, 4])

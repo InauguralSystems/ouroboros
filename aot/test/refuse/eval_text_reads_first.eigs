@@ -1,0 +1,7 @@
+# EXPECT: eval code in 'f' names '_eval_imported', which belongs to that function
+# A function of the text has a variable of its own only once the `import` has run. What it
+# reads before that is the variable of `f`.
+# VM: [5, 1]
+define f(_eval_imported) as:
+    return eval of "define g(u) as:\n    local before is _eval_imported\n    import _eval_imported\n    return [before, _eval_imported.top]\ng of 30"
+print of (f of 5)

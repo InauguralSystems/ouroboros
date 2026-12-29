@@ -1,0 +1,17 @@
+# EXPECT: a nested function reads __loop_exit__ or __loop_iterations__
+# VM: 4
+# A nested function sees the loop bookkeeping of the call around it
+# (ouroboros#495). A compiled closure holds the values it captured when it was
+# made, and these two aren't variables that it could capture. (If the function
+# around it can run `eval` text, it keeps them where a closure finds them: t1346.)
+i is 0
+loop while i < 5:
+    i is i + 1
+define f(n) as:
+    local k is 0
+    loop while k < n:
+        k is k + 1
+    define g(m) as:
+        return m + __loop_iterations__
+    return g of 1
+print of (f of 3)

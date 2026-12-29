@@ -1,0 +1,45 @@
+# The program's own `len` in the bound, in an index and in the body of a loop
+# over buffers is called on every pass, as on the VM.
+# packed loops: 2
+calls is [0]
+define len(v) as:
+    calls[0] is calls[0] + 1
+    return 3
+define bound(out, a) as:
+    local x is 0
+    local to is 1
+    loop while x < len of a:
+        out[to + x] is a[x] + 1.0
+        x is x + 1
+    return x
+define index(out, a, n) as:
+    local x is 0
+    loop while x < n:
+        out[(len of a) + x] is a[x] + 1.0
+        x is x + 1
+    return x
+define body(out, a, n) as:
+    local x is 0
+    loop while x < n:
+        out[x] is a[x] + (len of a)
+        x is x + 1
+    return x
+define none(out, a, n) as:
+    local x is 0
+    loop while x < n:
+        out[x] is a[x] + 1.0
+        x is x + 1
+    return x
+define with_parameter(out, a, len) as:
+    local x is 0
+    loop while x < len:
+        out[x] is a[x] * 2.0
+        x is x + 1
+    return x
+out is buffer of 12
+a is buffer of 12
+print of [bound of [out, a], calls, out[1], out[3], out[4], out[9]]
+print of [index of [out, a, 9], calls, out[2], out[3], out[11]]
+print of [body of [out, a, 9], calls, out[0], out[8]]
+print of [none of [out, a, 9], calls, out[0], out[8]]
+print of [with_parameter of [out, a, 9], calls, out[0], out[8]]
