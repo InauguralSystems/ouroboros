@@ -31,49 +31,19 @@ n=0
 OURO_TMP=$(mktemp -d "${TMPDIR:-/tmp}/ouro-run.XXXXXX") || { echo "FATAL: mktemp failed" >&2; exit 2; }
 trap 'rm -rf "$OURO_TMP"' EXIT
 
-# Parity contract (#101): the string compare alone is vacuous when the
-# reference run itself dies — a program that errors on BOTH sides degrades to
-# diffing pre-error stdout (or silence against silence) and stays green across
-# pin bumps that break it. So the reference must exit 0 with nonempty stdout,
-# and ouroboros must exit 0 too. Opt-out: an `_err.eigs` filename suffix
-# declares the program errors at the current pin ON PURPOSE (same convention
-# as aot/test/run.sh); there the contract inverts — both sides must DIE, and a
-# reference that starts exiting 0 fails loudly so the exemption can't go stale.
+# Compare the raw program streams in parity.py (#101, #515).
+if ! python3 -B test/test_parity.py; then
+  echo 'FAIL: parity comparator selftests' >&2
+  exit 1
+fi
 echo "--- behavioral parity (self-hosted vs C evaluator) ---"
 for prog in test/programs/*.eigs; do
   n=$((n+1))
   name="$(basename "$prog")"
-  ref="$(timeout 120 "$EIGS" "$prog" 2>/dev/null)"; ref_rc=$?
-  got="$(timeout 120 "$EIGS" ouroboros.eigs "$prog" 2>/dev/null)"; got_rc=$?
-  # 124/137 = timeout kill; a HANG on either side fails by name (see
-  # reject_one's incident: rc 124 is nonzero and read as a pass)
-  if [ "$ref_rc" -eq 124 ] || [ "$ref_rc" -eq 137 ] || [ "$got_rc" -eq 124 ] || [ "$got_rc" -eq 137 ]; then
-    echo "FAIL: $name HUNG (ref=$ref_rc got=$got_rc)"; fail=1; continue
-  fi
-  case "$name" in
-    *_err.eigs)
-      if [ "$ref_rc" -eq 0 ]; then
-        echo "FAIL: $name (_err program but the C oracle exits 0 — the opt-out is stale; drop the suffix)"; fail=1; continue
-      fi
-      if [ "$got_rc" -eq 0 ]; then
-        echo "FAIL: $name (C oracle errors rc=$ref_rc, ouroboros exits 0 — runs past the error)"; fail=1; continue
-      fi
-      ;;
-    *)
-      if [ "$ref_rc" -ne 0 ] || [ -z "$ref" ]; then
-        echo "FAIL: $name (vacuous reference: rc=$ref_rc, stdout ${#ref} bytes — a parity claim needs a clean, nonempty reference; rename to *_err.eigs if it errors on purpose)"; fail=1; continue
-      fi
-      if [ "$got_rc" -ne 0 ]; then
-        echo "FAIL: $name (reference exits 0, ouroboros rc=$got_rc)"; fail=1; continue
-      fi
-      ;;
-  esac
-  if [ "$ref" = "$got" ]; then
+  if receipt=$(python3 -B -S test/parity.py "$EIGS" "$prog") && [ "$receipt" = MATCH ]; then
     echo "PASS: $name"
   else
     echo "FAIL: $name"
-    echo "  C:         $(printf '%s' "$ref" | tr '\n' '|')"
-    echo "  ouroboros: $(printf '%s' "$got" | tr '\n' '|')"
     fail=1
   fi
 done
@@ -291,10 +261,12 @@ $(for k in $(seq 1024); do printf 'elif x == %d:\n    print of 1\n' "$k"; done)"
 # #99's fixes (unterminated strings, orphan dedents, ...) will grow this list —
 # only cases BOTH sides reject today belong here.
 echo "--- must_reject (both sides must die at run time) ---"
+c_out=$OURO_TMP/vm.out
+o_out=$OURO_TMP/self.out
 must_reject() {
   printf '%s\n' "$1" > "$OURO_TMP"/ouro_must_reject.eigs
-  c_out="$(timeout 20 "$EIGS" "$OURO_TMP"/ouro_must_reject.eigs 2>/dev/null)"; c_rc=$?
-  o_out="$(timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_must_reject.eigs 2>/dev/null)"; o_rc=$?
+  timeout 20 "$EIGS" "$OURO_TMP"/ouro_must_reject.eigs > "$c_out" 2>/dev/null; c_rc=$?
+  timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_must_reject.eigs > "$o_out" 2>/dev/null; o_rc=$?
   # 124/137 = timeout kill: a HANG must fail by name (see reject_one -- its
   # first timeout let rc 124 read as a pass)
   if [ "$c_rc" -eq 124 ] || [ "$c_rc" -eq 137 ] || [ "$o_rc" -eq 124 ] || [ "$o_rc" -eq 137 ]; then
@@ -303,10 +275,8 @@ must_reject() {
     echo "FAIL: must_reject case is stale — C oracle ACCEPTS [$(printf '%s' "$1" | tr '\n' ';')]"; fail=1
   elif [ "$o_rc" -eq 0 ]; then
     echo "FAIL: must_reject: ouroboros ACCEPTS [$(printf '%s' "$1" | tr '\n' ';')] (C oracle rejects, rc=$c_rc)"; fail=1
-  elif [ "$c_out" != "$o_out" ]; then
+  elif ! cmp "$c_out" "$o_out"; then
     echo "FAIL: must_reject: pre-death stdout diverges [$(printf '%s' "$1" | tr '\n' ';')]"
-    echo "  C:         $(printf '%s' "$c_out" | tr '\n' '|')"
-    echo "  ouroboros: $(printf '%s' "$o_out" | tr '\n' '|')"
     fail=1
   else
     echo "PASS: must_reject [$(printf '%s' "$1" | tr '\n' ';')]"
@@ -353,19 +323,19 @@ long_block() {   # long_block HEAD_LINE STATEMENTS runs|refused
   { printf 'define f(n) as:\n    s is 0\n    %s\n' "$1"
     for ((k = 0; k < $2; k++)); do echo '        s is s + n'; done
     printf '    return s\nprint of (f of 1)\n'; } > "$OURO_TMP"/ouro_long.eigs
-  c_out="$(timeout 60 "$EIGS" "$OURO_TMP"/ouro_long.eigs 2>/dev/null)"; c_rc=$?
-  o_out="$(timeout 60 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_long.eigs 2>"$OURO_TMP"/ouro_long.err)"; o_rc=$?
+  timeout 60 "$EIGS" "$OURO_TMP"/ouro_long.eigs > "$c_out" 2>/dev/null; c_rc=$?
+  timeout 60 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_long.eigs > "$o_out" 2>"$OURO_TMP"/ouro_long.err; o_rc=$?
   if [ "$3" = runs ]; then
-    if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -n "$c_out" ] && [ "$c_out" = "$o_out" ]; then
+    if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -s "$c_out" ] && cmp "$c_out" "$o_out"; then
       echo "PASS: $1 with $2 statements runs"
     else
-      echo "FAIL: $1 with $2 statements (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+      echo "FAIL: $1 with $2 statements (C: rc=$c_rc, ouroboros: rc=$o_rc)"; fail=1
     fi
-  elif [ "$c_rc" -eq 1 ] && [ "$o_rc" -eq 1 ] && [ -z "$c_out$o_out" ] &&
+  elif [ "$c_rc" -eq 1 ] && [ "$o_rc" -eq 1 ] && [ ! -s "$c_out" ] && [ ! -s "$o_out" ] &&
        grep -q "too long for a jump" "$OURO_TMP"/ouro_long.err; then
     echo "PASS: $1 with $2 statements is refused"
   else
-    echo "FAIL: $1 with $2 statements must be refused (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+    echo "FAIL: $1 with $2 statements must be refused (C: rc=$c_rc, ouroboros: rc=$o_rc)"; fail=1
   fi
   rm -f "$OURO_TMP"/ouro_long.eigs "$OURO_TMP"/ouro_long.err
 }
@@ -386,12 +356,13 @@ define one(x) as:
 table is [zero, one]
 define mine(list) as:
     return ["mine", len of list]' "$1" > "$OURO_TMP"/ouro_binds.eigs
-  c_out="$(timeout 20 "$EIGS" "$OURO_TMP"/ouro_binds.eigs 2>&1)"; c_rc=$?
-  o_out="$(timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_binds.eigs 2>&1)"; o_rc=$?
-  if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -n "$c_out" ] && [ "$c_out" = "$o_out" ]; then
+  timeout 20 "$EIGS" "$OURO_TMP"/ouro_binds.eigs > "$c_out" 2>"$OURO_TMP/vm.err"; c_rc=$?
+  timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_binds.eigs > "$o_out" 2>"$OURO_TMP/self.err"; o_rc=$?
+  if [ "$c_rc" -eq 0 ] && [ "$o_rc" -eq 0 ] && [ -s "$c_out" ] &&
+     cmp "$c_out" "$o_out" && cmp "$OURO_TMP/vm.err" "$OURO_TMP/self.err"; then
     echo "PASS: binds dispatch [$(printf '%s' "$1" | tr '\n' ';')]"
   else
-    echo "FAIL: binds dispatch [$(printf '%s' "$1" | tr '\n' ';')] (C: rc=$c_rc '$c_out', ouroboros: rc=$o_rc '$o_out')"; fail=1
+    echo "FAIL: binds dispatch [$(printf '%s' "$1" | tr '\n' ';')] (C: rc=$c_rc, ouroboros: rc=$o_rc)"; fail=1
   fi
   rm -f "$OURO_TMP"/ouro_binds.eigs
 }
@@ -448,10 +419,10 @@ echo "--- refused by name (the C evaluator runs them) ---"
 refused_by_name() {   # refused_by_name PROGRAM MESSAGE
   printf '%s\n' "$1" > "$OURO_TMP"/ouro_refused.eigs
   timeout 20 "$EIGS" "$OURO_TMP"/ouro_refused.eigs >/dev/null 2>&1; c_rc=$?
-  o_out="$(timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_refused.eigs 2>"$OURO_TMP"/ouro_refused.err)"; o_rc=$?
+  timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_refused.eigs > "$o_out" 2>"$OURO_TMP"/ouro_refused.err; o_rc=$?
   if [ "$c_rc" -ne 0 ]; then
     echo "FAIL: refused_by_name: the C evaluator doesn't run [$(printf '%s' "$1" | tr '\n' ';')] (rc=$c_rc)"; fail=1
-  elif [ "$o_rc" -ne 1 ] || [ -n "$o_out" ] || ! grep -Fq "$2" "$OURO_TMP"/ouro_refused.err; then
+  elif [ "$o_rc" -ne 1 ] || [ -s "$o_out" ] || ! grep -Fq "$2" "$OURO_TMP"/ouro_refused.err; then
     echo "FAIL: refused_by_name [$(printf '%s' "$1" | tr '\n' ';')] (want '$2'; rc=$o_rc, $(head -n 1 "$OURO_TMP"/ouro_refused.err))"; fail=1
   else
     echo "PASS: refused by name [$(printf '%s' "$1" | tr '\n' ';')]"
@@ -506,32 +477,11 @@ define f(p) as:
     return where is p at 1
 print of (f of 1)' "observer state of p is unrecorded"
 
-echo "--- driver-input tier (missing/dir/empty vs the C oracle) ---"
-# Round 53 planted the file_exists guard out and BOTH suites stayed green: the
-# round-45/51/52/53 driver-input adjudications lived only in comments. Probes
-# with exit codes against the oracle's contract -- and each side needs a
-# want-rc-0 CANARY: round 54 planted a compile.eigs that could not run at all
-# and the tier stayed green, because a parse error supplies rc 1 to a
-# want-rc-1 probe for the wrong reason. An earlier version of this comment
-# also said "three probes per driver" when it was 3+2 -- the comment-vs-
-# mechanism class this tier exists to prosecute. (The
-# non-regular-file class -- /dev/null, fifos -- is a stated residual pending
-# upstream is_file, EigenScript#1058; not probed here because the drivers
-# cannot pass it yet.)
-di_fail=0
-: > "$OURO_TMP"/ouro_di_empty.eigs
-timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_di_missing_$$.eigs >/dev/null 2>&1; [ $? -eq 1 ] || { echo "FAIL: driver-input self-host missing (want rc 1)"; di_fail=1; }
-timeout 20 "$EIGS" ouroboros.eigs /tmp >/dev/null 2>&1; [ $? -eq 1 ] || { echo "FAIL: driver-input self-host dir (want rc 1)"; di_fail=1; }
-timeout 20 "$EIGS" ouroboros.eigs "$OURO_TMP"/ouro_di_empty.eigs >/dev/null 2>&1; [ $? -eq 0 ] || { echo "FAIL: driver-input self-host empty (want rc 0 -- the oracle runs an empty file)"; di_fail=1; }
-timeout 60 "$EIGS" aot/compile.eigs "$OURO_TMP"/ouro_di_missing_$$.eigs . >/dev/null 2>&1; [ $? -eq 1 ] || { echo "FAIL: driver-input aot missing (want rc 1)"; di_fail=1; }
-timeout 60 "$EIGS" aot/compile.eigs /tmp . >/dev/null 2>&1; [ $? -eq 1 ] || { echo "FAIL: driver-input aot dir (want rc 1)"; di_fail=1; }
-# the aot side's want-rc-0 canary: transpiling an EMPTY file must SUCCEED
-# (round-51 adjudication: an empty file is a valid program). This is also the
-# probe that catches a driver too broken to run -- without it, a compile.eigs
-# with a parse error on line 1 passes both rc-1 probes above.
-timeout 60 "$EIGS" aot/compile.eigs "$OURO_TMP"/ouro_di_empty.eigs . >/dev/null 2>&1; [ $? -eq 0 ] || { echo "FAIL: driver-input aot empty (want rc 0 -- an empty file is a valid program)"; di_fail=1; }
-rm -f "$OURO_TMP"/ouro_di_empty.eigs
-if [ "$di_fail" -eq 0 ]; then echo "PASS: driver-input tier (6 probes)"; else fail=1; fi
+echo "--- driver inputs (both compilers and the VM) ---"
+if ! EIGS="$EIGS" bash test/driver_inputs.sh; then
+  echo 'FAIL: driver-input tier'
+  fail=1
+fi
 
 # Bootstrap: byte-exact fixed point AND the self-compiled program must RUN
 # (#101). bootstrap.eigs lets the self-compiled compiler compile both halves and
@@ -541,26 +491,26 @@ if [ "$di_fail" -eq 0 ]; then echo "PASS: driver-input tier (6 probes)"; else fa
 echo "--- bootstrap (full self-host: front-end + codegen, byte-exact fixed point) ---"
 # timeout + hang-fails-by-name, the same discipline the parity and reject
 # tiers got one round earlier; this was the last frontend invocation without it
-boot_out="$(timeout 300 "$EIGS" test/bootstrap.eigs 2>/dev/null)"; boot_rc=$?
-prog_ref="$(timeout 120 "$EIGS" test/bootstrap_prog.eigs 2>/dev/null)"; prog_rc=$?
-if [ "$boot_rc" -eq 124 ] || [ "$boot_rc" -eq 137 ] || [ "$prog_rc" -eq 124 ] || [ "$prog_rc" -eq 137 ]; then
-  echo "FAIL: bootstrap HUNG (boot=$boot_rc prog=$prog_rc)"; fail=1
-fi
-prog_got="$(printf '%s\n' "$boot_out" \
-  | sed -n '/^== bootstrap-prog-begin ==$/,/^== bootstrap-prog-end ==$/p' | sed '1d;$d')"
-if [ "$boot_rc" -ne 0 ] || ! printf '%s\n' "$boot_out" | grep -q "PASS"; then
-  echo "FAIL: bootstrap (rc=$boot_rc)"
-  printf '%s\n' "$boot_out" | sed 's/^/  /'
+boot_out=$OURO_TMP/bootstrap.out
+prog_ref=$OURO_TMP/prog.ref
+timeout 300 "$EIGS" test/bootstrap.eigs > "$boot_out" 2>/dev/null; boot_rc=$?
+timeout 120 "$EIGS" test/bootstrap_prog.eigs > "$prog_ref" 2>/dev/null; prog_rc=$?
+# Compare the whole stream. A marker inside the program's output must
+# not delimit it, and command substitution drops NULs and final newlines.
+if [ "$boot_rc" -ne 0 ] || [ "$prog_rc" -ne 0 ] || [ ! -s "$prog_ref" ]; then
+  echo "FAIL: bootstrap needs a successful run and nonempty reference (boot=$boot_rc prog=$prog_rc)"
   fail=1
-elif [ "$prog_rc" -ne 0 ] || [ -z "$prog_ref" ]; then
-  echo "FAIL: bootstrap reference is vacuous (test/bootstrap_prog.eigs: rc=$prog_rc, stdout ${#prog_ref} bytes)"; fail=1
-elif [ "$prog_got" != "$prog_ref" ]; then
-  echo "FAIL: bootstrap — self-compiled program output != C evaluator"
-  echo "  C:         $(printf '%s' "$prog_ref" | tr '\n' '|')"
-  echo "  self-host: $(printf '%s' "$prog_got" | tr '\n' '|')"
-  fail=1
-else
+elif {
+  printf '%s\n' 'bootstrap: the self-compiled compiler did the work (both halves)' \
+    'bootstrap: full self-host (front-end + codegen) is a byte-exact fixed point (PASS)' \
+    '== bootstrap-prog-begin ==' &&
+  cat "$prog_ref" &&
+  printf '%s\n' '== bootstrap-prog-end =='
+} > "$OURO_TMP/bootstrap.ref" && cmp "$OURO_TMP/bootstrap.ref" "$boot_out"; then
   echo "PASS: bootstrap fixed point (and the self-compiled program runs)"
+else
+  echo "FAIL: bootstrap — expected fixed point and byte-exact program output"
+  fail=1
 fi
 
 echo "---"
