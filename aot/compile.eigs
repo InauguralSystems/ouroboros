@@ -6801,10 +6801,9 @@ define emit_stmt_inner(node, ind, nm, bt) as:
         return s + ind + "}\n"
     if t == "return":
         if (G_CUR_FN[0]) == "<module>":
-            # A `return` at the PROGRAM's top level ends the program with
-            # exit 0 and DISCARDS the value. Emitting the function-return path
-            # here made the discarded value the process exit status, and
-            # skipped main's epilogue:
+            # A program return discards its value. Only shutdown decides
+            # the status (zero by default). Using the function path here
+            # made the value the status and skipped main's epilogue:
             #
             #   ... / if n == 2: return 42 / print of "unreachable"
             #   VM  exit 0        AOT  exit 42, stdout BYTE-IDENTICAL
@@ -6815,15 +6814,14 @@ define emit_stmt_inner(node, ind, nm, bt) as:
             # the parity contract could ever have caught it.
             #
             # The expression is still evaluated — `return (f of 1)` must run
-            # `f` for its side effects — and then discarded. aot_shutdown is a
-            # no-op today, but it is main's designated epilogue and a bare C
-            # `return` jumped over it.
+            # `f` for its side effects — and then discarded. Leave the body
+            # so native cleanups run before main closes the runtime.
             local tdv is ""
             if (is_num_expr of [node[1], nm, bt]) == 1:
-                tdv is emit_num of [node[1], nm, bt]
+                tdv is "(void)(" + (emit_num of [node[1], nm, bt]) + ")"
             else:
-                tdv is emit_val of [node[1], nm, bt]
-            return ind + "{ (void)(" + tdv + "); aot_for_owned_drain_to(NULL); aot_shutdown(__eigs_g); return 0; }\n"
+                tdv is "val_decref(" + (emit_val of [node[1], nm, bt]) + ")"
+            return ind + "{ " + tdv + "; aot_for_owned_drain_to(NULL); aot_try_pop_to(0); return; }\n"
         if g_ret_type == "int64_t":
             return emit_return of ["int64_t", (as_int of [node[1], nm, bt]), ind, ""]
         if g_ret_type == "double":
@@ -11097,12 +11095,12 @@ define dump_loops(scope, body, assigned) as:
 # Collect names targeted by a PLAIN (unmarked) assign anywhere in a subtree —
 # the round-6 companion of nst_declared, feeding the builtin-name
 # clobber refusal in emit_function.
-# (round 153) main's signature and handler-depth decl when the module body
-# contains a try (see has_try / the function attribute).
+# Keep setjmp and the O0 attribute together in the program body.
 define main_sig(has) as:
+    local attr is ""
     if has == 1:
-        return "__attribute__((optimize(\"O0\"))) int main(int argc, char **argv) {\n    int __aot_ln = 0; (void)__aot_ln;\n"
-    return "int main(int argc, char **argv) {\n    int __aot_ln = 0; (void)__aot_ln;\n"
+        attr is "__attribute__((optimize(\"O0\"))) "
+    return attr + "static void aot_program(int argc, char **argv) {\n    int __aot_ln = 0; (void)__aot_ln;\n"
 define main_tryb(has) as:
     local decls is ""
     if g_counts_quiet == 1:
@@ -18473,7 +18471,7 @@ define emit_program(ast) as:
         nested_boot is nested_boot + "    aot_know_history_names(__history_names);\n"
     local main_file is source_of of G_MAIN_FILE[0]
     local hdr is defines + "#include \"aot_rt.h\"\n\n" + (source_table of []) + "static Env* __eigs_g = NULL;\n" + gdecls + "\n" + wprotos + fc + "\n" + wraps + "\n" + (main_sig of g_mod_has_try) + "    __eigs_g = aot_boot(" + main_file + "); (void)__eigs_g;\n" + fnv_boot + nested_boot + "    aot_args(argc, argv);\n    aot_replace_builtins();\n" + (main_tryb of g_mod_has_try) + obshdr
-    local ftr is "    aot_shutdown(__eigs_g);\n    return 0;\n}\n"
+    local ftr is "}\n\nint main(int argc, char **argv) {\n    aot_program(argc, argv);\n    return aot_shutdown(__eigs_g);\n}\n"
     return hdr + body + ftr
 
 # ---- ouroboros#129: compile static `load_file` targets --------------------

@@ -1,0 +1,3 @@
+# The builtin runs directly on the worker, outside compiled call helpers.
+set_exit_code of 10
+t is spawn of [exit, 20]

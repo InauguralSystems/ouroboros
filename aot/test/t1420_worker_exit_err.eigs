@@ -1,0 +1,4 @@
+define stop(x) as:
+    exit of x
+set_exit_code of 10
+t is spawn of [stop, 20]
