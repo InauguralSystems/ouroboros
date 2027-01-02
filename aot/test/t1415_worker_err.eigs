@@ -1,0 +1,4 @@
+define bad(x) as:
+    throw of "boom"
+set_exit_code of 10
+t is spawn of [bad, 1]

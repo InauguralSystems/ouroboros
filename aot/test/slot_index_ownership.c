@@ -219,6 +219,5 @@ int main(void) {
     puts("slot index: 300 alias cycles; heap/buffer boundaries OK; scalar consumers OK");
     /* LSan's nonzero exit can bypass the normal stdio flush. */
     fflush(stdout);
-    aot_shutdown(env);
-    return 0;
+    return aot_shutdown(env);
 }

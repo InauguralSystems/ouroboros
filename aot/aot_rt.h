@@ -16,6 +16,7 @@
 #include "eigs_embed.h"
 #include "builtins_internal.h"
 #include "eigenscript.h"
+#include "state.h"
 #include "value_slot.h"
 #include "trace.h"
 #include "vm.h"          /* round 144, #191: g_vm.current_line for VM-running builtins */
@@ -1149,20 +1150,21 @@ static Env *aot_boot(EigsSrcBuf *main_file) {
     return g_global_env;
 }
 static void aot_closure_cleanup(void);
-static void aot_close_runtime(void) {
-    /* A worker still running compiled code needs everything below. */
-    handle_table_drain(eigs_current->state);
-    aot_closure_cleanup();
-    eigs_close(eigs_current->state);
-}
-static void aot_shutdown(Env *g) {
+static int aot_shutdown(Env *g) {
     (void)g;
-    /* Top-level returns may still unwind native block cleanup attributes.
-     * Finish those with the state attached, then drain the embed runtime. */
-    if (atexit(aot_close_runtime) != 0) {
-        fputs("AOT: could not register runtime shutdown\n", stderr);
-        exit(EXIT_FAILURE);
-    }
+    EigsState *st = eigs_current->state;
+    /* Workers still need the closures and may publish errors or an exit. */
+    handle_table_drain(st);
+    aot_closure_cleanup();
+    /* Detach inside eigs_close would report this too late to read the flag.
+     * Finishing clears the stream, so detach won't close it twice. */
+    eigs_stream_finish(NULL);
+    int status = (__atomic_load_n(&st->spawn_err_count, __ATOMIC_RELAXED) ||
+                  __atomic_load_n(&st->stream_teardown_failed, __ATOMIC_RELAXED))
+                 ? 1 : eigs_state_graceful_exit_code(st);
+    eigs_state_exit_requested(st, &status);
+    eigs_close(st);
+    return trace_recording_failed() ? 3 : status;
 }
 
 /* ---- variable access ----

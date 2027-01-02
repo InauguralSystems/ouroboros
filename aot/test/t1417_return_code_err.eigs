@@ -1,0 +1,8 @@
+set_exit_code of 10
+for x in ["done"]:
+    try:
+        print of x
+        return [x]
+    catch e:
+        print of "caught"
+print of "never"

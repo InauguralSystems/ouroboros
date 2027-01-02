@@ -1,0 +1,4 @@
+set_exit_code of 10
+stream_open of ["/dev/full", 1]
+stream_write of 1.5
+print of "stream done"
