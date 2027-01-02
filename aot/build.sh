@@ -18,16 +18,8 @@ EIG="${EIGS:-$EIGS_DIR/src/eigenscript}"
 SRC="$EIGS_DIR/src"
 PROG="$1"
 OUT="${2:-./a.out}"
-# [ -f ] IS the oracle's admission predicate -- bash's -f tests S_ISREG,
-# which is exactly what the runtime's read_file_util requires (#314: any
-# non-regular file is "cannot read file", rc 1). This check was deleted once
-# as part of a "kludge" (the mktemp stand-in beside it WAS a kludge; the -f
-# itself was the only precise regular-file test in the toolchain) and a
-# review round then measured /dev/null compiling silently to the empty
-# program. The drivers keep best-effort guards (file_exists + is_dir) for
-# direct callers, but those cannot see the non-regular class -- read_text
-# collapses a refused device file and an empty regular file to the same "" --
-# until an is_file builtin exists upstream.
+# Fail before starting a build on a non-regular input. Both drivers
+# also check is_file for callers that invoke them directly (#390).
 if [ ! -f "$PROG" ]; then
   echo "build.sh: not a regular source file: $PROG" >&2
   exit 1

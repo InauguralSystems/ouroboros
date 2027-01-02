@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 EIG="${EIGS:-../../EigenScript/src/eigenscript}"
 # Check orchestration/refusal/aggregate semantics with synthetic tiers before
 # any compiler builds. Missing Python, missing tests or a failed check is fatal.
+if ! python3 -B ../test/test_parity.py; then
+  echo 'FAIL: parity comparator selftests' >&2
+  exit 1
+fi
 if ! PYTHONDONTWRITEBYTECODE=1 python3 test/test_build_argv.py; then
   echo 'FAIL: build argv boundary selftests' >&2
   exit 1
@@ -170,157 +174,21 @@ for prog in test/*.eigs; do
   if ! packed_as_declared "$prog"; then
     fail=1; rm -f "$bin"; continue
   fi
-  # BOTH sides run under a timeout. Neither did, and on 2026-08-23 a built
-  # test binary hung and was still spinning a full core 3.8 days later --
-  # orphaned to init, invisible to this harness, and slowing every other job
-  # on the box until it was found by accident. An AOT that loops where the VM
-  # terminates is precisely the miscompile class this suite exists to catch,
-  # so a hang must be a loud FAIL, not an unbounded wait: `timeout` exits 124,
-  # which the exit-code contract below already reads as a divergence.
-  AOT_TEST_TIMEOUT="${AOT_TEST_TIMEOUT:-300}"
-  ref=$(timeout "$AOT_TEST_TIMEOUT" "$EIG" "$prog" 2>&1); ref_rc=$?
-  got=$(timeout "$AOT_TEST_TIMEOUT" "$bin" 2>&1); got_rc=$?
-  [ "$ref_rc" -eq 124 ] && why="VM reference TIMED OUT after ${AOT_TEST_TIMEOUT}s"
-  [ "$got_rc" -eq 124 ] && why="AOT binary TIMED OUT after ${AOT_TEST_TIMEOUT}s — it does not terminate where the VM does"
+  # parity.py owns the bounded VM/native runs, including the strict
+  # variants. Only the success token comes back through Bash (#515).
   match=0
-  case "$name" in
-    *_tol.eigs)
-      # Association-unspecified reductions (dot): the AOT reassociates the sum
-      # across SIMD lanes, so it agrees with the VM within tolerance, NOT byte
-      # for byte (FP add is non-associative — by design, per the `dot` spec).
-      VM="$ref" AOT="$got" python3 - <<'PY' && match=1
-import os, re, sys
-NUM = r'-?\d+\.?\d*(?:[eE][-+]?\d+)?'
-def nums(s): return re.findall(NUM, s)
-# (#104) everything that is NOT a number must match byte for byte: with the
-# numeric tokens masked, the two outputs are compared as text, so a label,
-# a string, or an error line that differs is a failure -- the old comparator
-# saw only the number sequences and let any surrounding text diverge.
-if re.sub(NUM, '#', os.environ['VM']) != re.sub(NUM, '#', os.environ['AOT']): sys.exit(1)
-a, b = nums(os.environ['VM']), nums(os.environ['AOT'])
-if len(a) != len(b): sys.exit(1)
-for x, y in zip(a, b):
-    fx, fy = float(x), float(y)
-    if abs(fx - fy) > 1e-9 * max(1.0, abs(fx)): sys.exit(1)
-sys.exit(0)
-PY
-      ;;
-    *_die.eigs)
-      # Programs the AOT stops with its OWN fatal diagnostic. `aot_num_ck_at`
-      # and friends are not rt_error raises — they print a native message and
-      # exit(1) — so their text legitimately differs from the VM's
-      # operator-specific raise ("non-numeric value in a numeric context at f:
-      # name z (type str)" vs "cannot apply '*' to str and num"). That put the
-      # ENTIRE aot_num_ck_at family outside _err, and a blind critic proved the
-      # consequence: replacing a checked arm with `return 0.0` — converting a
-      # loud death into a run-past-error (#96) — left the whole suite green.
-      #
-      # What is still semantics rather than presentation: everything printed
-      # BEFORE the death, and the death itself. So compare stdout exactly and
-      # require equal nonzero exit codes; do not compare the message. A
-      # gutted check shows up twice over — extra stdout AND rc 0.
-      #
-      # Use _err whenever the messages DO match; this class is strictly for
-      # diagnostics the AOT owns. Re-runs capture stdout alone, so it costs an
-      # extra pair of runs, paid only by fixtures in this class.
-      ref_out=$(timeout "$AOT_TEST_TIMEOUT" "$EIG" "$prog" 2>/dev/null)
-      got_out=$(timeout "$AOT_TEST_TIMEOUT" "$bin" 2>/dev/null)
-      [ "$ref_out" = "$got_out" ] && match=1
-      ;;
-    t902_wrap_err.eigs|t903_rethrow_err.eigs)
-      # Preserved errors carry their own frames. Check the entire diagnostic,
-      # including each function, file, line and cause boundary.
-      [ "$ref" = "$got" ] && match=1
-      ;;
-    *_err.eigs)
-      # Only the VM shows the source line and a caret (#268). The rest has to be
-      # the same: what was printed before, the message, its place and the list
-      # of calls.
-      norm() {
-        printf '%s\n' "$1" \
-          | grep -vE '^\s+[0-9]+ \||^\s+\|.*\^'
-      }
-      [ "$(norm "$ref")" = "$(norm "$got")" ] && match=1
-      ;;
-    *) [ "$ref" = "$got" ] && match=1 ;;
-  esac
-  # Exit-code contract (#101): text alone is spoofable — a VM-errors/AOT-
-  # exits-0 pair with matching normalized text sailed through here, which is
-  # the run-past-error class this suite exists to catch. Normal and _tol
-  # cases need a CLEAN nonempty reference and equal exit codes; _err cases
-  # need BOTH sides to die (a VM that starts exiting 0 means the class label
-  # is stale — fail loud, don't quietly re-purpose the normalizer). The class
-  # markers are filename SUFFIXES (`*_err.eigs`), not substrings: the old
-  # `*_err*` glob silently put t59_sited_errors — a clean rc-0 program — in
-  # the raising class, where the normalizer could have eaten a real
-  # divergence. Since #103 the _err death codes are compared for EQUALITY:
-  # the AOT dies by a clean exit(1) on every uncaught runtime error (the old
-  # SIGSEGV-after-the-message rc-139 teardown was a NULL-VM deref inside
-  # rt_error's stack-trace walk, fixed in aot_rt.h), which is exactly the
-  # VM's uncaught-error exit code.
-  if [ "$match" -eq 1 ]; then
-    case "$name" in
-      *_die.eigs)
-        if [ "$ref_rc" -eq 0 ]; then
-          match=0; why="_die case but the VM exits 0 — stale class, drop the suffix"
-        elif [ "$got_rc" -eq 0 ]; then
-          match=0; why="VM errors (rc=$ref_rc) but the AOT exits 0 — runs past the error"
-        elif [ "$got_rc" -ne "$ref_rc" ]; then
-          match=0; why="death codes differ (VM $ref_rc, AOT $got_rc)"
-        fi ;;
-      *_err.eigs)
-        if [ "$ref_rc" -eq 0 ]; then
-          match=0; why="_err case but the VM exits 0 — stale class, drop the suffix"
-        elif [ "$got_rc" -eq 0 ]; then
-          match=0; why="VM errors (rc=$ref_rc) but the AOT exits 0 — runs past the error"
-        elif [ "$got_rc" -ne "$ref_rc" ]; then
-          match=0; why="death codes differ (VM $ref_rc, AOT $got_rc) — #103 contract: uncaught errors exit cleanly with the VM's code"
-        fi ;;
-      *)
-        if [ "$ref_rc" -ne 0 ]; then
-          match=0; why="VM reference errors (rc=$ref_rc) — declare *_err.eigs or fix the program"
-        elif [ -z "$ref" ]; then
-          match=0; why="VM reference output is empty — a parity claim needs a nonempty reference"
-        elif [ "$got_rc" -ne "$ref_rc" ]; then
-          match=0; why="exit codes differ (VM $ref_rc, AOT $got_rc)"
-        fi ;;
-    esac
+  if receipt=$(python3 -B -S ../test/parity.py "$EIG" "$prog" "$bin") && [ "$receipt" = MATCH ]; then
+    match=1
   fi
-  # (#1361) `*_strict.eigs`: the fixture of an AOT site that mirrors the
-  # runtime's strict flag. The ambient run above holds whatever the runtime's
-  # default is; these also pin both halves explicitly, on the SAME binary --
-  # the flag is read at run time, never baked in -- and each pair must be
-  # byte-equal with rc 0 (the fixtures catch their raises). A fixture whose
-  # VM output does not move between =1 and unset reaches no strict site: FAIL.
+  # Output can depend on the runtime mode even if the marked operation
+  # does not. Also check emission at each declared source line (#1361).
   if [ "$match" -eq 1 ]; then
     case "$name" in *_strict.eigs)
-      s_vm1=""
-      for sm in 1 unset; do
-        if [ "$sm" = 1 ]; then
-          strict_env=(env EIGS_STRICT=1)
-        else
-          strict_env=(env -u EIGS_STRICT)
-        fi
-        s_ref=$("${strict_env[@]}" timeout "$AOT_TEST_TIMEOUT" "$EIG" "$prog" 2>&1); s_rrc=$?
-        s_got=$("${strict_env[@]}" timeout "$AOT_TEST_TIMEOUT" "$bin" 2>&1); s_grc=$?
-        if [ "$s_rrc" -ne 0 ] || [ "$s_grc" -ne 0 ] || [ "$s_ref" != "$s_got" ]; then
-          match=0; why="EIGS_STRICT=$sm: VM rc $s_rrc, AOT rc $s_grc, outputs $([ "$s_ref" = "$s_got" ] && echo equal || echo differ)"
-          ref="$s_ref"; got="$s_got"; break
-        fi
-        [ "$sm" = 1 ] && s_vm1="$s_ref"
-      done
-      if [ "$match" -eq 1 ] && [ "$s_vm1" = "$s_ref" ]; then
-        match=0; why="_strict fixture prints the same on the VM under EIGS_STRICT=1 and unset -- it reaches no strict site"
-      fi
-      # Check the actual operation at each marked file and line. Setup and
-      # unrelated output in the fixture can also change with the runtime mode.
-      if [ "$match" -eq 1 ]; then
-        s_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}"); s_trc=$?
-        if [ "$s_trc" -ne 0 ]; then
-          match=0; why="strict emission transpile failed (rc $s_trc)"
-        elif ! s_error=$(python3 test/strict_emission.py "$prog" <<< "$s_gen" 2>&1); then
-          match=0; why="$s_error"
-        fi
+      s_gen=$(timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}"); s_trc=$?
+      if [ "$s_trc" -ne 0 ]; then
+        match=0; why="strict emission transpile failed (rc $s_trc)"
+      elif ! s_error=$(python3 test/strict_emission.py "$prog" <<< "$s_gen" 2>&1); then
+        match=0; why="$s_error"
       fi ;;
     esac
   fi
@@ -328,8 +196,6 @@ PY
     echo "PASS: $name"
   else
     echo "FAIL: $name${why:+ ($why)}"
-    echo "  VM:  $(printf '%s' "$ref" | tr '\n' '|')"
-    echo "  AOT: $(printf '%s' "$got" | tr '\n' '|')"
     fail=1
   fi
   rm -f "$bin"
@@ -437,6 +303,8 @@ if [ -z "$EIG_ABS" ] || [ ! -x "$EIG_ABS" ]; then
   echo "      (a path is resolved by dirname, a bare name on PATH)"
   exit 1
 fi
+refuse_tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$refuse_tmp"' EXIT
 refuse_n=0
 for prog in test/refuse/*.eigs; do
   [ -e "$prog" ] || continue
@@ -451,17 +319,15 @@ for prog in test/refuse/*.eigs; do
   fi
   # (3) the VM must accept it, from the program's own directory so its
   # load_file/import resolution matches what the AOT sees.
-  vm_out=$( cd "$(dirname "$prog")" && timeout 60 "$EIG_ABS" "$(basename "$prog")" 2>/dev/null )
+  ( cd "$(dirname "$prog")" && timeout 60 "$EIG_ABS" "$(basename "$prog")" 2>/dev/null ) > "$refuse_tmp/out"
   vm_rc=$?
   if [ "$vm_rc" -ne 0 ]; then
     echo "FAIL: refuse $name (the VM does not run it, rc=$vm_rc — this tests a broken program, not the envelope)"
     fail=1; continue
   fi
-  vm_want=$(sed -n 's/^# VM:[[:space:]]\{0,1\}//p' "$prog")
-  if grep -q '^# VM:' "$prog" && [ "$vm_out" != "$vm_want" ]; then
+  sed -n 's/^# VM:[[:space:]]\{0,1\}//p' "$prog" > "$refuse_tmp/want" || exit 1
+  if [ -s "$refuse_tmp/want" ] && ! cmp "$refuse_tmp/want" "$refuse_tmp/out"; then
     echo "FAIL: refuse $name (the VM doesn't print its '# VM:' lines; if the VM changed, check whether the refusal is still needed)"
-    echo "  want: $(printf '%s' "$vm_want" | tr '\n' '|' | cut -c1-200)"
-    echo "  got : $(printf '%s' "$vm_out" | tr '\n' '|' | cut -c1-200)"
     fail=1; continue
   fi
   EIGS_DIR="${EIGS_DIR:-../../EigenScript}" timeout 120 "$EIG" compile.eigs "$prog" "${EIGS_DIR:-../../EigenScript}" >/dev/null 2>/tmp/aot_refuse.log

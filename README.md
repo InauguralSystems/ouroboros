@@ -32,9 +32,11 @@ is therefore behavioral.
 
 ## Oracle
 
-`test/run.sh`: for each program, compile+run it with ouroboros and run the same
-source through the C `eigenscript` directly; the two stdouts must be
-byte-identical. Behavioral parity on the real VM.
+`test/run.sh` runs each program through ouroboros and through the pinned
+EigenScript VM. Standard output must match byte for byte, including NUL
+bytes and final newlines. Both this suite and `aot/test/run.sh` use
+`test/parity.py` (Python 3) to capture the bytes and check exit status.
+Run `python3 -B test/test_parity.py` to exercise the comparator alone.
 
 ## Status
 
@@ -102,15 +104,16 @@ performance arc.
 ## Running
 
 `eigs` is an untracked symlink to the [EigenScript](https://github.com/InauguralSystems/EigenScript)
-interpreter — clone and build it as a sibling first (the CI pin in
-`.github/workflows/tests.yml` records the exact ref both suites run against):
+interpreter. Clone and build the version pinned in
+`.devcontainer/Dockerfile` as a sibling first.
 
     git clone https://github.com/InauguralSystems/EigenScript ../EigenScript
+    git -C ../EigenScript switch --detach "$(sed -n 's/^ARG EIGS_REF=//p' .devcontainer/Dockerfile)"
     make -C ../EigenScript
     ln -s ../EigenScript/src/eigenscript eigs
 
     ./eigs ouroboros.eigs path/to/program.eigs    # compile + run
-    ./test/run.sh                                  # parity suite (vs the C evaluator)
+    EIGS_JIT_OFF=1 bash test/run.sh               # compare with the bytecode VM
 
 ## License
 
